@@ -191,11 +191,11 @@ function MainWindow.new(manager, placeId)
         ClipsDescendants = true,
     }, contentPanel)
 
-    local pages = { "Home", "Visuals", "Settings" }
+    local pages = { "Home", "Visuals", "Movement", "Settings" }
     for i, name in ipairs(pages) do
         local nav = new("TextButton", {
             Name = "Nav_" .. name,
-            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or "⚙   ") .. name,
+            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or name == "Movement" and "➤   " or "⚙   ") .. name,
             Font = Enum.Font.Code,
             TextSize = 16,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -223,6 +223,7 @@ function MainWindow.new(manager, placeId)
 
     self:_buildHome(self._pages.Home, placeId)
     self:_buildVisuals(self._pages.Visuals)
+    self:_buildMovement(self._pages.Movement)
     self:_buildSettings(self._pages.Settings)
     self:_makeDraggable(window, header)
 
@@ -240,6 +241,9 @@ function MainWindow.new(manager, placeId)
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
+            self:_refreshStatus()
+        elseif id == "Fly" then
+            self:_drawFlyToggle(enabled)
             self:_refreshStatus()
         end
     end))
@@ -262,6 +266,7 @@ function MainWindow:_applyTheme()
     end
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
+    self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
 end
 
 function MainWindow:SetTheme(themeName)
@@ -352,11 +357,12 @@ function MainWindow:_buildHome(page, placeId)
     description.Size = UDim2.new(1, -35, 0, 32)
     self:_bind(description, "TextColor3", "Muted")
 
-    local details = self:_panel(page, 201, 140)
+    local details = self:_panel(page, 201, 171)
     self._gameLabel = self:_panelLine(details, 14, "Experience", "Resolving...")
     self:_panelLine(details, 45, "Place ID", tostring(placeId))
     self._statusLabel = self:_panelLine(details, 76, "Loader status", "Initializing")
     self._featureLabel = self:_panelLine(details, 107, "Chest ESP", "OFF")
+    self._flyStatusLabel = self:_panelLine(details, 138, "Fly", "OFF")
 
     -- Game titles are looked up dynamically, not guessed.
     task.spawn(function()
@@ -437,6 +443,158 @@ function MainWindow:_drawChestToggle(enabled)
     }):Play()
 end
 
+function MainWindow:_buildMovement(page)
+    local scheme = Config.Themes.Default
+    self:_pageTitle(page, "Movement", "Camera-relative flight controls")
+    local panel = self:_panel(page, 76, 222)
+
+    local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
+    section.Position = UDim2.fromOffset(18, 12)
+    section.Size = UDim2.new(1, -30, 0, 24)
+    self:_bind(section, "TextColor3", "Accent")
+
+    local row = new("TextButton", {
+        Name = "Fly_Toggle",
+        Position = UDim2.fromOffset(16, 43),
+        Size = UDim2.new(1, -32, 0, 37),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local label = text(row, "Fly", 16, scheme.Text, "bold")
+    label.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(label, "TextColor3", "Text")
+
+    local switch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, row)
+    rounded(switch, 9)
+    self._flySwitch = switch
+
+    local dot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, switch)
+    rounded(dot, 7)
+    self._flySwitchDot = dot
+
+    self._maid:Give(row.MouseButton1Click:Connect(function()
+        local desired = not self._manager:GetFeatureState("Fly")
+        local ok, err = self._manager:SetFeatureState("Fly", desired)
+        if ok then
+            self:Notify("Fly " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Fly error: " .. tostring(err))
+            self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+        end
+    end))
+
+    local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    speedTitle.Position = UDim2.fromOffset(17, 91)
+    speedTitle.Size = UDim2.fromOffset(200, 26)
+    self:_bind(speedTitle, "TextColor3", "Muted")
+    local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
+    speedLabel.TextXAlignment = Enum.TextXAlignment.Right
+    speedLabel.Position = UDim2.new(1, -78, 0, 91)
+    speedLabel.Size = UDim2.fromOffset(60, 26)
+    self:_bind(speedLabel, "TextColor3", "Accent")
+    self._flySpeedLabel = speedLabel
+
+    local track = new("Frame", {
+        Name = "FlySpeedSlider",
+        Position = UDim2.fromOffset(19, 129),
+        Size = UDim2.new(1, -38, 0, 7),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+        Active = true,
+    }, panel)
+    rounded(track, 4)
+    self:_bind(track, "BackgroundColor3", "Elevated")
+    local fill = new("Frame", {
+        Name = "Fill",
+        Size = UDim2.fromScale(Config.FlyDefaultSpeed / Config.FlyMaxSpeed, 1),
+        BackgroundColor3 = scheme.Accent,
+        BorderSizePixel = 0,
+    }, track)
+    rounded(fill, 4)
+    self:_bind(fill, "BackgroundColor3", "Accent")
+    self._flySpeedFill = fill
+
+    local hitbox = new("TextButton", {
+        Name = "SliderHitbox",
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 0, 0, -13),
+        Size = UDim2.new(1, 0, 0, 33),
+        Text = "",
+        AutoButtonColor = false,
+    }, track)
+
+    local dragging = false
+    local function updateSpeedFromX(x)
+        if not track.Parent or track.AbsoluteSize.X < 1 then return end
+        local fraction = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local speed = math.floor(Config.FlyMinSpeed + fraction * (Config.FlyMaxSpeed - Config.FlyMinSpeed) + 0.5)
+        local ok, err = self._manager:SetFeatureSpeed("Fly", speed)
+        if ok then
+            self:_drawFlySpeed()
+        else
+            self:Notify("Fly speed error: " .. tostring(err))
+        end
+    end
+    self._maid:Give(hitbox.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        dragging = true
+        updateSpeedFromX(input.Position.X)
+    end))
+    self._maid:Give(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            updateSpeedFromX(input.Position.X)
+        end
+    end))
+    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    local controls = text(panel, "WASD: Move    Space: Up    Left Ctrl: Down", 12, scheme.Muted)
+    controls.Position = UDim2.fromOffset(17, 158)
+    controls.Size = UDim2.new(1, -34, 0, 42)
+    self:_bind(controls, "TextColor3", "Muted")
+    self:_drawFlyToggle(false)
+    self:_drawFlySpeed()
+end
+
+function MainWindow:_drawFlyToggle(enabled)
+    if not self._flySwitch or not self._flySwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._flySwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._flySwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
+end
+
+function MainWindow:_drawFlySpeed()
+    local speed = self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+    if self._flySpeedLabel then
+        self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
+    end
+    if self._flySpeedFill then
+        local frac = (speed - Config.FlyMinSpeed) / (Config.FlyMaxSpeed - Config.FlyMinSpeed)
+        self._flySpeedFill.Size = UDim2.fromScale(math.clamp(frac, 0, 1), 1)
+    end
+end
+
 function MainWindow:_actionButton(parent, y, caption, click)
     local scheme = Config.Themes.Default
     local button = new("TextButton", {
@@ -478,8 +636,9 @@ function MainWindow:_buildSettings(page)
         self:SetVisible(false)
     end)
     self:_actionButton(p2, 53, "Disable all features", function()
-        local ok = self._manager:DisableFeature("ChestESP")
-        if ok then
+        local chestOk = self._manager:DisableFeature("ChestESP")
+        local flyOk = self._manager:DisableFeature("Fly")
+        if chestOk and flyOk then
             self:Notify("All features disabled")
         end
     end)
@@ -491,6 +650,9 @@ function MainWindow:_refreshStatus()
     end
     if self._featureLabel then
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
+    end
+    if self._flyStatusLabel then
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
     end
 end
 
