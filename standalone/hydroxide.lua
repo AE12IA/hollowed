@@ -441,6 +441,7 @@ function ChestESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.ChestMaxDistance
+                data.Gui.MaxDistance = Config.ChestMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
                     data.Label.Text = string.format("Chest [%dm]", math.floor(distance + 0.5))
@@ -733,6 +734,7 @@ function DiggingESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.DiggingMaxDistance
+                data.Gui.MaxDistance = Config.DiggingMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
                     data.Label.Text = string.format("Dig [%dm]", math.floor(distance + 0.5))
@@ -1025,6 +1027,7 @@ function ShipwreckESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.ShipwreckMaxDistance
+                data.Gui.MaxDistance = Config.ShipwreckMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
                     data.Label.Text = string.format("Shipwreck [%dm]", math.floor(distance + 0.5))
