@@ -9032,13 +9032,12 @@ function Window.new(manager, placeId)
     self._gui.Name = "HOLLOWED_MainWindow"
 
     local visualTab = main:AddTab("Visuals", "eye")
-    local playerTab = main:AddTab("Player", "user")
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
-    local playerBox = playerTab:AddLeftGroupbox("Player Safety")
+    local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: Player-NoFall-HYDROXIDE-v3")
+    configurationBox:AddLabel("Build: TrinketESP-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9064,12 +9063,15 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
-    addToggle(playerBox, "NoFall", "No Fall Damage", "Original HYDROXIDE remote-hook method; may block unrelated actions")
-    playerBox:AddLabel("HYDROXIDE method: requires hookfunction.")
-    playerBox:AddLabel("May affect other actions; server damage may persist.")
+    addToggle(trinketBox, "LifeEssenceESP", "Life Essence ESP")
+    addToggle(trinketBox, "AmuletESP", "Amulet ESP")
+    addToggle(trinketBox, "GoldAmuletESP", "Gold Amulet ESP")
+    addToggle(trinketBox, "AbyssEssenceESP", "Abyss Essence ESP")
+    trinketBox:AddLabel("World trinkets only; Backpacks excluded.")
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "DiggingESP", "ShipwreckESP", "NoFall",
+            "ChestESP", "DiggingESP", "ShipwreckESP",
+            "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9329,61 +9331,139 @@ end
 return Window
 end)()
 
--- HYDROXIDE-style No Fall: selectively suppress outgoing character remote
--- calls matching the original Rogue Lineage shape. This is executor-only and
--- may not apply to other games' damage models.
-local NoFall = {}
-NoFall.__index = NoFall
-local NO_FALL_HOOK_KEY = "HOLLOWED_HydroxideNoFallHook_v1"
 
-function NoFall.new()
-    return setmetatable({ _enabled = false, _sharedHook = nil }, NoFall)
-end
-
-function NoFall:Enable()
-    if self._enabled then return end
-    if type(hookfunction) ~= "function" then
-        error("Original HYDROXIDE No Fall requires hookfunction; executor does not expose it")
+-- Separate client-side world trinket ESP by the observed item names.
+local TrinketESP = {}
+TrinketESP.__index = TrinketESP
+local TRINKET_DEFS = {
+    LifeEssence = {name="Life Essence", color=Color3.fromRGB(105,245,180)},
+    Amulet = {name="Amulet", color=Color3.fromRGB(207,183,255)},
+    GoldAmulet = {name="Gold Amulet", color=Color3.fromRGB(255,215,95)},
+    AbyssEssence = {name="Abyss Essence", color=Color3.fromRGB(185,118,255)},
+}
+local function isWorldTrinket(item, name)
+    if item.Name ~= name or not (item:IsA("BasePart") or item:IsA("Model") or item:IsA("Tool")) then return false end
+    if not item:IsDescendantOf(workspace) then return false end
+    local ancestor = item.Parent
+    while ancestor and ancestor ~= workspace do
+        if ancestor.Name == "Trinkets" and (ancestor:IsA("Model") or ancestor:IsA("Folder")) then return true end
+        ancestor = ancestor.Parent
     end
-
-    local env = type(getgenv) == "function" and getgenv() or _G
-    local hook = env[NO_FALL_HOOK_KEY]
-    if not hook then
-        hook = { enabled = false }
-        local original
-        original = hookfunction(Instance.new("RemoteEvent").FireServer, function(event, ...)
-            if hook.enabled and typeof(event) == "Instance" and event:IsA("RemoteEvent") then
-                local player = game:GetService("Players").LocalPlayer
-                local character = player and player.Character
-                local handler = character and character:FindFirstChild("CharacterHandler")
-                local remotes = handler and handler:FindFirstChild("Remotes")
-                if remotes and event.Parent == remotes then
-                    local args = { ... }
-                    if #args == 2 and typeof(args[2]) == "table" then
-                        return
-                    end
+    return false
+end
+local function trinketPart(item)
+    if item:IsA("BasePart") then return item end
+    return item:FindFirstChildWhichIsA("BasePart", true)
+end
+function TrinketESP.new(kind)
+    assert(TRINKET_DEFS[kind])
+    return setmetatable({_kind=kind, _def=TRINKET_DEFS[kind], _enabled=false, _entries={}, _links={}, _elapsed=0},TrinketESP)
+end
+function TrinketESP:_remove(item)
+    local data = self._entries[item]
+    if not data then return end
+    if data.gui then data.gui:Destroy() end
+    if data.outline then data.outline:Destroy() end
+    self._entries[item] = nil
+end
+function TrinketESP:_add(item)
+    if self._enabled and isWorldTrinket(item,self._def.name) then
+        self._entries[item] = self._entries[item] or {}
+    end
+end
+function TrinketESP:_update()
+    local player = game:GetService("Players").LocalPlayer
+    local pg = player and player:FindFirstChildOfClass("PlayerGui")
+    local camera = workspace.CurrentCamera
+    if not pg or not camera then return end
+    local eligible = {}
+    for item,data in pairs(self._entries) do
+        if not isWorldTrinket(item,self._def.name) then
+            self:_remove(item)
+        else
+            local part = trinketPart(item)
+            if not part or not part:IsDescendantOf(workspace) then
+                if data.gui then data.gui:Destroy(); data.gui=nil end
+                if data.outline then data.outline:Destroy(); data.outline=nil end
+                data.part=nil
+            else
+                if data.part~=part or not data.gui or not data.gui.Parent then
+                    if data.gui then data.gui:Destroy() end
+                    if data.outline then data.outline:Destroy(); data.outline=nil end
+                    local gui=Instance.new("BillboardGui")
+                    gui.Name="HOLLOWED_TrinketESP_"..self._kind
+                    gui.Adornee=part
+                    gui.AlwaysOnTop=true
+                    gui.ResetOnSpawn=false
+                    gui.Size=UDim2.fromOffset(160,42)
+                    gui.StudsOffsetWorldSpace=Vector3.new(0,2.5,0)
+                    gui.MaxDistance=2000
+                    local label=Instance.new("TextLabel")
+                    label.BackgroundTransparency=1
+                    label.Size=UDim2.fromScale(1,1)
+                    label.Font=Enum.Font.GothamBold
+                    label.TextSize=13
+                    label.TextColor3=self._def.color
+                    label.TextStrokeTransparency=0.3
+                    label.Parent=gui
+                    gui.Parent=pg
+                    data.part,data.gui,data.label=part,gui,label
+                end
+                local d=(part.Position-camera.CFrame.Position).Magnitude
+                local show=d<=2000
+                data.gui.Enabled=show
+                if show then
+                    data.label.Text=string.format("%s [%dm]",self._def.name,math.floor(d+0.5))
+                    eligible[#eligible+1]={item=item,data=data,distance=d}
+                elseif data.outline then
+                    data.outline:Destroy(); data.outline=nil
                 end
             end
-            return original(event, ...)
-        end)
-        hook.original = original
-        env[NO_FALL_HOOK_KEY] = hook
+        end
     end
-    self._sharedHook = hook
-    hook.enabled = true
-    self._enabled = true
-end
-
-function NoFall:Disable()
-    self._enabled = false
-    if self._sharedHook then
-        self._sharedHook.enabled = false
+    table.sort(eligible,function(a,b)return a.distance<b.distance end)
+    for i,entry in ipairs(eligible) do
+        local data=entry.data
+        if i<=30 and not data.outline then
+            local h=Instance.new("Highlight")
+            h.Name="HOLLOWED_TrinketOutline_"..self._kind
+            h.Adornee=entry.item
+            h.FillTransparency=1
+            h.OutlineTransparency=0.15
+            h.OutlineColor=self._def.color
+            h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+            h.Parent=entry.item
+            data.outline=h
+        elseif i>30 and data.outline then
+            data.outline:Destroy();data.outline=nil
+        end
     end
 end
-
-function NoFall:Cleanup()
-    self:Disable()
+function TrinketESP:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._links[#self._links+1]=workspace.DescendantAdded:Connect(function(instance)
+        self:_add(instance)
+    end)
+    self._links[#self._links+1]=workspace.DescendantRemoving:Connect(function(instance)
+        for item in pairs(self._entries) do
+            if item==instance or item:IsDescendantOf(instance) then self:_remove(item) end
+        end
+    end)
+    for _,instance in ipairs(workspace:GetDescendants()) do self:_add(instance) end
+    self._links[#self._links+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=0.25 then self._elapsed=0;self:_update() end
+    end)
+    self:_update()
 end
+function TrinketESP:Disable()
+    self._enabled=false
+    for _,conn in ipairs(self._links) do conn:Disconnect() end
+    table.clear(self._links)
+    for item in pairs(self._entries) do self:_remove(item) end
+end
+function TrinketESP:Cleanup() self:Disable() end
 
 local GameLoader = (function()
 --!strict
@@ -9404,7 +9484,10 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
         manager:RegisterFeature("ShipwreckESP", ShipwreckESP.new())
-        manager:RegisterFeature("NoFall", NoFall.new())
+        manager:RegisterFeature("LifeEssenceESP", TrinketESP.new("LifeEssence"))
+        manager:RegisterFeature("AmuletESP", TrinketESP.new("Amulet"))
+        manager:RegisterFeature("GoldAmuletESP", TrinketESP.new("GoldAmulet"))
+        manager:RegisterFeature("AbyssEssenceESP", TrinketESP.new("AbyssEssence"))
     end,
 }
 
@@ -9474,6 +9557,10 @@ for _, container in ipairs({ player:FindFirstChildOfClass("PlayerGui"), game:Get
     end
 end
 
+-- Disarm older No Fall interception if it was previously installed.
+local previousHook = environment["HOLLOWED_HydroxideNoFallHook_v1"]
+if type(previousHook)=="table" then previousHook.enabled=false end
+
 local previous = environment[SESSION_KEY]
 if previous and type(previous.Cleanup) == "function" then
     pcall(function() previous:Cleanup() end)
@@ -9516,7 +9603,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Player / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Config (Trinket ESP). Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
