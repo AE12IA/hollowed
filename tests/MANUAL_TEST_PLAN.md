@@ -114,3 +114,14 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 81. Press Copy Diagnostics where clipboard is available and check export contains live values, original diagnostics, and event history. With clipboard unavailable, verify selectable fallback TextBox appears and can be copied manually.
 82. Close/destroy HOLLOWED GUI, reload and repeat; ensure event subscriptions and Heartbeat UI sampling do not duplicate.
 83. No live Roblox, F9-restricted-client, clipboard, or respawn runtime test has been executed by the assistant; static integration checks are not a substitute.
+
+## Manual Skywalker vs Classic comparison (not executed)
+
+84. Open Movement > Diagnostics; scroll to FLIGHT COMPARISON / OBSERVATION ONLY. Verify three buttons and idle summary. Existing live debug and log remain visible below.
+85. With all HOLLOWED Fly modes OFF, use a legitimately owned Skywalker class ability, press Record Skywalker; inspect time in air, longest air streak, Humanoid/floor events and anchored samples. Stop / Save and confirm Skywalker summary.
+86. Enable existing Classic Fly and press Record Classic. Record the same metrics at a comparable movement duration and environment. Stop / Save and confirm Classic summary without changing controller behavior.
+87. Verify Skywalker record cannot start while HOLLOWED Fly is enabled, and Classic record cannot start unless Classic Fly is enabled.
+88. Verify the run automatically ends if the character respawns or a conflicting Fly controller is enabled; no extra flight or class state is ever set.
+89. Trigger an abnormal client position displacement; ensure the current reference's jump count rises and its event includes duration and local floor/state.
+90. Press Copy Diagnostics; verify both completed reference summaries and original diagnostic measurements appear. Manual labels do not imply ability activation or server acceptance.
+91. No live Roblox client test or verified Skywalker-server telemetry has been performed by the assistant.
