@@ -156,3 +156,12 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 111. Switch to Grounded Fly Experimental; verify it is separate and no two movement controllers remain enabled simultaneously.
 112. Verify client-side speed changes do not claim server authorization. If the game restores speed or rejects movement, report that behavior instead of forging game-specific buffs.
 113. Verify Chest ESP, Digging Spot ESP, diagnostics, Skywalker comparison tools and settings remain available. No live Roblox or visual run has been performed by the assistant.
+
+## Shipwreck ESP (not executed in live Roblox)
+
+114. Open Visuals; verify separate Chest ESP, Digging Spot ESP, and Shipwreck ESP toggles. Each can be enabled or disabled without affecting the others.
+115. Enable Shipwreck ESP near visible `InterestPoints/Shipwreck_...` Model/BasePart objects. Confirm blue distance labels and up to 30 nearest outlines within 2,000 studs.
+116. Confirm `ShipwreckInteraction` scripts under `Interactions/Button` are ignored, and models without physical parts do not cause errors.
+117. Travel between streaming regions; verify arriving shipwreck targets are picked up and removed targets clean up labels, outlines and listeners.
+118. Disable Shipwreck ESP and use Disable All. Confirm no `HollowedShipwreckESP` GUI or `HollowedShipwreckESPOutline` remains. Repeat after character respawn/unload.
+119. Verify Chest/Digging ESP, WalkSpeed, Classic Fly, Wings Visuals, Grounded Fly and Diagnostics remain unchanged. Actual Roblox runtime validation is still required.
