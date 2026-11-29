@@ -9038,6 +9038,7 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = playerTab:AddLeftGroupbox("Player Safety")
     local configurationBox = configTab:AddLeftGroupbox("Session")
+    configurationBox:AddLabel("Build: Player-NoFall-20261129-v2")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9492,7 +9493,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: two-tabs-2026-11-29 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: Player-NoFall-20261129-v2 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
