@@ -16,6 +16,16 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("Fly", Fly.new())
         local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
         manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
+        -- Only expose the experimental mode if an actual server-side authorization
+        -- service has been installed in this experience.
+        local GroundedFlyExperimental = require(script.Parent.Parent.Features.GroundedFlyExperimental)
+        if GroundedFlyExperimental.IsAvailable() then
+            local grounded = GroundedFlyExperimental.new()
+            grounded:SetOnServerStopped(function()
+                manager:SetFeatureState("GroundedFlyExperimental", false)
+            end)
+            manager:RegisterFeature("GroundedFlyExperimental", grounded)
+        end
     end,
 }
 
