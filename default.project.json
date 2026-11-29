@@ -1,0 +1,21 @@
+{
+  "name": "HYDROXIDE",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "HYDROXIDE": {
+        "$path": "Studio/ReplicatedStorage/HYDROXIDE"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Hydroxide": {
+          "$path": "Studio/StarterPlayer/StarterPlayerScripts/Hydroxide.client.lua"
+        }
+      }
+    }
+  }
+}
