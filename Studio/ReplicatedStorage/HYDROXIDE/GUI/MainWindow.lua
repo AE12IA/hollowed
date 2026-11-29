@@ -1259,6 +1259,12 @@ function MainWindow:_sampleDiagnostics(dt)
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     local now = os.clock()
     if character ~= self._diagnosticLastCharacter then
+        if self._diagnosticLastCharacter ~= nil then
+            self:_appendDebugLog(character and "Character respawned" or "Character removed")
+            if character then self:_debugToast("respawn", "Character respawn detected", 5) end
+        elseif character then
+            self:_appendDebugLog("Character loaded")
+        end
         self._diagnosticLastCharacter = character
         self._diagnosticLastPosition = nil
         self._diagnosticLastSample = nil
@@ -1277,6 +1283,16 @@ function MainWindow:_sampleDiagnostics(dt)
     local state = humanoid and humanoid:GetState().Name or "Unknown"
     local airborne = floor == "Air"
     if floor ~= self._diagnosticLastSurface or state ~= self._diagnosticLastState then
+        if self._diagnosticLastState ~= nil and state ~= self._diagnosticLastState then
+            self._debugLastTransition = self._diagnosticLastState .. " > " .. state
+            self:_appendDebugLog("Humanoid state: " .. self._debugLastTransition)
+            if state == "Freefall" then
+                self:_debugToast("freefall", "Character entered Freefall (client)", 10)
+            end
+        end
+        if self._diagnosticLastSurface ~= nil and floor ~= self._diagnosticLastSurface then
+            self:_appendDebugLog("FloorMaterial: " .. self._diagnosticLastSurface .. " > " .. floor)
+        end
         if self._diagnosticLastSurface ~= nil and self._diagnosticLastState ~= nil then
             print(string.format("[HOLLOWED telemetry] %.2f sec: state %s -> %s; floor %s -> %s; rootAnchored=%s; velocity=%s",
                 now, self._diagnosticLastState, state, self._diagnosticLastSurface, floor,
@@ -1303,6 +1319,10 @@ function MainWindow:_sampleDiagnostics(dt)
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                self:_appendDebugLog(string.format(
+                    "Unexpected position change: %.1f studs / %.3fs; %s; %s (client only)",
+                    displacement, elapsed, floor, state))
+                self:_debugToast("positionJump", "Large client position change detected", 10)
                 if airborne then
                     self._diagnosticAirJumps += 1
                 else
@@ -1479,6 +1499,11 @@ end
 function MainWindow:Notify(message)
     if self._closed then
         return
+    end
+    local lower = string.lower(tostring(message))
+    if lower:find("error", 1, true) or lower:find("failed", 1, true)
+        or lower:find("warning", 1, true) then
+        self:_appendDebugLog("Warning/error: " .. tostring(message))
     end
     local scheme = Config.Themes[self._themeName]
     local notification = new("TextLabel", {
