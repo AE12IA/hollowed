@@ -31,6 +31,7 @@ local PLACE_FEATURES = {
 
 function GameLoader.IsSupported(placeId)
     return placeId == Config.TargetPlaceId or RunService:IsStudio()
+        or table.find(Config.AdditionalTestPlaceIds or {}, placeId) ~= nil
 end
 
 function GameLoader.Load(placeId, reportProgress)
