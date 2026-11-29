@@ -59,3 +59,12 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 41. Verify a second jump after more than 12 seconds does not combine with an old jump; and a jump during the first two seconds after enabling is ignored for shutdown.
 42. Respawn/reload HOLLOWED; verify no stale safety history, no duplicated Heartbeat loops, and the standalone bundle matches Studio code.
 43. Observe legitimate teleports separately to check for false positives. Do not equate any diagnostic jump with proof of anti-cheat or assume the safety cutoff prevents all recoveries/deaths.
+
+## Two Fly controller comparison (not executed)
+
+44. In an owned Roblox Studio test place, verify Movement shows both Fly and Classic Fly (Studio) toggles. Each starts OFF.
+45. Enable Classic Fly and verify camera-relative WASD, Space ascend, Left Shift descend, idle hold, and 0-145 speed slider changes. Observe Humanoid states and movement in Diagnostics.
+46. Enable regular Fly while Classic is ON and vice versa. Verify only one controller stays enabled, other toggle synchronizes OFF, and both cleanup mechanisms restore movement.
+47. Respawn during both controllers. Verify the old avatar is cleaned and each controller reattaches to the new character without duplicate loops.
+48. Test the current standalone loader in a live non-Studio client. Classic option must remain visibly Studio-only and must not register or execute its controller; regular Fly and Chest ESP continue to work.
+49. No live-game compatibility or anti-cheat bypass claims can be made from these static checks. Runtime behavior remains untested.
