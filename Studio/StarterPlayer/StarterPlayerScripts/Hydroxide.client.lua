@@ -74,7 +74,7 @@ local success, err = pcall(function()
     manager = GameLoader.Load(game.PlaceId, progress)
 
     progress("Building interface and linking controls...")
-    local MainWindow = require(root:WaitForChild("GUI"):WaitForChild("MainWindow"))
+    local MainWindow = require(root:WaitForChild("GUI"):WaitForChild("ObsidianMainWindow"))
     mainWindow = MainWindow.new(manager, game.PlaceId)
     mainWindow:SetStatus("Ready")
 
