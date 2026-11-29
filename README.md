@@ -173,3 +173,15 @@ The local platform is destroyed on disable, character removal or respawn, and se
 Both existing Fly controllers remain unchanged and mutually exclusive with the local experiment. The older server-enabled implementation `GroundedFlyExperimental.lua` and `Studio/ServerScriptService/HollowedGroundedFly.server.lua` stay separate and are not overwritten. Use that approach only when a controlled experience actually installs the server component. A client-only support cannot be assumed to prevent server-side position corrections.
 
 **Testing status:** Static integration checks only; no live Roblox runtime validation has been performed by the assistant.
+
+## In-GUI Movement Diagnostics (no F9 required)
+
+Under **Movement → Diagnostics**, the existing Diagnostics page now contains the original telemetry **plus** a scrollable live debug panel and event log. The button at the top-right of the Movement panel opens it; the original sidebar Diagnostics navigation remains available.
+
+The **LIVE DEBUG / LOCAL CLIENT** section refreshes approximately every **0.2 seconds**: character loaded, Humanoid state, FloorMaterial, root position, AssemblyLinearVelocity and Anchored, Grounded Fly Client enabled, local support existence/position, offset, approximate contact candidate, feet-to-platform distance, active controller, selected speed, local ground/air and latest state transition. The client support module exposes these as read-only data via `GetDebugInfo()` and FeatureManager. None is server-authoritative.
+
+**EVENT LOG / LAST 100** captures timestamped controller on/off events, character spawn/respawn, FloorMaterial/state changes, local support appearance/removal and proximity, unexpected client position jumps, plus UI errors and warnings. Older entries are removed after 100. Key notifications are throttled to avoid repeated toast spam. Every observation is made client-side, regardless of whether the Roblox F9 console is accessible.
+
+Controls: **Clear Logs**, **Copy Diagnostics**, **Pause Updates/Resume Updates**. Clipboard is attempted only when `setclipboard` or `toclipboard` exists; otherwise a focusable/selectable multiline text box displays the complete snapshot for manual copying. Pausing freezes *displayed numerical fields* but allows collection of event logs and the original movement safety monitor to continue. Connections are owned by the window's Maid and disconnected on destruction.
+
+This feature does not alter Regular Fly or Classic Fly physics, does not move the character, and cannot determine the server's accepted ground contact or root position. The local platform is an experimental client-only part.
