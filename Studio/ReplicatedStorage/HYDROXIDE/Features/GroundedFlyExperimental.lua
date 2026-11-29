@@ -29,6 +29,8 @@ function Grounded.new()
         _speed = math.min(Config.FlyDefaultSpeed, MAX_SERVER_SPEED),
         _offset = 0,
         _statusCallback = nil,
+        _serverGap = nil,
+        _serverState = "No server sample",
     }, Grounded)
 end
 
@@ -45,6 +47,10 @@ end
 function Grounded:SetSpeed(speed)
     assert(type(speed) == "number" and speed == speed, "Invalid speed")
     self._speed = math.clamp(speed, Config.FlyMinSpeed, MAX_SERVER_SPEED)
+end
+
+function Grounded:GetTelemetry()
+    return self._serverGap, self._serverState
 end
 
 function Grounded:GetOffset()
@@ -68,8 +74,22 @@ function Grounded:Enable()
     end)
     assert(ok and accepted == true, tostring(reason or accepted or "Server declined support"))
     self._active = true
+    self._serverGap = nil
+    self._serverState = "Waiting for sample"
 
-    self._maid:Give(status.OnClientEvent:Connect(function(state, message)
+    self._maid:Give(status.OnClientEvent:Connect(function(state, message, floor, humanoidState, supportPosition)
+        if state == "Sample" and typeof(message) == "Vector3" then
+            local player = Players.LocalPlayer
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            if root then
+                -- Unsynchronized comparison: arrival latency affects this estimate.
+                self._serverGap = (root.Position - message).Magnitude
+                self._serverState = tostring(floor) .. " / " .. tostring(humanoidState)
+                print(string.format("[HOLLOWED grounded] client-server snapshot gap %.1f studs (not time-synchronized); serverFloor=%s; serverState=%s; support=%s",
+                    self._serverGap, tostring(floor), tostring(humanoidState), tostring(supportPosition)))
+            end
+        end
         if state == "Stopped" and self._active then
             warn("[HOLLOWED grounded experiment] Server ended support:", message)
             if self._statusCallback then self._statusCallback() else self:Disable() end
