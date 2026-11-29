@@ -1,18 +1,18 @@
 --!strict
--- HYDROXIDE Studio bootloader. Place as a LocalScript in StarterPlayerScripts.
+-- HOLLOWED Studio bootloader. Place as a LocalScript in StarterPlayerScripts.
 -- This is intentionally NOT a loadstring/game:HttpGet executor script.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
-if playerGui:FindFirstChild("HYDROXIDE_MainWindow") then
-    warn("[HYDROXIDE] Already running; refusing to create a duplicate session")
+if playerGui:FindFirstChild("HOLLOWED_MainWindow") then
+    warn("[HOLLOWED] Already running; refusing to create a duplicate session")
     return
 end
 
 local loadingGui = Instance.new("ScreenGui")
-loadingGui.Name = "HYDROXIDE_Loading"
+loadingGui.Name = "HOLLOWED_Loading"
 loadingGui.ResetOnSpawn = false
 loadingGui.IgnoreGuiInset = true
 loadingGui.DisplayOrder = 90
@@ -29,19 +29,19 @@ message.Font = Enum.Font.Code
 message.TextColor3 = Color3.fromRGB(0, 240, 255)
 message.TextSize = 17
 message.TextWrapped = true
-message.Text = "HYDROXIDE  /  Checking game..."
+message.Text = "HOLLOWED  /  Checking game..."
 message.Parent = loadingGui
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 7)
 corner.Parent = message
 
 local function progress(text)
-    message.Text = "HYDROXIDE  /  " .. text
+    message.Text = "HOLLOWED  /  " .. text
 end
 
-local root = ReplicatedStorage:WaitForChild("HYDROXIDE", 15)
+local root = ReplicatedStorage:WaitForChild("HOLLOWED", 15)
 if not root then
-    progress("ERROR: ReplicatedStorage.HYDROXIDE modules are missing.")
+    progress("ERROR: ReplicatedStorage.HOLLOWED modules are missing.")
     message.TextColor3 = Color3.fromRGB(255, 115, 115)
     return
 end
@@ -87,7 +87,7 @@ if not success then
     end
     progress("ERROR  /  " .. tostring(err))
     message.TextColor3 = Color3.fromRGB(255, 115, 115)
-    warn("[HYDROXIDE] Initialization error:", err)
+    warn("[HOLLOWED] Initialization error:", err)
     return
 end
 
