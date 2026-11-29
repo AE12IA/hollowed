@@ -109,3 +109,9 @@ A source-level API/architecture review and GitHub integrity checks can be perfor
 ## Licensing and provenance
 
 This is newly written Studio-compatible code inspired by HYDROXIDE's GUI conventions. The original source reports GPL-3.0-or-later; **verify its full licensing and third-party provenance** if importing any original source files. This project does not redistribute the old `DEPENDENCIES/Library.lua` or feature scripts.
+
+## In-game Fly Diagnostics (no F9)
+
+Open the existing HOLLOWED GUI, then select **Diagnostics** in the sidebar. The read-only panel updates every ~0.25 seconds and displays the actual `LocalPlayer.Character` path, root availability, Fly ON/OFF state, current selected speed, presence of HollowedFly attachment/velocity/orientation constraints, root position, linear velocity, orientation, Humanoid state/PlatformStand, continuous client-observed airborne time and large position-jump count. It does not alter movement, open the developer console, inspect hidden server scripts or prove anti-cheat. A jump counter event may reflect teleporting, streaming, or other physics corrections: do not infer server actions from it alone.
+
+To investigate rubberbanding, record a screenshot of the **Diagnostics** tab before and after the character is repositioned. Screenshots of the Roblox Studio server movement code are needed to confirm server-side validation in an experience you control.
