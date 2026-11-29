@@ -135,3 +135,13 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 96. Disable Digging Spot ESP, respawn and unload HOLLOWED; confirm all its local BillboardGuis/Highlights and connections are removed.
 97. Confirm Chest ESP's gold labels, its 30-outline cap, and all three flight controllers continue unchanged.
 98. No runtime test has been performed by the assistant; static integration checks only.
+
+## Classic Fly Wings Visuals (not executed)
+
+99. Open Movement and verify the separate Classic Fly - Wings Visuals (cosmetic) toggle is visible in the existing GUI.
+100. Try enabling Wings Visuals while Classic Fly is OFF: the toggle should stay OFF and show a reminder to enable Classic first.
+101. Enable Classic Fly, then Wings Visuals. Verify locally displayed cyan feathers follow the character visually; verify no game Skywalker assets, class values, humanoid states, velocity, physics constraints or server remotes are modified by the wings feature.
+102. Disable Classic Fly. Verify Wings Visuals switches OFF automatically, the BillboardGui is removed and pulsing tweens stop.
+103. Enable again, respawn, and verify old visuals and connections are removed; check fresh visual attachment once both modes are explicitly enabled again.
+104. Use Disable All and close HOLLOWED; verify no leftover cosmetic BillboardGuis or connections. Chest ESP, Digging Spot ESP, Grounded Fly and the existing diagnostics remain unaffected.
+105. No Roblox runtime or visibility test has been executed by the assistant; static integration checks only.
