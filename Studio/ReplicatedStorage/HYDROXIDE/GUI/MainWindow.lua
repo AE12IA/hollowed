@@ -1478,7 +1478,9 @@ function MainWindow:_sampleDiagnostics(dt)
     end
     self._diagnosticElapsed += dt
     if self._diagnosticElapsed < 0.25 then return end
+    local sampleElapsed = self._diagnosticElapsed
     self._diagnosticElapsed = 0
+    self:_sampleFlightComparison(sampleElapsed, character, root, humanoid, floor, state)
 
     if root and root:IsA("BasePart") then
         if self._diagnosticLastPosition and self._diagnosticLastSample then
@@ -1488,6 +1490,13 @@ function MainWindow:_sampleDiagnostics(dt)
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                if self._comparisonActive then
+                    self._comparisonActive.Jumps += 1
+                    self:_appendDebugLog(string.format(
+                        "%s reference position jump: %.1f studs after %.1fs (floor=%s state=%s; local observation)",
+                        self._comparisonActive.Label, displacement,
+                        os.clock() - self._comparisonActive.Started, floor, state))
+                end
                 self:_appendDebugLog(string.format(
                     "Unexpected position change: %.1f studs / %.3fs; %s; %s (client only)",
                     displacement, elapsed, floor, state))
