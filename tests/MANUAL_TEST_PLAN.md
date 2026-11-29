@@ -78,3 +78,14 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 54. In an experience controlled by the testers, add a separate server-side timestamped position and network-ownership logger. Correlate with client logs using elapsed times and a clock-offset estimate. A client-only script cannot measure authoritative server position differences.
 55. Only after the baseline is reproducible in the owned test place, evaluate a separate server-created support platform (server owns/validates it), then a server-authorized custom movement controller. Do not silently modify Classic Fly or claim a stability improvement without measured runs.
 56. If any controller leaves an anchored root or unexpected objects/connections after disabling or respawning, treat as a cleanup defect and report it independently.
+
+## Server-authorized Grounded Fly Experimental (not run)
+
+57. In an owned Studio test place with default.project.json, ensure all three Movement toggles exist; Grounded is available only after the actual server service starts.
+58. In a live test server, verify a non-allowlisted player is refused by the server (toggle stays OFF) and an explicitly allowed UserId receives the server-owned invisible, collision-enabled HOLLOWED_ServerGroundedPlatform.
+59. Test grounded walk, normal jump, Space/LeftShift vertical requests, changing support offsets between -1.5 and +1.5, changing speed, and returning to normal controls after disable. Do not count unverified physics assumptions as test results.
+60. With Grounded enabled, verify Diagnostics shows the experimental mode, local floor/state readings, jump counts, and unsynchronized server snapshot delta; inspect F9 [HOLLOWED grounded] logs for server floor/state.
+61. Toggle Grounded -> Classic -> Regular -> OFF. Confirm exactly one controller enabled at a time; no platform remains after changing modes.
+62. Reset character, die, disconnect, leave the support proximity envelope, disable session or unload server script. Confirm platform cleanup and UI state updates; normal movement/camera resumes.
+63. In a separate live test instance without the server script, confirm Grounded is visibly unavailable and cannot create any local platform. Existing Regular/Classic/ChestESP still run unchanged.
+64. For A/B/C comparison repeat grounded walk, takeoff, hover, airborne movement, landing and normal-jump baseline at fixed speed/conditions, noting local floor/state, large position jumps, approximate latency, and server snapshots. Never present unverified client/server gaps as exact reconciliation or anti-cheat evidence.
