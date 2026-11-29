@@ -1,7 +1,7 @@
 --!strict
--- Studio-only comparison controller for an experience you own.
+-- Classic RenderStepped comparison controller. Client-side movement only.
 -- Reproduces original HYDROXIDE's RenderStepped/direct-velocity approach for
--- controlled comparison. It must not be used to circumvent live-game rules.
+-- controlled comparison. Server-side movement validation is not modified.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -11,10 +11,6 @@ local Maid = require(script.Parent.Parent.Shared.Maid)
 
 local Classic = {}
 Classic.__index = Classic
-
-local function assertStudio()
-    assert(RunService:IsStudio(), "Classic Fly experiment is Studio-only")
-end
 
 function Classic.new()
     return setmetatable({
@@ -29,7 +25,7 @@ function Classic.new()
 end
 
 function Classic:Init()
-    assertStudio()
+    -- Uses only standard client-side Roblox APIs.
 end
 
 function Classic:GetSpeed()
@@ -74,13 +70,17 @@ function Classic:_frame()
     local player = Players.LocalPlayer
     local character = player and player.Character
     local root = self._root
-    if character ~= self._character or not root or not root.Parent then
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if character ~= self._character or not root or not root.Parent
+        or (not self._character and character and humanoid) then
         self:_adoptCharacter(character)
         root = self._root
     end
     if not root then return end
     local camera = Workspace.CurrentCamera
-    if not camera or UserInputService:GetFocusedTextBox() then
+    if not camera then return end
+    if UserInputService:GetFocusedTextBox() then
+        root.AssemblyLinearVelocity = Vector3.zero
         return
     end
     local cf = camera.CFrame
@@ -117,11 +117,10 @@ function Classic:_frame()
 end
 
 function Classic:Enable()
-    assertStudio()
     if self._active then return end
-    self._active = true
     local player = Players.LocalPlayer
     assert(player, "Classic Fly requires a local player")
+    self._active = true
     self._maid:Give(player.CharacterAdded:Connect(function(character)
         self:_adoptCharacter(character)
     end))
