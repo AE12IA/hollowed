@@ -877,7 +877,19 @@ function MainWindow:_actionButton(parent, y, caption, click)
 end
 
 function MainWindow:_buildDiagnostics(page)
-    self:_pageTitle(page, "Diagnostics", "Live Fly telemetry - no F9 required")
+    -- Scrollable overview: retains all existing diagnostics and adds an in-GUI
+    -- live debug panel plus a bounded event history.
+    local scroll = new("ScrollingFrame", {
+        Name = "MovementDiagnosticsScroll",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        CanvasSize = UDim2.new(0, 0, 0, 1055),
+        ScrollBarThickness = 5,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, page)
+    page = scroll
+    self:_pageTitle(page, "Diagnostics", "Movement > Diagnostics  •  Client-only live telemetry")
     local scheme = Config.Themes.Default
     local panel = self:_panel(page, 76, 262)
     self._diagnosticValues = {}
@@ -913,11 +925,176 @@ function MainWindow:_buildDiagnostics(page)
 
     local note = self:_panel(page, 342, 27)
     local description = text(note,
-        "Client-only readings. Check F9 for state and jump logs; server position is unknown.",
+        "No F9 needed. Local physics only; server position and contact are unknown.",
         12, scheme.Muted)
     description.Position = UDim2.fromOffset(15, 5)
     description.Size = UDim2.new(1, -30, 1, -10)
     self:_bind(description, "TextColor3", "Muted")
+
+    local debugPanel = self:_panel(page, 379, 343)
+    local debugTitle = text(debugPanel, "LIVE DEBUG  /  LOCAL CLIENT", 14, scheme.Accent, "bold")
+    debugTitle.Position = UDim2.fromOffset(15, 8)
+    debugTitle.Size = UDim2.new(1, -30, 0, 23)
+    self:_bind(debugTitle, "TextColor3", "Accent")
+    self._debugValues = {}
+    local fields = {
+        { "Character loaded", "characterLoaded" },
+        { "Humanoid state", "state" },
+        { "FloorMaterial", "floor" },
+        { "Root position", "rootPosition" },
+        { "Root velocity", "rootVelocity" },
+        { "Root anchored", "anchored" },
+        { "Grounded controller", "groundedEnabled" },
+        { "Support platform", "platformExists" },
+        { "Platform position", "platformPosition" },
+        { "Vertical offset", "offset" },
+        { "Local contact candidate", "contact" },
+        { "Feet-to-platform", "distance" },
+        { "Active controller", "activeController" },
+        { "Selected speed", "activeSpeed" },
+        { "Ground state", "groundState" },
+        { "Last state transition", "transition" },
+    }
+    for i, field in ipairs(fields) do
+        local y = 33 + (i - 1) * 18
+        local label = text(debugPanel, field[1], 12, scheme.Muted)
+        label.Position = UDim2.fromOffset(15, y)
+        label.Size = UDim2.new(0.43, -15, 0, 18)
+        self:_bind(label, "TextColor3", "Muted")
+        local value = text(debugPanel, "--", 12, scheme.Text, "bold")
+        value.Position = UDim2.new(0.43, 0, 0, y)
+        value.Size = UDim2.new(0.57, -15, 0, 18)
+        value.TextTruncate = Enum.TextTruncate.AtEnd
+        value.TextXAlignment = Enum.TextXAlignment.Right
+        self:_bind(value, "TextColor3", "Text")
+        self._debugValues[field[2]] = value
+    end
+
+    local logsPanel = self:_panel(page, 731, 306)
+    local heading = text(logsPanel, "EVENT LOG  /  LAST 100", 14, scheme.Accent, "bold")
+    heading.Position = UDim2.fromOffset(15, 8)
+    heading.Size = UDim2.new(1, -30, 0, 24)
+    self:_bind(heading, "TextColor3", "Accent")
+
+    local buttons = {
+        { "Clear Logs", 15, 104, function()
+            table.clear(self._debugLog)
+            self:_drawDebugLog()
+        end },
+        { "Copy Diagnostics", 128, 147, function()
+            local snapshot = self:_diagnosticsText()
+            local clipboard = (type(setclipboard) == "function" and setclipboard)
+                or (type(toclipboard) == "function" and toclipboard)
+            if clipboard then
+                local ok = pcall(clipboard, snapshot)
+                if ok then
+                    self:Notify("Diagnostics copied to clipboard")
+                    return
+                end
+            end
+            if self._debugCopyBox then
+                self._debugCopyBox.Visible = true
+                if self._debugCloseCopy then self._debugCloseCopy.Visible = true end
+                self._debugCopyBox.Text = snapshot
+                self._debugCopyBox:CaptureFocus()
+                self._debugCopyBox.CursorPosition = 1
+                self._debugCopyBox.SelectionStart = #snapshot + 1
+            end
+            self:Notify("Clipboard unavailable: select/copy the text in the box")
+        end },
+        { "Pause Updates", 285, 124, function()
+            self._debugPaused = not self._debugPaused
+            if self._debugPauseButton then
+                self._debugPauseButton.Text = self._debugPaused and "Resume Updates" or "Pause Updates"
+            end
+            self:_appendDebugLog(self._debugPaused and "Live display paused" or "Live display resumed")
+        end },
+    }
+    for _, descriptor in ipairs(buttons) do
+        local btn = new("TextButton", {
+            Name = descriptor[1]:gsub("%s", ""),
+            Text = descriptor[1],
+            Position = UDim2.fromOffset(descriptor[2], 39),
+            Size = UDim2.fromOffset(descriptor[3], 29),
+            Font = Enum.Font.Code,
+            TextSize = 12,
+            BackgroundColor3 = scheme.Elevated,
+            TextColor3 = scheme.Text,
+            BorderSizePixel = 0,
+        }, logsPanel)
+        rounded(btn, 5)
+        self:_bind(btn, "BackgroundColor3", "Elevated")
+        self:_bind(btn, "TextColor3", "Text")
+        self._maid:Give(btn.MouseButton1Click:Connect(descriptor[4]))
+        if descriptor[1] == "Pause Updates" then self._debugPauseButton = btn end
+    end
+
+    local logScroll = new("ScrollingFrame", {
+        Name = "RecentEvents",
+        Position = UDim2.fromOffset(15, 78),
+        Size = UDim2.new(1, -30, 0, 208),
+        CanvasSize = UDim2.fromOffset(0, 208),
+        ScrollBarThickness = 5,
+        BackgroundColor3 = scheme.Background,
+        BorderSizePixel = 0,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, logsPanel)
+    rounded(logScroll, 5)
+    self:_bind(logScroll, "BackgroundColor3", "Background")
+    local logText = text(logScroll, "No events yet", 12, scheme.Text)
+    logText.Name = "LogText"
+    logText.Font = Enum.Font.Code
+    logText.TextXAlignment = Enum.TextXAlignment.Left
+    logText.TextYAlignment = Enum.TextYAlignment.Top
+    logText.TextWrapped = true
+    logText.Position = UDim2.fromOffset(8, 6)
+    logText.Size = UDim2.new(1, -24, 0, 200)
+    self:_bind(logText, "TextColor3", "Text")
+    self._debugLogLabel = logText
+    self._debugLogScroller = logScroll
+
+    -- Read-only TextBox is selectable when clipboard functions are unavailable.
+    local copyBox = new("TextBox", {
+        Name = "SelectDiagnosticsText",
+        Visible = false,
+        Position = UDim2.fromOffset(15, 79),
+        Size = UDim2.new(1, -30, 0, 207),
+        Text = "",
+        TextEditable = false,
+        ClearTextOnFocus = false,
+        MultiLine = true,
+        TextWrapped = false,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Text,
+        BackgroundColor3 = scheme.Background,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+    }, logsPanel)
+    self._debugCopyBox = copyBox
+    self:_bind(copyBox, "TextColor3", "Text")
+    self:_bind(copyBox, "BackgroundColor3", "Background")
+    local closeCopy = new("TextButton", {
+        Name = "CloseCopyView",
+        Text = "Close text view",
+        Position = UDim2.new(1, -146, 0, 8),
+        Size = UDim2.fromOffset(128, 25),
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Text,
+        BackgroundColor3 = scheme.Elevated,
+        Visible = false,
+        ZIndex = 6,
+    }, logsPanel)
+    self:_bind(closeCopy, "TextColor3", "Text")
+    self:_bind(closeCopy, "BackgroundColor3", "Elevated")
+    self._debugCloseCopy = closeCopy
+    self._maid:Give(closeCopy.MouseButton1Click:Connect(function()
+        copyBox.Visible = false
+        closeCopy.Visible = false
+    end))
 end
 
 local function diagnosticVector(vector)
