@@ -1,0 +1,113 @@
+--!strict
+-- HYDROXIDE Studio bootloader. Place as a LocalScript in StarterPlayerScripts.
+-- This is intentionally NOT a loadstring/game:HttpGet executor script.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+if playerGui:FindFirstChild("HYDROXIDE_MainWindow") then
+    warn("[HYDROXIDE] Already running; refusing to create a duplicate session")
+    return
+end
+
+local loadingGui = Instance.new("ScreenGui")
+loadingGui.Name = "HYDROXIDE_Loading"
+loadingGui.ResetOnSpawn = false
+loadingGui.IgnoreGuiInset = true
+loadingGui.DisplayOrder = 90
+loadingGui.Parent = playerGui
+
+local message = Instance.new("TextLabel")
+message.Name = "Progress"
+message.AnchorPoint = Vector2.new(0.5, 0)
+message.Position = UDim2.new(0.5, 0, 0, 20)
+message.Size = UDim2.fromOffset(550, 68)
+message.BackgroundColor3 = Color3.fromRGB(21, 21, 21)
+message.BorderSizePixel = 0
+message.Font = Enum.Font.Code
+message.TextColor3 = Color3.fromRGB(0, 240, 255)
+message.TextSize = 17
+message.TextWrapped = true
+message.Text = "HYDROXIDE  /  Checking game..."
+message.Parent = loadingGui
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 7)
+corner.Parent = message
+
+local function progress(text)
+    message.Text = "HYDROXIDE  /  " .. text
+end
+
+local root = ReplicatedStorage:WaitForChild("HYDROXIDE", 15)
+if not root then
+    progress("ERROR: ReplicatedStorage.HYDROXIDE modules are missing.")
+    message.TextColor3 = Color3.fromRGB(255, 115, 115)
+    return
+end
+
+local okConfig, config = pcall(function()
+    return require(root:WaitForChild("Config", 10))
+end)
+if not okConfig or not config then
+    progress("ERROR: Unable to load shared Config.")
+    message.TextColor3 = Color3.fromRGB(255, 115, 115)
+    return
+end
+
+if game.PlaceId ~= config.TargetPlaceId then
+    progress(string.format(
+        "WRONG PLACE  /  Expected %d, received %d. No features loaded.",
+        config.TargetPlaceId, game.PlaceId
+    ))
+    message.TextColor3 = Color3.fromRGB(255, 115, 115)
+    return
+end
+
+local manager = nil
+local mainWindow = nil
+local success, err = pcall(function()
+    progress("Loading feature manager...")
+    local FeatureManager = require(root:WaitForChild("FeatureManager"))
+    local ChestESP = require(root:WaitForChild("Features"):WaitForChild("ChestESP"))
+    manager = FeatureManager.new()
+    manager:RegisterFeature("ChestESP", ChestESP.new())
+
+    progress("Building interface and linking controls...")
+    local MainWindow = require(root:WaitForChild("GUI"):WaitForChild("MainWindow"))
+    mainWindow = MainWindow.new(manager, game.PlaceId)
+    mainWindow:SetStatus("Ready")
+
+    progress("READY  /  1 feature registered, 0 enabled.")
+end)
+if not success then
+    if mainWindow then
+        pcall(function() mainWindow:Destroy() end)
+    end
+    if manager then
+        pcall(function() manager:Cleanup() end)
+    end
+    progress("ERROR  /  " .. tostring(err))
+    message.TextColor3 = Color3.fromRGB(255, 115, 115)
+    warn("[HYDROXIDE] Initialization error:", err)
+    return
+end
+
+task.delay(0.8, function()
+    if loadingGui.Parent then
+        loadingGui:Destroy()
+    end
+end)
+
+-- When the owning LocalScript is explicitly destroyed, clean up the feature session.
+script.Destroying:Connect(function()
+    if mainWindow then
+        mainWindow:Destroy()
+    end
+    if manager then
+        manager:Cleanup()
+    end
+    if loadingGui.Parent then
+        loadingGui:Destroy()
+    end
+end)
