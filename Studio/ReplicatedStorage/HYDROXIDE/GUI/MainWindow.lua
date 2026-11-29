@@ -1,0 +1,585 @@
+--!strict
+-- HYDROXIDE-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
+-- UI only talks to FeatureManager; it never creates ESP objects itself.
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local Config = require(script.Parent.Parent.Config)
+local Maid = require(script.Parent.Parent.Shared.Maid)
+
+local MainWindow = {}
+MainWindow.__index = MainWindow
+
+local THEME_ORDER = { "Default", "Nord", "Dracula" }
+local KEY_ORDER = { Enum.KeyCode.RightControl, Enum.KeyCode.F4, Enum.KeyCode.F6 }
+local SWITCH_TWEEN = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local PAGE_TWEEN = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function new(kind, props, parent)
+    local object = Instance.new(kind)
+    for key, value in pairs(props or {}) do
+        object[key] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+local function rounded(parent, pixels)
+    return new("UICorner", { CornerRadius = UDim.new(0, pixels) }, parent)
+end
+
+local function text(parent, value, size, color, weight)
+    return new("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = value,
+        Font = weight == "bold" and Enum.Font.Code or Enum.Font.Gotham,
+        TextSize = size,
+        TextColor3 = color,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextWrapped = true,
+    }, parent)
+end
+
+function MainWindow.new(manager, placeId)
+    local player = Players.LocalPlayer
+    assert(player, "HYDROXIDE needs a LocalPlayer")
+    local playerGui = player:WaitForChild("PlayerGui")
+    local existing = playerGui:FindFirstChild("HYDROXIDE_MainWindow")
+    if existing then
+        existing:Destroy()
+    end
+    local self = setmetatable({
+        _manager = manager,
+        _maid = Maid.new(),
+        _themeName = "Default",
+        _style = {},
+        _pages = {},
+        _navigation = {},
+        _activePage = "Home",
+        _keybind = Config.DefaultKeybind,
+        _hidden = false,
+        _minimized = false,
+        _closed = false,
+        _status = "Initializing",
+    }, MainWindow)
+    local palette = Config.Themes.Default
+
+    local gui = new("ScreenGui", {
+        Name = "HYDROXIDE_MainWindow",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 60,
+    }, playerGui)
+    self._gui = gui
+    self._maid:Give(gui)
+
+    -- Floating reopen button remains available when the main window is hidden.
+    local reopen = new("TextButton", {
+        Name = "Reopen",
+        Size = UDim2.fromOffset(48, 48),
+        Position = UDim2.new(0, 20, 0.5, -24),
+        Text = "H",
+        Font = Enum.Font.Code,
+        TextSize = 26,
+        TextColor3 = palette.Text,
+        BackgroundColor3 = palette.Panel,
+        Visible = false,
+        AutoButtonColor = false,
+        ZIndex = 8,
+    }, gui)
+    rounded(reopen, 10)
+    self:_bind(reopen, "BackgroundColor3", "Panel")
+    self:_bind(reopen, "TextColor3", "Text")
+
+    local window = new("Frame", {
+        Name = "Window",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(760, 474),
+        BackgroundColor3 = palette.Background,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+    }, gui)
+    self._window = window
+    self._reopen = reopen
+    self:_bind(window, "BackgroundColor3", "Background")
+    rounded(window, 8)
+    local stroke = new("UIStroke", { Color = palette.Outline, Thickness = 1 }, window)
+    self:_bind(stroke, "Color", "Outline")
+
+    local header = new("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, 55),
+        BackgroundColor3 = palette.Panel,
+        BorderSizePixel = 0,
+    }, window)
+    self._header = header
+    self:_bind(header, "BackgroundColor3", "Panel")
+    local brand = text(header, "HYDROXIDE", 21, palette.Accent, "bold")
+    brand.Size = UDim2.fromOffset(205, 28)
+    brand.Position = UDim2.fromOffset(18, 8)
+    self:_bind(brand, "TextColor3", "Accent")
+    local caption = text(header, "GAME CLIENT  /  " .. tostring(placeId), 10, palette.Muted)
+    caption.Size = UDim2.fromOffset(380, 16)
+    caption.Position = UDim2.fromOffset(19, 34)
+    self:_bind(caption, "TextColor3", "Muted")
+
+    local function headerControl(label, x, callback)
+        local button = new("TextButton", {
+            Name = label,
+            Size = UDim2.fromOffset(32, 29),
+            Position = UDim2.new(1, x, 0, 13),
+            BackgroundColor3 = palette.Elevated,
+            TextColor3 = palette.Text,
+            Text = label,
+            Font = Enum.Font.Code,
+            TextSize = 17,
+            AutoButtonColor = false,
+            BorderSizePixel = 0,
+        }, header)
+        rounded(button, 5)
+        self:_bind(button, "BackgroundColor3", "Elevated")
+        self:_bind(button, "TextColor3", "Text")
+        self._maid:Give(button.MouseButton1Click:Connect(callback))
+    end
+    headerControl("–", -83, function()
+        self._minimized = not self._minimized
+        if self._body then
+            self._body.Visible = not self._minimized
+        end
+        window.Size = self._minimized and UDim2.fromOffset(760, 55) or UDim2.fromOffset(760, 474)
+    end)
+    headerControl("×", -44, function()
+        self:SetVisible(false)
+    end)
+
+    local body = new("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 1, -55),
+        Position = UDim2.fromOffset(0, 55),
+    }, window)
+    self._body = body
+
+    local sidebar = new("Frame", {
+        Name = "Sidebar",
+        BackgroundColor3 = palette.Panel,
+        BorderSizePixel = 0,
+        Size = UDim2.new(0, 176, 1, 0),
+    }, body)
+    self:_bind(sidebar, "BackgroundColor3", "Panel")
+    new("UIPadding", {
+        PaddingTop = UDim.new(0, 20),
+        PaddingLeft = UDim.new(0, 12),
+        PaddingRight = UDim.new(0, 12),
+    }, sidebar)
+    new("UIListLayout", { Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
+
+    local contentPanel = new("Frame", {
+        Name = "Content",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(176, 0),
+        Size = UDim2.new(1, -176, 1, 0),
+    }, body)
+    local pageHolder = new("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(27, 24),
+        Size = UDim2.new(1, -54, 1, -48),
+        ClipsDescendants = true,
+    }, contentPanel)
+
+    local pages = { "Home", "Visuals", "Settings" }
+    for i, name in ipairs(pages) do
+        local nav = new("TextButton", {
+            Name = "Nav_" .. name,
+            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or "⚙   ") .. name,
+            Font = Enum.Font.Code,
+            TextSize = 16,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextColor3 = palette.Muted,
+            BackgroundColor3 = palette.Panel,
+            AutoButtonColor = false,
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, 39),
+            LayoutOrder = i,
+        }, sidebar)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 12) }, nav)
+        rounded(nav, 5)
+        self._navigation[name] = nav
+        self._maid:Give(nav.MouseButton1Click:Connect(function()
+            self:ShowPage(name)
+        end))
+        local page = new("Frame", {
+            Name = "Page_" .. name,
+            BackgroundTransparency = 1,
+            Size = UDim2.fromScale(1, 1),
+            Visible = name == "Home",
+        }, pageHolder)
+        self._pages[name] = page
+    end
+
+    self:_buildHome(self._pages.Home, placeId)
+    self:_buildVisuals(self._pages.Visuals)
+    self:_buildSettings(self._pages.Settings)
+    self:_makeDraggable(window, header)
+
+    self._maid:Give(reopen.MouseButton1Click:Connect(function()
+        self:SetVisible(true)
+    end))
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or UserInputService:GetFocusedTextBox() then
+            return
+        end
+        if input.KeyCode == self._keybind then
+            self:SetVisible(self._hidden)
+        end
+    end))
+    self._maid:Give(manager:OnStateChanged(function(id, enabled)
+        if id == "ChestESP" then
+            self:_drawChestToggle(enabled)
+            self:_refreshStatus()
+        end
+    end))
+
+    self:SetTheme("Default")
+    self:ShowPage("Home")
+    return self
+end
+
+function MainWindow:_bind(object, property, themeKey)
+    table.insert(self._style, { Object = object, Property = property, Key = themeKey })
+end
+
+function MainWindow:_applyTheme()
+    local scheme = Config.Themes[self._themeName]
+    for _, record in ipairs(self._style) do
+        if record.Object.Parent then
+            record.Object[record.Property] = scheme[record.Key]
+        end
+    end
+    self:_refreshNavigation()
+    self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
+end
+
+function MainWindow:SetTheme(themeName)
+    if not Config.Themes[themeName] then
+        return
+    end
+    self._themeName = themeName
+    self:_applyTheme()
+    if self._themeButton then
+        self._themeButton.Text = "Theme: " .. themeName .. "    ↻"
+    end
+end
+
+function MainWindow:_refreshNavigation()
+    local scheme = Config.Themes[self._themeName]
+    for name, button in pairs(self._navigation) do
+        local active = name == self._activePage
+        button.BackgroundColor3 = active and scheme.Elevated or scheme.Panel
+        button.TextColor3 = active and scheme.Accent or scheme.Muted
+    end
+end
+
+function MainWindow:ShowPage(name)
+    if not self._pages[name] then
+        return
+    end
+    self._activePage = name
+    for pageName, page in pairs(self._pages) do
+        page.Visible = pageName == name
+        if page.Visible then
+            page.Position = UDim2.fromOffset(8, 0)
+            TweenService:Create(page, PAGE_TWEEN, { Position = UDim2.fromOffset(0, 0) }):Play()
+        end
+    end
+    self:_refreshNavigation()
+end
+
+function MainWindow:_pageTitle(page, titleText, subtitle)
+    local scheme = Config.Themes.Default
+    local titleLabel = text(page, titleText, 23, scheme.Text, "bold")
+    titleLabel.Size = UDim2.new(1, 0, 0, 35)
+    self:_bind(titleLabel, "TextColor3", "Text")
+    local sub = text(page, subtitle, 12, scheme.Muted)
+    sub.Position = UDim2.fromOffset(0, 38)
+    sub.Size = UDim2.new(1, 0, 0, 22)
+    self:_bind(sub, "TextColor3", "Muted")
+end
+
+function MainWindow:_panel(page, y, height)
+    local scheme = Config.Themes.Default
+    local frame = new("Frame", {
+        BackgroundColor3 = scheme.Panel,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 0, 0, y),
+        Size = UDim2.new(1, 0, 0, height),
+    }, page)
+    rounded(frame, 7)
+    self:_bind(frame, "BackgroundColor3", "Panel")
+    return frame
+end
+
+function MainWindow:_panelLine(panel, y, left, right, rightColor)
+    local scheme = Config.Themes.Default
+    local label = text(panel, left, 14, scheme.Muted)
+    label.Position = UDim2.fromOffset(17, y)
+    label.Size = UDim2.new(0.56, 0, 0, 23)
+    self:_bind(label, "TextColor3", "Muted")
+    local value = text(panel, right, 14, rightColor or scheme.Text, "bold")
+    value.Position = UDim2.new(0.56, 0, 0, y)
+    value.Size = UDim2.new(0.42, 0, 0, 23)
+    value.TextXAlignment = Enum.TextXAlignment.Right
+    if not rightColor then
+        self:_bind(value, "TextColor3", "Text")
+    end
+    return value
+end
+
+function MainWindow:_buildHome(page, placeId)
+    local scheme = Config.Themes.Default
+    self:_pageTitle(page, "Home", "Your connected HYDROXIDE control center")
+    local hero = self:_panel(page, 76, 110)
+    local wordmark = text(hero, "H Y D R O X I D E", 24, scheme.Accent, "bold")
+    wordmark.Position = UDim2.fromOffset(18, 16)
+    wordmark.Size = UDim2.new(1, -36, 0, 33)
+    self:_bind(wordmark, "TextColor3", "Accent")
+    local description = text(hero, "Game-specific client  •  Interface connected to FeatureManager", 12, scheme.Muted)
+    description.Position = UDim2.fromOffset(19, 59)
+    description.Size = UDim2.new(1, -35, 0, 32)
+    self:_bind(description, "TextColor3", "Muted")
+
+    local details = self:_panel(page, 201, 140)
+    self._gameLabel = self:_panelLine(details, 14, "Experience", "Resolving...")
+    self:_panelLine(details, 45, "Place ID", tostring(placeId))
+    self._statusLabel = self:_panelLine(details, 76, "Loader status", "Initializing")
+    self._featureLabel = self:_panelLine(details, 107, "Chest ESP", "OFF")
+
+    -- Game titles are looked up dynamically, not guessed.
+    task.spawn(function()
+        local ok, info = pcall(function()
+            return MarketplaceService:GetProductInfo(placeId, Enum.InfoType.Asset)
+        end)
+        if not self._closed and self._gameLabel and self._gameLabel.Parent then
+            self._gameLabel.Text = (ok and info and info.Name) or "Target experience"
+        end
+    end)
+end
+
+function MainWindow:_buildVisuals(page)
+    local scheme = Config.Themes.Default
+    self:_pageTitle(page, "Visuals", "World ESP and visual enhancements")
+    local panel = self:_panel(page, 76, 168)
+    local section = text(panel, "WORLD ESP", 13, scheme.Accent, "bold")
+    section.Position = UDim2.fromOffset(18, 13)
+    section.Size = UDim2.new(1, -32, 0, 22)
+    self:_bind(section, "TextColor3", "Accent")
+
+    local row = new("TextButton", {
+        Name = "ChestESP_Toggle",
+        Position = UDim2.fromOffset(16, 49),
+        Size = UDim2.new(1, -32, 0, 43),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local label = text(row, "Chest ESP", 16, scheme.Text, "bold")
+    label.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(label, "TextColor3", "Text")
+    local switch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, row)
+    rounded(switch, 9)
+    self._switch = switch
+    local dot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, switch)
+    rounded(dot, 7)
+    self._switchDot = dot
+
+    local subtitle = text(panel, "ChestPreset_   •   2,000 studs   •   nearest 30 outlines", 11, scheme.Muted)
+    subtitle.Position = UDim2.fromOffset(17, 100)
+    subtitle.Size = UDim2.new(1, -34, 0, 38)
+    self:_bind(subtitle, "TextColor3", "Muted")
+    self._maid:Give(row.MouseButton1Click:Connect(function()
+        local desired = not self._manager:GetFeatureState("ChestESP")
+        local ok, err = self._manager:SetFeatureState("ChestESP", desired)
+        if ok then
+            self:Notify("Chest ESP " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Chest ESP error: " .. tostring(err))
+            self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
+        end
+    end))
+    self:_drawChestToggle(false)
+end
+
+function MainWindow:_drawChestToggle(enabled)
+    if not self._switch or not self._switchDot then
+        return
+    end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._switch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._switchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
+end
+
+function MainWindow:_actionButton(parent, y, caption, click)
+    local scheme = Config.Themes.Default
+    local button = new("TextButton", {
+        Position = UDim2.fromOffset(16, y),
+        Size = UDim2.new(1, -32, 0, 37),
+        Text = caption,
+        Font = Enum.Font.Code,
+        TextSize = 15,
+        TextColor3 = scheme.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        BackgroundColor3 = scheme.Elevated,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+    }, parent)
+    rounded(button, 5)
+    self:_bind(button, "TextColor3", "Text")
+    self:_bind(button, "BackgroundColor3", "Elevated")
+    self._maid:Give(button.MouseButton1Click:Connect(click))
+    return button
+end
+
+function MainWindow:_buildSettings(page)
+    self:_pageTitle(page, "Settings", "Functional interface preferences")
+    local p1 = self:_panel(page, 76, 112)
+    self._themeButton = self:_actionButton(p1, 13, "Theme: Default", function()
+        local idx = table.find(THEME_ORDER, self._themeName) or 1
+        self:SetTheme(THEME_ORDER[(idx % #THEME_ORDER) + 1])
+        self:Notify("Theme: " .. self._themeName)
+    end)
+    self._keyButton = self:_actionButton(p1, 60, "Show/hide key: RightControl", function()
+        local idx = table.find(KEY_ORDER, self._keybind) or 1
+        self._keybind = KEY_ORDER[(idx % #KEY_ORDER) + 1]
+        self._keyButton.Text = "Show/hide key: " .. self._keybind.Name
+        self:Notify("Keybind: " .. self._keybind.Name)
+    end)
+
+    local p2 = self:_panel(page, 202, 97)
+    self:_actionButton(p2, 11, "Hide window (use keybind or H to reopen)", function()
+        self:SetVisible(false)
+    end)
+    self:_actionButton(p2, 53, "Disable all features", function()
+        local ok = self._manager:DisableFeature("ChestESP")
+        if ok then
+            self:Notify("All features disabled")
+        end
+    end)
+end
+
+function MainWindow:_refreshStatus()
+    if self._statusLabel then
+        self._statusLabel.Text = self._status
+    end
+    if self._featureLabel then
+        self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
+    end
+end
+
+function MainWindow:SetStatus(status)
+    self._status = status
+    self:_refreshStatus()
+end
+
+function MainWindow:SetVisible(visible)
+    self._hidden = not visible
+    self._window.Visible = visible
+    self._reopen.Visible = not visible
+end
+
+function MainWindow:_makeDraggable(window, grip)
+    local dragging = false
+    local origin
+    local startPosition
+    self._maid:Give(grip.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        dragging = true
+        origin = input.Position
+        startPosition = window.Position
+        local endConnection
+        endConnection = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                if endConnection then
+                    endConnection:Disconnect()
+                end
+            end
+        end)
+        self._maid:Give(endConnection)
+    end))
+    self._maid:Give(UserInputService.InputChanged:Connect(function(input)
+        if not dragging or (input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch) then
+            return
+        end
+        local delta = input.Position - origin
+        window.Position = UDim2.new(
+            startPosition.X.Scale, startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+        )
+    end))
+end
+
+function MainWindow:Notify(message)
+    if self._closed then
+        return
+    end
+    local scheme = Config.Themes[self._themeName]
+    local notification = new("TextLabel", {
+        Name = "HYDROXIDE_Notification",
+        Size = UDim2.fromOffset(390, 52),
+        Position = UDim2.new(1, -410, 1, -78),
+        BackgroundColor3 = scheme.Panel,
+        TextColor3 = scheme.Text,
+        Font = Enum.Font.Code,
+        TextSize = 15,
+        TextWrapped = true,
+        Text = "  HYDROXIDE  •  " .. tostring(message),
+        ZIndex = 20,
+    }, self._gui)
+    rounded(notification, 6)
+    local outline = new("UIStroke", {Color = scheme.Accent, Thickness = 1}, notification)
+    -- Toasts own their lifetime; no fake clickable action.
+    task.delay(3, function()
+        if notification.Parent then
+            TweenService:Create(notification, TweenInfo.new(0.2), {
+                TextTransparency = 1, BackgroundTransparency = 1,
+            }):Play()
+            TweenService:Create(outline, TweenInfo.new(0.2), {Transparency = 1}):Play()
+            task.delay(0.25, function()
+                notification:Destroy()
+            end)
+        end
+    end)
+end
+
+function MainWindow:Destroy()
+    if self._closed then
+        return
+    end
+    self._closed = true
+    self._maid:Clean()
+end
+
+return MainWindow
