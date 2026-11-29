@@ -18,6 +18,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("Fly", Fly.new())
         local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
         manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
+        local ClassicWingsVisuals = require(script.Parent.Parent.Features.ClassicWingsVisuals)
+        manager:RegisterFeature("ClassicWingsVisuals", ClassicWingsVisuals.new(manager))
         -- Local-only support contact diagnostic: never asks the server for authority.
         -- The separate server-backed module remains available for owned test places.
         local GroundedFlyClient = require(script.Parent.Parent.Features.GroundedFlyClient)
