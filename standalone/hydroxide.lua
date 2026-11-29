@@ -9399,6 +9399,18 @@ if not player then
 end
 player:WaitForChild("PlayerGui")
 
+-- Clean up leftover HOLLOWED windows from older sessions, including builds
+-- whose session cleanup reference was lost. Keep all unrelated GUIs intact.
+for _, container in ipairs({ player:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }) do
+    if container then
+        for _, child in ipairs(container:GetChildren()) do
+            if child.Name == "HOLLOWED_MainWindow" then
+                pcall(function() child:Destroy() end)
+            end
+        end
+    end
+end
+
 local previous = environment[SESSION_KEY]
 if previous and type(previous.Cleanup) == "function" then
     pcall(function() previous:Cleanup() end)
@@ -9432,7 +9444,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: two-tabs-2026-11-29 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
