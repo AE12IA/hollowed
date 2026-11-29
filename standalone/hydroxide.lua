@@ -9962,6 +9962,27 @@ function IngredientFolderESP:Enable()
             end)
         end
     end)
+    -- Some ingredient folders and their marker children stream in separately.
+    -- Watch only candidate UnionOperations, without a periodic full-world rescan.
+    self._links[#self._links+1]=workspace.DescendantAdded:Connect(function(child)
+        if not self._enabled then return end
+        local union=child:IsA("UnionOperation") and child or
+            (child.Parent and child.Parent:IsA("UnionOperation") and child.Parent)
+        if not union or not union.Parent or not union.Parent:IsA("Folder")
+           or union.Parent.Parent~=workspace then return end
+        if self:_candidate(union) then
+            local folder=union.Parent
+            if not self._folderLinks[folder] then
+                task.defer(function()
+                    if self._enabled and generation==self._generation then
+                        self:_attachFolder(folder,generation)
+                    end
+                end)
+            else
+                self:_track(union)
+            end
+        end
+    end)
     self._links[#self._links+1]=workspace.DescendantRemoving:Connect(function(child)
         if self._tracked[child] then self:_remove(child) end
         if self._folderLinks[child] then
