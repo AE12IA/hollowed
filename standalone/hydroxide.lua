@@ -1714,7 +1714,8 @@ end)()
 local ObsidianLibrary = (function()
 -- Original HYDROXIDE Obsidian UI dependency; upstream themike-fart/HYDROXIDE/DEPENDENCIES/Library.lua
 -- Copyright 2026 heisenburgah; GPL-3.0-or-later, see upstream LICENSE.
--- Vendored unchanged below for visual fidelity; HOLLOWED's feature wiring is separate.
+-- Adapted for HOLLOWED: original UI controls retained; untrusted remote execution
+-- and automatic external asset downloads removed for offline/reliable startup.
 local cloneref = (cloneref or clonereference or function(instance: any)
     return instance
 end)
@@ -1898,9 +1899,7 @@ do
         writefile(AssetPath, game:HttpGet(BaseURL .. URLPath))
     end
 
-    for _, Data in ObsidianImageManager.Assets do
-        ObsidianImageManager.DownloadAsset(Data.Path)
-    end
+    -- HOLLOWED: use built-in Roblox asset ids, never fetch external files at startup.
 end
 
 if RunService:IsStudio() then
@@ -2753,11 +2752,9 @@ function IsValidCustomIcon(Icon: string)
     return typeof(Icon) == "string" and (Icon:match("rbxasset") or Icon:match("roblox%.com/asset/%?id=") or Icon:match("rbxthumb://type="))
 end
 
-local FetchIcons, Icons = pcall(function()
-    return loadstring(
-        game:HttpGet("https://upio-github-mirror.pages.dev/source.lua")
-    )()
-end)
+-- Original UI dynamically executed a third-party icon source. HOLLOWED
+-- deliberately disables that remote code path; UI tabs remain fully usable.
+local FetchIcons, Icons = false, nil
 function Library:GetIcon(IconName: string)
     if not FetchIcons then
         return
