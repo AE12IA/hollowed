@@ -1,7 +1,7 @@
--- HYDROXIDE standalone loader.
+-- HOLLOWED standalone loader.
 -- Usage:
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
--- The full HYDROXIDE GUI and ESP are bundled in standalone/hydroxide.lua.
+-- The full HOLLOWED GUI and ESP are bundled in standalone/hydroxide.lua.
 local EXPECTED_PLACE_ID = 77356854247251
 local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 
@@ -11,34 +11,34 @@ end
 
 if game.PlaceId ~= EXPECTED_PLACE_ID then
     warn(string.format(
-        "[HYDROXIDE] Wrong game. Expected PlaceId %d, found %d. Nothing started.",
+        "[HOLLOWED] Wrong game. Expected PlaceId %d, found %d. Nothing started.",
         EXPECTED_PLACE_ID, game.PlaceId
     ))
     return
 end
 
-print("[HYDROXIDE] Downloading client...")
+print("[HOLLOWED] Downloading client...")
 local downloadOk, source = pcall(function()
     return game:HttpGet(RUNTIME_URL .. "?nocache=" .. tostring(os.time()), true)
 end)
 
 if not downloadOk or type(source) ~= "string" or #source < 1000 then
-    warn("[HYDROXIDE] Download failed: " .. tostring(source))
+    warn("[HOLLOWED] Download failed: " .. tostring(source))
     return
 end
 
 if type(loadstring) ~= "function" then
-    warn("[HYDROXIDE] This environment does not provide loadstring.")
+    warn("[HOLLOWED] This environment does not provide loadstring.")
     return
 end
 
 local program, compileError = loadstring(source)
 if not program then
-    warn("[HYDROXIDE] Compile error: " .. tostring(compileError))
+    warn("[HOLLOWED] Compile error: " .. tostring(compileError))
     return
 end
 
 local started, runtimeError = pcall(program)
 if not started then
-    warn("[HYDROXIDE] Runtime error: " .. tostring(runtimeError))
+    warn("[HOLLOWED] Runtime error: " .. tostring(runtimeError))
 end
