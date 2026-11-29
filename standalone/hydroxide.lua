@@ -253,6 +253,69 @@ end
 return FeatureManager
 end)()
 
+
+-- Per-place World ESP progression ledger. Client reports interactions, not reward confirmation.
+-- Persistent only when executor readfile/writefile are available. Reset is explicit.
+local WorldProgression = {}
+WorldProgression.__index=WorldProgression
+local WorldProgress = setmetatable({
+    _collected={},_file="HOLLOWED_world_progression_"..tostring(game.PlaceId)..".json",
+    _count=0,_automatic=true,
+},WorldProgression)
+
+local function worldKey(kind, instance, part)
+    if not part then return nil end
+    local pos=part.Position
+    -- Stable across respawns of an identical world location.
+    local function quantize(v) return tostring(math.floor(v/3+0.5)) end
+    return tostring(kind).."|"..tostring(instance.Name).."|"..
+        quantize(pos.X)..","..quantize(pos.Y)..","..quantize(pos.Z)
+end
+function WorldProgression:Load()
+    if type(readfile)~="function" then return end
+    local ok,raw=pcall(readfile,self._file)
+    if not ok or type(raw)~="string" then return end
+    local parsed,decoded=pcall(function()
+        return game:GetService("HttpService"):JSONDecode(raw)
+    end)
+    if parsed and type(decoded)=="table" then
+        self._collected={}
+        self._count=0
+        for key,value in pairs(decoded) do
+            if type(key)=="string" and value==true then
+                self._collected[key]=true
+                self._count+=1
+            end
+        end
+    end
+end
+function WorldProgression:Save()
+    if type(writefile)~="function" then return false end
+    local ok=pcall(function()
+        writefile(self._file,game:GetService("HttpService"):JSONEncode(self._collected))
+    end)
+    return ok
+end
+function WorldProgression:IsCollected(kind,instance,part)
+    local key=worldKey(kind,instance,part)
+    return key~=nil and self._collected[key]==true
+end
+function WorldProgression:Mark(kind,instance,part)
+    local key=worldKey(kind,instance,part)
+    if not key or self._collected[key] then return false end
+    self._collected[key]=true
+    self._count+=1
+    self:Save()
+    return true
+end
+function WorldProgression:Reset()
+    table.clear(self._collected)
+    self._count=0
+    self:Save()
+end
+function WorldProgression:Count() return self._count end
+WorldProgress:Load()
+
 local ChestESP = (function()
 --!strict
 -- Roblox Studio-compatible client-side chest visualizer.
@@ -441,6 +504,7 @@ function ChestESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.ChestMaxDistance
+                    and not WorldProgress:IsCollected("Chest", chest, data.Adornee)
                 data.Gui.MaxDistance = Config.ChestMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
@@ -734,6 +798,7 @@ function DiggingESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.DiggingMaxDistance
+                    and not WorldProgress:IsCollected("Digging", spot, data.Adornee)
                 data.Gui.MaxDistance = Config.DiggingMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
@@ -1027,6 +1092,7 @@ function ShipwreckESP:_update()
             if data.Gui and data.Adornee and cameraPosition then
                 local distance = (data.Adornee.Position - cameraPosition).Magnitude
                 local visible = distance <= Config.ShipwreckMaxDistance
+                    and not WorldProgress:IsCollected("Shipwreck", spot, data.Adornee)
                 data.Gui.MaxDistance = Config.ShipwreckMaxDistance
                 data.Gui.Enabled = visible
                 if visible then
@@ -1142,6 +1208,8 @@ local INTEREST_POINT_TYPES = {
     LightningField = {prefix="LightningField_",label="Lightning Field",color=Color3.fromRGB(255,235,105)},
     Box = {prefix="TinyMovableBlock_",label="Box",color=Color3.fromRGB(225,172,105)},
     Brazier = {prefix="FireplaceCageInteraction_",label="Brazier",color=Color3.fromRGB(255,137,88)},
+    WallRoots = {prefix="WallOfRoots_",label="Wall of Roots",color=Color3.fromRGB(135,232,140)},
+    ElementalDoor = {prefix="ElementalDoor_",label="Elemental Door",color=Color3.fromRGB(134,177,255)},
 }
 function InterestPointESP.new(kind)
     assert(INTEREST_POINT_TYPES[kind],"Unknown World ESP type")
@@ -1209,7 +1277,7 @@ function InterestPointESP:_refresh()
             local part=self:_part(item)
             if part and part:IsDescendantOf(workspace) then
                 local distance=(part.Position-cameraPos).Magnitude
-                if distance<=2000 then
+                if distance<=2000 and not WorldProgress:IsCollected(self._kind,item,part) then
                     candidates[#candidates+1]={item=item,data=data,part=part,distance=distance}
                 else
                     if data.gui then data.gui.Enabled=false end
@@ -9213,8 +9281,9 @@ function Window.new(manager, placeId)
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
+    local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: WorldESP-InterestPoints-20261129-v1")
+    configurationBox:AddLabel("Build: WorldESP-Progression-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9243,10 +9312,87 @@ function Window.new(manager, placeId)
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
     addToggle(espBox, "BoxESP", "Boxes ESP", "TinyMovableBlock_ markers")
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
+    addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
+    addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
+    progressionBox:AddLabel("Previously interacted locations are hidden.")
+    progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
+    local progressStatus=progressionBox:AddLabel("Hidden: "..WorldProgress:Count())
+    progressionBox:AddToggle("HOLLOWED_AutoMarkProgress", {
+        Text="Auto-mark on interaction",
+        Default=true,
+        Callback=function(enabled) WorldProgress._automatic=enabled end,
+    })
+    progressionBox:AddButton("Mark Nearest Collected",function()
+        local player=game:GetService("Players").LocalPlayer
+        local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        if not root then self:Notify("No character position");return end
+        local nearestKind,nearestItem,nearestPart,nearestDist=nil,nil,nil,18
+        local controllers={
+            {"Chest","ChestESP"},{"Digging","DiggingESP"},{"Shipwreck","ShipwreckESP"},
+            {"LightningField","LightningFieldESP"},{"Box","BoxESP"},{"Brazier","BrazierESP"},
+            {"WallRoots","WallRootsESP"},{"ElementalDoor","ElementalDoorESP"},
+        }
+        for _,info in ipairs(controllers) do
+            local controller=manager._features[info[2]]
+            if controller and controller._tracked then
+                for item,data in pairs(controller._tracked) do
+                    local part=data.Adornee or data.part
+                    if not part and controller._part then part=controller:_part(item) end
+                    if part and part:IsDescendantOf(workspace) then
+                        local dist=(part.Position-root.Position).Magnitude
+                        if dist<nearestDist and not WorldProgress:IsCollected(info[1],item,part) then
+                            nearestDist,nearestKind,nearestItem,nearestPart=dist,info[1],item,part
+                        end
+                    end
+                end
+            end
+        end
+        if nearestItem and WorldProgress:Mark(nearestKind,nearestItem,nearestPart) then
+            self:Notify("Hidden "..nearestItem.Name.." at "..math.floor(nearestDist).." studs")
+            progressStatus:SetText("Hidden: "..WorldProgress:Count())
+        else
+            self:Notify("No uncollected World ESP object within 18 studs")
+        end
+    end)
+    progressionBox:AddButton("Reset Progression",function()
+        WorldProgress:Reset()
+        progressStatus:SetText("Hidden: 0")
+        self:Notify("Progression reset: all markers may return")
+    end)
+    self._maid:Give(game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt,triggeringPlayer)
+        if not WorldProgress._automatic or triggeringPlayer~=game:GetService("Players").LocalPlayer then return end
+        local candidate=prompt.Parent
+        local controllers={
+            {"Chest","ChestESP"},{"Digging","DiggingESP"},{"Shipwreck","ShipwreckESP"},
+            {"LightningField","LightningFieldESP"},{"Box","BoxESP"},{"Brazier","BrazierESP"},
+            {"WallRoots","WallRootsESP"},{"ElementalDoor","ElementalDoorESP"},
+        }
+        local player=game:GetService("Players").LocalPlayer
+        local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        for _,info in ipairs(controllers) do
+            local controller=manager._features[info[2]]
+            if controller and controller._tracked then
+                for item,data in pairs(controller._tracked) do
+                    if candidate==item or candidate:IsDescendantOf(item) or item:IsDescendantOf(candidate) then
+                        local part=data.Adornee or data.part
+                        if not part and controller._part then part=controller:_part(item) end
+                        if part and (part.Position-root.Position).Magnitude<=20 then
+                            if WorldProgress:Mark(info[1],item,part) then
+                                progressStatus:SetText("Hidden: "..WorldProgress:Count())
+                            end
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
+            "WallRootsESP", "ElementalDoorESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9529,6 +9675,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("LightningFieldESP", InterestPointESP.new("LightningField"))
         manager:RegisterFeature("BoxESP", InterestPointESP.new("Box"))
         manager:RegisterFeature("BrazierESP", InterestPointESP.new("Brazier"))
+        manager:RegisterFeature("WallRootsESP", InterestPointESP.new("WallRoots"))
+        manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
     end,
 }
 
@@ -9641,7 +9789,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: WorldESP-Only-20261129-v2 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: WorldESP-Progression-20261129-v1 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
@@ -9650,7 +9798,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: World ESP with Lightning Fields, Boxes, Braziers / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: World ESP plus Roots, Doors and Progression / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
