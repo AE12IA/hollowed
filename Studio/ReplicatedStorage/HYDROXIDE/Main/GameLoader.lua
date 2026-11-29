@@ -3,6 +3,7 @@
 -- Future games can be added here without editing the interface or bootstrap.
 local Config = require(script.Parent.Parent.Config)
 local FeatureManager = require(script.Parent.Parent.FeatureManager)
+local RunService = game:GetService("RunService")
 
 local GameLoader = {}
 
@@ -13,11 +14,15 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ChestESP", ChestESP.new())
         local Fly = require(script.Parent.Parent.Features.Fly)
         manager:RegisterFeature("Fly", Fly.new())
+        if RunService:IsStudio() then
+            local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
+            manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
+        end
     end,
 }
 
 function GameLoader.IsSupported(placeId)
-    return placeId == Config.TargetPlaceId and PLACE_FEATURES[placeId] ~= nil
+    return placeId == Config.TargetPlaceId or RunService:IsStudio()
 end
 
 function GameLoader.Load(placeId, reportProgress)
@@ -33,7 +38,7 @@ function GameLoader.Load(placeId, reportProgress)
         if reportProgress then
             reportProgress("Registering game features...")
         end
-        PLACE_FEATURES[placeId](manager)
+        PLACE_FEATURES[Config.TargetPlaceId](manager)
     end)
     if not ok then
         manager:Cleanup()
