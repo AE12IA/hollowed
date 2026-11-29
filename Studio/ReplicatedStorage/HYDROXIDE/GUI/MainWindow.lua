@@ -276,7 +276,7 @@ function MainWindow.new(manager, placeId)
         self:_sampleDebugPanel(dt)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
-        local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
+        local featureNames = { WalkSpeed = "WalkSpeed", FlyClassicStudio = "Classic Fly",
             GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP",
             DiggingESP = "Digging ESP", ClassicWingsVisuals = "Classic Wings Visuals" }
         self:_appendDebugLog((featureNames[id] or tostring(id)) ..
@@ -296,20 +296,20 @@ function MainWindow.new(manager, placeId)
         elseif id == "FlyClassicStudio" then
             self:_drawClassicFlyToggle(enabled)
             self:_refreshStatus()
-        elseif id == "Fly" then
+        elseif id == "WalkSpeed" then
             self._recentFlyJumps = {}
             self._diagnosticLastPosition = nil
             self._diagnosticLastSample = nil
             if enabled then
                 self._flyEnabledAt = os.clock()
-                self._flySafetyMessage = "Monitoring"
+                self._flySafetyMessage = "N/A (WalkSpeed only)"
             else
                 self._flyEnabledAt = nil
                 if not self._flySafetyStopPending then
                     self._flySafetyMessage = "Inactive"
                 end
             end
-            self:_drawFlyToggle(enabled)
+            self:_drawWalkSpeedToggle(enabled)
             self:_refreshStatus()
         end
     end))
@@ -334,7 +334,7 @@ function MainWindow:_applyTheme()
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
     self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
-    self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+    self:_drawWalkSpeedToggle(self._manager:GetFeatureState("WalkSpeed"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
     self:_drawClassicWingsToggle(self._manager:GetFeatureState("ClassicWingsVisuals"))
     self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
@@ -434,7 +434,7 @@ function MainWindow:_buildHome(page, placeId)
     self:_panelLine(details, 45, "Place ID", tostring(placeId))
     self._statusLabel = self:_panelLine(details, 76, "Loader status", "Initializing")
     self._featureLabel = self:_panelLine(details, 107, "Chest ESP", "OFF")
-    self._flyStatusLabel = self:_panelLine(details, 138, "Fly", "OFF")
+    self._flyStatusLabel = self:_panelLine(details, 138, "Movement", "OFF")
 
     -- Game titles are looked up dynamically, not guessed.
     task.spawn(function()
@@ -592,23 +592,23 @@ end
 
 function MainWindow:_buildMovement(page)
     local scheme = Config.Themes.Default
-    self:_pageTitle(page, "Movement", "Camera-relative flight controls")
+    self:_pageTitle(page, "Movement", "WalkSpeed adjustment and optional flight experiments")
     local panel = self:_panel(page, 70, 295)
 
-    local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
+    local section = text(panel, "MOVEMENT", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 12)
     section.Size = UDim2.new(1, -30, 0, 24)
     self:_bind(section, "TextColor3", "Accent")
 
     local row = new("TextButton", {
-        Name = "Fly_Toggle",
+        Name = "WalkSpeed_Toggle",
         Position = UDim2.fromOffset(16, 43),
         Size = UDim2.new(1, -32, 0, 37),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
     }, panel)
-    local label = text(row, "Fly", 16, scheme.Text, "bold")
+    local label = text(row, "WalkSpeed", 16, scheme.Text, "bold")
     label.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(label, "TextColor3", "Text")
 
@@ -631,7 +631,7 @@ function MainWindow:_buildMovement(page)
     self._flySwitchDot = dot
 
     self._maid:Give(row.MouseButton1Click:Connect(function()
-        local desired = not self._manager:GetFeatureState("Fly")
+        local desired = not self._manager:GetFeatureState("WalkSpeed")
         if desired and self._manager:HasFeature("GroundedFlyExperimental") then
             local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", false)
             if not ok then self:Notify(tostring(err)); return end
@@ -643,12 +643,12 @@ function MainWindow:_buildMovement(page)
                 return
             end
         end
-        local ok, err = self._manager:SetFeatureState("Fly", desired)
+        local ok, err = self._manager:SetFeatureState("WalkSpeed", desired)
         if ok then
-            self:Notify("Fly " .. (desired and "enabled" or "disabled"))
+            self:Notify("WalkSpeed " .. (desired and "enabled" or "disabled"))
         else
-            self:Notify("Fly error: " .. tostring(err))
-            self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+            self:Notify("WalkSpeed error: " .. tostring(err))
+            self:_drawWalkSpeedToggle(self._manager:GetFeatureState("WalkSpeed"))
         end
     end))
 
@@ -695,7 +695,7 @@ function MainWindow:_buildMovement(page)
             if not ok then self:Notify(tostring(err)); return end
         end
         if desired then
-            local stopped, reason = self._manager:SetFeatureState("Fly", false)
+            local stopped, reason = self._manager:SetFeatureState("WalkSpeed", false)
             if not stopped then
                 self:Notify("Could not stop current Fly: " .. tostring(reason))
                 return
@@ -744,7 +744,7 @@ function MainWindow:_buildMovement(page)
         end
         local desired = not self._manager:GetFeatureState("GroundedFlyExperimental")
         if desired then
-            for _, featureId in ipairs({ "Fly", "FlyClassicStudio" }) do
+            for _, featureId in ipairs({ "WalkSpeed", "FlyClassicStudio" }) do
                 local ok, err = self._manager:SetFeatureState(featureId, false)
                 if not ok then self:Notify(tostring(err)); return end
             end
@@ -758,12 +758,12 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
-    local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    local speedTitle = text(panel, "Movement Speed", 14, scheme.Muted, "bold")
     self._flySpeedTitle = speedTitle
     speedTitle.Position = UDim2.fromOffset(17, 169)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
-    local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
+    local speedLabel = text(panel, "16", 14, scheme.Accent, "bold")
     speedLabel.TextXAlignment = Enum.TextXAlignment.Right
     speedLabel.Position = UDim2.new(1, -78, 0, 169)
     speedLabel.Size = UDim2.fromOffset(60, 26)
@@ -782,7 +782,7 @@ function MainWindow:_buildMovement(page)
     self:_bind(track, "BackgroundColor3", "Elevated")
     local fill = new("Frame", {
         Name = "Fill",
-        Size = UDim2.fromScale(Config.FlyDefaultSpeed / Config.FlyMaxSpeed, 1),
+        Size = UDim2.fromScale(Config.WalkSpeedDefault / Config.FlyMaxSpeed, 1),
         BackgroundColor3 = scheme.Accent,
         BorderSizePixel = 0,
     }, track)
@@ -804,7 +804,7 @@ function MainWindow:_buildMovement(page)
         if not track.Parent or track.AbsoluteSize.X < 1 then return end
         local fraction = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
         local speed = math.floor(Config.FlyMinSpeed + fraction * (Config.FlyMaxSpeed - Config.FlyMinSpeed) + 0.5)
-        local ok, err = self._manager:SetFeatureSpeed("Fly", speed)
+        local ok, err = self._manager:SetFeatureSpeed("WalkSpeed", speed)
         if ok and studioAvailable then
             ok, err = self._manager:SetFeatureSpeed("FlyClassicStudio", speed)
         end
@@ -835,7 +835,7 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: normal walk  •  Local support does not grant server flight", 11, scheme.Muted)
+    local controls = text(panel, "WASD: normal walk  •  WalkSpeed is client-side only", 11, scheme.Muted)
     controls.Position = UDim2.fromOffset(17, 225)
     controls.Size = UDim2.new(1, -34, 0, 30)
     self:_bind(controls, "TextColor3", "Muted")
@@ -859,7 +859,7 @@ function MainWindow:_buildMovement(page)
     local plus = self:_actionButton(panel, 256, "+", function() offsetBy(0.25) end)
     plus.Position = UDim2.new(1, -72, 0, 256)
     plus.Size = UDim2.fromOffset(44, 30)
-    self:_drawFlyToggle(false)
+    self:_drawWalkSpeedToggle(false)
     self:_drawClassicFlyToggle(false)
     self:_drawGroundedFlyToggle(false)
     self:_drawGroundedOffset()
@@ -923,7 +923,7 @@ function MainWindow:_drawClassicWingsToggle(enabled)
     }):Play()
 end
 
-function MainWindow:_drawFlyToggle(enabled)
+function MainWindow:_drawWalkSpeedToggle(enabled)
     if not self._flySwitch or not self._flySwitchDot then return end
     local scheme = Config.Themes[self._themeName]
     TweenService:Create(self._flySwitch, SWITCH_TWEEN, {
@@ -968,10 +968,12 @@ end
 function MainWindow:_drawFlySpeed()
     local speed = (self._manager:GetFeatureState("GroundedFlyExperimental")
         and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
-        or self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+        or (self._manager:GetFeatureState("FlyClassicStudio")
+            and self._manager:GetFeatureSpeed("FlyClassicStudio"))
+        or self._manager:GetFeatureSpeed("WalkSpeed") or Config.WalkSpeedDefault
     if self._flySpeedTitle then
         self._flySpeedTitle.Text = self._manager:GetFeatureState("GroundedFlyExperimental")
-            and "Support follow speed" or "Fly Speed"
+            and "Support follow speed" or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic Fly Speed" or "WalkSpeed")
     end
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
@@ -1021,7 +1023,7 @@ function MainWindow:_buildDiagnostics(page)
     local panel = self:_panel(page, 76, 262)
     self._diagnosticValues = {}
     local rows = {
-        { "Fly enabled", "fly" },
+        { "Movement mode", "fly" },
         { "Selected speed", "speed" },
         { "Character", "character" },
         { "Root present", "root" },
@@ -1312,7 +1314,7 @@ function MainWindow:_debugToast(key, message, minimumInterval)
 end
 
 function MainWindow:_activeControllerName()
-    if self._manager:GetFeatureState("Fly") then return "Regular Fly" end
+    if self._manager:GetFeatureState("WalkSpeed") then return "WalkSpeed" end
     if self._manager:GetFeatureState("FlyClassicStudio") then return "Classic Fly" end
     if self._manager:GetFeatureState("GroundedFlyExperimental") then
         return "Grounded Fly (client only)"
@@ -1491,7 +1493,7 @@ function MainWindow:_sampleDebugPanel(dt)
     local controller = self:_activeControllerName()
     local movementSpeed = enabled and self._manager:GetFeatureSpeed("GroundedFlyExperimental")
         or (controller == "Classic Fly" and self._manager:GetFeatureSpeed("FlyClassicStudio"))
-        or self._manager:GetFeatureSpeed("Fly") or 0
+        or self._manager:GetFeatureSpeed("WalkSpeed") or 0
     local possibleContact = info and info.LocalContactCandidate == true
     local feetDistance = info and info.FeetToPlatform
 
@@ -1567,7 +1569,7 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastSurface = nil
         self._diagnosticLastState = nil
         self._recentFlyJumps = {}
-        if self._manager:GetFeatureState("Fly") then
+        if self._manager:GetFeatureState("WalkSpeed") then
             self._flyEnabledAt = now
         end
     end
@@ -1609,7 +1611,7 @@ function MainWindow:_sampleDiagnostics(dt)
         if self._diagnosticLastPosition and self._diagnosticLastSample then
             local elapsed = math.max(now - self._diagnosticLastSample, 0.001)
             local displacement = (root.Position - self._diagnosticLastPosition).Magnitude
-            local selectedSpeed = self._manager:GetFeatureSpeed("Fly") or 0
+            local selectedSpeed = self._manager:GetFeatureSpeed("WalkSpeed") or 0
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
@@ -1631,10 +1633,10 @@ function MainWindow:_sampleDiagnostics(dt)
                 end
                 print(string.format("[HOLLOWED telemetry] anomalous displacement %.1f studs / %.3f sec; floor=%s; state=%s; anchored=%s; controller=%s",
                     displacement, elapsed, floor, state, tostring(root.Anchored),
-                    self._manager:GetFeatureState("Fly") and "Regular"
+                    self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
                         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
             or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Local" or "OFF"))))
-                local flying = self._manager:GetFeatureState("Fly")
+                local flying = false -- WalkSpeed is not flight: no automatic flight shutdown
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
                     local recent = self._recentFlyJumps
@@ -1646,7 +1648,7 @@ function MainWindow:_sampleDiagnostics(dt)
                     if #recent >= FLY_JUMP_LIMIT then
                         self._flySafetyStopPending = true
                         self._flySafetyMessage = "Stopped: repeated jumps"
-                        local ok, err = self._manager:SetFeatureState("Fly", false)
+                        local ok, err = self._manager:SetFeatureState("WalkSpeed", false)
                         self._flySafetyStopPending = false
                         if ok then
                             self:Notify("Fly stopped: repeated position jumps detected")
@@ -1668,13 +1670,13 @@ function MainWindow:_sampleDiagnostics(dt)
     if self._debugPaused or not self._diagnosticValues then return end
 
     local values = self._diagnosticValues
-    values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
+    values.fly.Text = self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
                 or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     values.speed.Text = tostring(
         (self._manager:GetFeatureState("GroundedFlyExperimental")
             and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
-        or self._manager:GetFeatureSpeed("Fly") or "--")
+        or self._manager:GetFeatureSpeed("WalkSpeed") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
     if root and root:IsA("BasePart") then
@@ -1729,7 +1731,7 @@ function MainWindow:_buildSettings(page)
     self:_actionButton(p2, 53, "Disable all features", function()
         local chestOk = self._manager:DisableFeature("ChestESP")
         local diggingOk = self._manager:DisableFeature("DiggingESP")
-        local flyOk = self._manager:DisableFeature("Fly")
+        local flyOk = self._manager:DisableFeature("WalkSpeed")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
         local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
         local wingsOk = not self._manager:HasFeature("ClassicWingsVisuals") or self._manager:DisableFeature("ClassicWingsVisuals")
@@ -1747,7 +1749,7 @@ function MainWindow:_refreshStatus()
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
     end
     if self._flyStatusLabel then
-        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "Regular"
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
             or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
                 or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     end
