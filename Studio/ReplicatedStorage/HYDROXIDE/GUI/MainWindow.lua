@@ -1053,14 +1053,14 @@ function MainWindow:_buildDiagnostics(page)
     self._debugLogLabel = logText
     self._debugLogScroller = logScroll
 
-    -- Read-only TextBox is selectable when clipboard functions are unavailable.
+    -- Selectable fallback: user may focus, select all, and copy manually.
     local copyBox = new("TextBox", {
         Name = "SelectDiagnosticsText",
         Visible = false,
         Position = UDim2.fromOffset(15, 79),
         Size = UDim2.new(1, -30, 0, 207),
         Text = "",
-        TextEditable = false,
+        TextEditable = true,
         ClearTextOnFocus = false,
         MultiLine = true,
         TextWrapped = false,
@@ -1245,7 +1245,7 @@ function MainWindow:_sampleDebugPanel(dt)
     v.distance.Text = feetDistance and string.format("%.2f studs (feet/top)", feetDistance) or "--"
     v.activeController.Text = controller
     v.activeSpeed.Text = string.format("%.0f studs/s", movementSpeed)
-    v.groundState.Text = floor == "Air" and "Airborne (local)" or "Grounded (local)"
+    v.groundState.Text = not humanoid and "Unknown" or (floor == "Air" and "Airborne (local)" or "Grounded (local)")
     v.transition.Text = self._debugLastTransition
     self._debugSnapshot = self:_diagnosticsText()
 end
@@ -1363,7 +1363,8 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastPosition = nil
         self._diagnosticLastSample = nil
     end
-    if not self._diagnosticValues then return end
+    -- Pause affects display updates, not safety monitoring or event capture.
+    if self._debugPaused or not self._diagnosticValues then return end
 
     local values = self._diagnosticValues
     values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
