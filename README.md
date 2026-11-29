@@ -1,31 +1,31 @@
 # HYDROXIDE — Studio Edition
 
-A new, connected **Roblox Studio-compatible** HYDROXIDE-style client UI for **PlaceId \`77356854247251\`**.
+A new, connected **Roblox Studio-compatible** HYDROXIDE-style client UI for **PlaceId `77356854247251`**.
 
-This repository contains **new application code**, not a working copy of the old executor-oriented HYDROXIDE client. It borrows the original visual patterns (dark panel, Code typography, sidebar tabs, accent palette, 32x18 animated switch), without loading the old exploit/remote loader or requiring \`getgenv\`, \`game:HttpGet\`, or \`loadstring\`.
+This repository contains **new application code**, not a working copy of the old executor-oriented HYDROXIDE client. It borrows the original visual patterns (dark panel, Code typography, sidebar tabs, accent palette, 32x18 animated switch), without loading the old exploit/remote loader or requiring `getgenv`, `game:HttpGet`, or `loadstring`.
 
 ## Getting started
 
-**Option A: Rojo.** Use \`default.project.json\` with Rojo to sync the project into your own Roblox Studio experience.
+**Option A: Rojo.** Use `default.project.json` with Rojo to sync the project into your own Roblox Studio experience.
 
 **Option B: manual import.**
 
-1. In Roblox Studio, create \`ReplicatedStorage > HYDROXIDE\` as a Folder.
-2. Inside it, create \`Config\` and \`FeatureManager\` as **ModuleScripts**, using the respective \`.lua\` source.
-3. Create \`HYDROXIDE > Shared > Maid\` as a ModuleScript.
-4. Create \`HYDROXIDE > Features > ChestESP\` as a ModuleScript.
-5. Create \`HYDROXIDE > GUI > MainWindow\` as a ModuleScript.
-6. Create a **LocalScript** at \`StarterPlayer > StarterPlayerScripts > Hydroxide\`, using \`Hydroxide.client.lua\`.
+1. In Roblox Studio, create `ReplicatedStorage > HYDROXIDE` as a Folder.
+2. Inside it, create `Config` and `FeatureManager` as **ModuleScripts**, using the respective `.lua` source.
+3. Create `HYDROXIDE > Shared > Maid` as a ModuleScript.
+4. Create `HYDROXIDE > Features > ChestESP` as a ModuleScript.
+5. Create `HYDROXIDE > GUI > MainWindow` as a ModuleScript.
+6. Create a **LocalScript** at `StarterPlayer > StarterPlayerScripts > Hydroxide`, using `Hydroxide.client.lua`.
 7. Set the target experience's **PlaceId** to the configured value by running it in the target place; the script intentionally declines to initialize elsewhere.
 8. Press Play to test from a client. Use the Visuals tab to switch Chest ESP ON or OFF.
 
-**Important:** \`game.PlaceId\` is *not* \`game.GameId\` (which identifies a universe). The loader checks **PlaceId** exactly, as requested. For a test place that you own, temporarily change \`Config.TargetPlaceId\` to that place ID and restore it for production.
+**Important:** `game.PlaceId` is *not* `game.GameId` (which identifies a universe). The loader checks **PlaceId** exactly, as requested. For a test place that you own, temporarily change `Config.TargetPlaceId` to that place ID and restore it for production.
 
-A GitHub \`/blob/\` URL returns HTML, not code. Even a raw \`.lua\` URL is **not** a valid substitute for this package's Roblox \`ModuleScript\` instances: the relative \`require(script.Parent...)\` references depend on the Explorer hierarchy.
+A GitHub `/blob/` URL returns HTML, not code. Even a raw `.lua` URL is **not** a valid substitute for this package's Roblox `ModuleScript` instances: the relative `require(script.Parent...)` references depend on the Explorer hierarchy.
 
 ## Runtime architecture
 
-\`\`\`
+```
 StarterPlayerScripts/Hydroxide.client.lua
   ├─ verify game.PlaceId == Config.TargetPlaceId
   ├─ require FeatureManager and Features.ChestESP
@@ -41,17 +41,17 @@ ReplicatedStorage/HYDROXIDE/
   ├─ FeatureManager
   ├─ Features/ChestESP
   └─ GUI/MainWindow
-\`\`\`
+```
 
-The GUI **never manipulates ChestESP directly**. It calls \`FeatureManager:SetFeatureState("ChestESP", ...)\`; the manager invokes the feature controller and publishes \`OnStateChanged\`. The GUI updates its switch and Home status from that authoritative state.
+The GUI **never manipulates ChestESP directly**. It calls `FeatureManager:SetFeatureState("ChestESP", ...)`; the manager invokes the feature controller and publishes `OnStateChanged`. The GUI updates its switch and Home status from that authoritative state.
 
 ## Chest ESP behavior
 
 - OFF by default; enabling happens only by user action on the **Visuals** tab.
-- Client-side matching of \`Workspace\` Models/BaseParts whose names begin with \`ChestPreset_\`.
+- Client-side matching of `Workspace` Models/BaseParts whose names begin with `ChestPreset_`.
 - Detection of existing chests and new/streamed-in instances, including Models that get their parts later.
-- Gold \`BillboardGui\` above chests, diamond and \`Chest [distance]m\` label. The number is **distance in studs**, although the requested display suffix is \`m\`.
-- Hidden farther than **2000 studs**; nearest **30** eligible chests outlined with \`Highlight\`.
+- Gold `BillboardGui` above chests, diamond and `Chest [distance]m` label. The number is **distance in studs**, although the requested display suffix is `m`.
+- Hidden farther than **2000 studs**; nearest **30** eligible chests outlined with `Highlight`.
 - Camera-to-chest distances refreshed approximately every **0.15 seconds**.
 - Disabling destroys every ESP object and disconnects all feature-specific listeners.
 - Feature manager cleanup and LocalScript destruction attempt to disable everything.
@@ -59,7 +59,7 @@ The GUI **never manipulates ChestESP directly**. It calls \`FeatureManager:SetFe
 
 ## Interface & settings
 
-Visual references inspected from original \`themike-fart/HYDROXIDE\`: \`DEPENDENCIES/Library.lua\` \`Funcs:AddToggle\`, \`Window:AddTab\`, \`Library:Notify\`, \`Library:MakeDraggable\`, and \`DEPENDENCIES/ThemeManager.lua\` built-in palettes. New code reproduces the appearance and callback semantics with normal Studio APIs rather than copying the executor-only library wholesale.
+Visual references inspected from original `themike-fart/HYDROXIDE`: `DEPENDENCIES/Library.lua` `Funcs:AddToggle`, `Window:AddTab`, `Library:Notify`, `Library:MakeDraggable`, and `DEPENDENCIES/ThemeManager.lua` built-in palettes. New code reproduces the appearance and callback semantics with normal Studio APIs rather than copying the executor-only library wholesale.
 
 - Home, Visuals, Settings sidebar sections.
 - Dark UI; Default, Nord, Dracula theme cycling.
@@ -75,4 +75,4 @@ A source-level API/architecture review and GitHub integrity checks can be perfor
 
 ## Licensing and provenance
 
-This is newly written Studio-compatible code inspired by HYDROXIDE's GUI conventions. The original source reports GPL-3.0-or-later; **verify its full licensing and third-party provenance** if importing any original source files. This project does not redistribute the old \`DEPENDENCIES/Library.lua\` or feature scripts.
+This is newly written Studio-compatible code inspired by HYDROXIDE's GUI conventions. The original source reports GPL-3.0-or-later; **verify its full licensing and third-party provenance** if importing any original source files. This project does not redistribute the old `DEPENDENCIES/Library.lua` or feature scripts.
