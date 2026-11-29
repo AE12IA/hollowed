@@ -195,3 +195,9 @@ For a real Skywalker test, use a character who legitimately has that ability, ke
 Each manually labelled run collects elapsed duration, approximate client-observed cumulative airborne time, longest continuous observed Air interval, number of large client position changes, root Anchored count versus samples, and final Humanoid state / FloorMaterial. Events are logged with the chosen reference label. Sampling uses the existing ~0.25-second diagnostics cadence. A run stops automatically if the character changes, Classic Fly is switched off during a Classic run, or a HOLLOWED Fly controller is enabled during a Skywalker reference. **The tool cannot verify Skywalker ability activation; the label is manually selected.** Neither run measures server authority or proves why movement is accepted/rejected.
 
 The comparison appears above the existing bounded event log in the scrollable diagnostics page. Existing diagnostics, client-only grounded test, and both Fly controllers remain unchanged.
+
+## Digging Spot ESP
+
+A second **Visuals → Digging Spot ESP** toggle is independent of Chest ESP. It detects streamed `Model` and `BasePart` instances named `DiggingPoint_...` (as shown under the game's `InterestPoints` folder), and applies a mint-green diamond distance label and up to 30 nearest outlines within 2,000 studs. The feature mirrors Chest ESP's periodic update, streaming add/remove handling, and disable/respawn GUI cleanup. It does not activate digging interactions, collect loot or change world objects. The server may not replicate distant digging points to the client under StreamingEnabled; only locally present instances can be shown.
+
+The implementation is `Studio/ReplicatedStorage/HYDROXIDE/Features/DiggingESP.lua`, registered in GameLoader and bundled into `standalone/hydroxide.lua`. Regular Fly, Classic Fly, Grounded Fly, and Chest ESP are unchanged.
