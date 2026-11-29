@@ -215,3 +215,11 @@ The primary Movement toggle is now **WalkSpeed**, with a default target of **16 
 The original HYDROXIDE Rogue Lineage source instead adds an `IntValue` called `SpeedBoost` under `Character.Boosts`; that mechanism is game-specific, so HOLLOWED does **not** create fake `Boosts` or `SpeedBoost` values. It provides the native Roblox WalkSpeed equivalent rather than pretending to change a server-authorized buff.
 
 **Scope:** Only the former Regular Fly GUI slot and its feature registration were replaced. Original Classic Fly, Grounded Fly Experimental (Client), Wings Visuals, both ESPs, and diagnostics remain available. The old `Features/Fly.lua` source file is retained for reference but is no longer registered or bundled as the primary Movement controller. The movement slider also adjusts Classic/experimental speeds when manually changed, retaining previous shared-slider behavior.
+
+## Shipwreck ESP
+
+Under **Visuals → Shipwreck ESP**, a third independent world-ESP toggle highlights client-visible `Model` and `BasePart` instances beginning with `Shipwreck_`, as observed under `InterestPoints` (for example `Shipwreck_367019`). Each marker has a blue diamond and a `Shipwreck [distance]` label. The nearest 30 eligible targets get outlines within 2,000 studs. The feature follows the Chest/Digging ESP architecture and handles Workspace streaming, disable and unload cleanup.
+
+The detector targets **shipwreck location objects**, not `ShipwreckInteraction` scripts. Models must have a BasePart for position-based markers. It works independently from Chest ESP and Digging Spot ESP, and neither activates interactions nor retrieves treasure. With StreamingEnabled, only replicated/client-loaded locations can appear.
+
+Code: `Studio/ReplicatedStorage/HYDROXIDE/Features/ShipwreckESP.lua`, registered through `GameLoader.lua` and included in `standalone/hydroxide.lua`. No movement controllers were changed.
