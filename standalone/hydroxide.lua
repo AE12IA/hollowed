@@ -9179,8 +9179,9 @@ function Window.new(manager, placeId)
     local ingredientBox = visualTab:AddLeftGroupbox("Ingredient ESP")
     local distanceBox = visualTab:AddRightGroupbox("ESP Distance")
     local memoryBox = visualTab:AddRightGroupbox("Ingredient Location Memory")
+    local folderBox = visualTab:AddLeftGroupbox("HYDROXIDE Ingredient Detection")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: IngredientMemory-20261129-v1")
+    configurationBox:AddLabel("Build: IngredientFolders-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9236,6 +9237,11 @@ function Window.new(manager, placeId)
         "Mark previously seen ingredient spots after streaming out")
     memoryBox:AddLabel("Grey markers = last-known locations, not confirmed items.")
     memoryBox:AddLabel("Only spots discovered this session are remembered.")
+    addToggle(folderBox, "IngredientFolderESP", "Folder Ingredient ESP (Experimental)",
+        "HYDROXIDE-style detection of replicated ingredient folders")
+    folderBox:AddLabel("Unknown assets show as Ingredient (?)")
+    folderBox:AddLabel("Only already-replicated Workspace objects are visible.")
+    local folderStatus=folderBox:AddLabel("Folder scan: disabled")
     local memoryStatus=memoryBox:AddLabel("Remembered: 0 | Visible: 0")
     memoryBox:AddButton("Clear Remembered Locations", function()
         ingredientMemory:Clear()
@@ -9274,13 +9280,20 @@ function Window.new(manager, placeId)
         ingredientStatus:SetText(#ingredients>0 and table.concat(ingredients," | ") or "Detected: enable an ingredient toggle")
         local remembered,shown=ingredientMemory:GetCounts()
         memoryStatus:SetText(string.format("Remembered: %d | Visible: %d",remembered,shown))
+        if manager:GetFeatureState("IngredientFolderESP") then
+            local folders,found,visible=manager:GetFeatureTelemetry("IngredientFolderESP")
+            folderStatus:SetText(string.format("Folders: %d | Objects: %d | In range: %d",
+                folders or 0,found or 0,visible or 0))
+        else
+            folderStatus:SetText("Folder scan: disabled")
+        end
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
             "FoiralESP", "VantaBlackESP", "HealPlantESP", "GreyMushroomESP", "ManaFlowerESP",
-            "IngredientMemory",
+            "IngredientMemory", "IngredientFolderESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9780,6 +9793,214 @@ function TrinketESP:Disable()
 end
 function TrinketESP:Cleanup() self:Disable() end
 
+
+-- HYDROXIDE-style ingredient-folder discovery experiment.
+-- Search Workspace root folders once for replicated UnionOperations with
+-- ClickDetector + Blacklist. Does not override Roblox streaming.
+local IngredientFolderESP = {}
+IngredientFolderESP.__index = IngredientFolderESP
+
+function IngredientFolderESP.new()
+    return setmetatable({
+        _enabled=false, _links={}, _folderLinks={}, _tracked={},
+        _folders={}, _folderCount=0, _seen=0, _visible=0, _elapsed=0,
+        _scanning=false, _generation=0,
+    },IngredientFolderESP)
+end
+
+function IngredientFolderESP:_candidate(item)
+    return item:IsA("UnionOperation")
+       and item:FindFirstChild("ClickDetector")~=nil
+       and item:FindFirstChild("Blacklist")~=nil
+end
+
+function IngredientFolderESP:_category(item)
+    local label=item:GetAttribute("IngredientName") or item:GetAttribute("ItemName")
+    if type(label)=="string" and #label>0 then return label end
+    for _,field in ipairs({"IngredientName","ItemName","DisplayName"}) do
+        local v=item:FindFirstChild(field)
+        if v and v:IsA("StringValue") and v.Value~="" then return v.Value end
+    end
+    if item.Name~="Union" and item.Name~="UnionOperation" and item.Name~="Part" then
+        return item.Name
+    end
+    -- HYDROXIDE uses a game-specific AssetId lookup table here. Never invent
+    -- the identity for an unknown asset in this different experience.
+    return "Ingredient (?)"
+end
+
+function IngredientFolderESP:_remove(item)
+    local data=self._tracked[item]
+    if not data then return end
+    if data.gui then data.gui:Destroy() end
+    if data.outline then data.outline:Destroy() end
+    self._tracked[item]=nil
+end
+
+function IngredientFolderESP:_track(item)
+    if not self._enabled or not self:_candidate(item) then return end
+    if not item:IsDescendantOf(workspace) then return end
+    if not self._tracked[item] then
+        self._tracked[item]={}
+    end
+end
+
+function IngredientFolderESP:_attachFolder(folder, generation)
+    if self._folderLinks[folder] or not self._enabled then return end
+    self._folders[folder]=true
+    self._folderCount+=1
+    self._folderLinks[folder]=folder.ChildAdded:Connect(function(child)
+        if self._enabled then
+            -- ClickDetector and Blacklist may appear after the UnionOperation.
+            task.defer(function()
+                if self._enabled and self:_candidate(child) then self:_track(child) end
+            end)
+        end
+    end)
+    for index,child in ipairs(folder:GetChildren()) do
+        if not self._enabled or generation~=self._generation then return end
+        self:_track(child)
+        if index%150==0 then task.wait() end
+    end
+end
+
+function IngredientFolderESP:_checkFolder(folder,generation)
+    if not folder:IsA("Folder") or folder.Parent~=workspace then return end
+    if self._folderLinks[folder] then return end
+    for index,child in ipairs(folder:GetChildren()) do
+        if not self._enabled or generation~=self._generation then return end
+        if self:_candidate(child) then
+            self:_attachFolder(folder,generation)
+            return
+        end
+        if index%150==0 then task.wait() end
+    end
+end
+
+function IngredientFolderESP:_refresh()
+    local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local camera=workspace.CurrentCamera
+    if not pg or not camera then return end
+    local eligible={}
+    local cameraPosition=camera.CFrame.Position
+    local count=0
+    for part,data in pairs(self._tracked) do
+        if not self._enabled or not part:IsDescendantOf(workspace) or not self:_candidate(part) then
+            self:_remove(part)
+        else
+            count+=1
+            local distance=(cameraPosition-part.Position).Magnitude
+            if distance<=ESP_STUDS_DISTANCE then
+                eligible[#eligible+1]={part=part,data=data,distance=distance}
+            else
+                if data.gui then data.gui.Enabled=false end
+                if data.outline then data.outline:Destroy(); data.outline=nil end
+            end
+        end
+    end
+    self._seen=count
+    table.sort(eligible,function(a,b)return a.distance<b.distance end)
+    self._visible=#eligible
+    for index,entry in ipairs(eligible) do
+        local part,data=entry.part,entry.data
+        if index<=45 then
+            if not data.gui or not data.gui.Parent then
+                local gui=Instance.new("BillboardGui")
+                gui.Name="HOLLOWED_FolderIngredient"
+                gui.Adornee=part
+                gui.AlwaysOnTop=true
+                gui.Size=UDim2.fromOffset(168,42)
+                gui.StudsOffsetWorldSpace=Vector3.new(0,2.4,0)
+                gui.ResetOnSpawn=false
+                local label=Instance.new("TextLabel")
+                label.Size=UDim2.fromScale(1,1)
+                label.BackgroundTransparency=1
+                label.TextColor3=Color3.fromRGB(255,215,120)
+                label.TextStrokeTransparency=0.25
+                label.Font=Enum.Font.GothamBold
+                label.TextSize=12
+                label.Parent=gui
+                gui.Parent=pg
+                data.gui,data.label=gui,label
+            end
+            data.gui.MaxDistance=ESP_STUDS_DISTANCE
+            data.gui.Enabled=true
+            data.label.Text=string.format("%s [%dm]",self:_category(part),math.floor(entry.distance+0.5))
+            if not data.outline then
+                local highlight=Instance.new("Highlight")
+                highlight.Name="HOLLOWED_FolderIngredientOutline"
+                highlight.Adornee=part
+                highlight.FillTransparency=1
+                highlight.OutlineTransparency=0.2
+                highlight.OutlineColor=Color3.fromRGB(255,215,120)
+                highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                highlight.Parent=part
+                data.outline=highlight
+            end
+        else
+            if data.gui then data.gui.Enabled=false end
+            if data.outline then data.outline:Destroy();data.outline=nil end
+        end
+    end
+end
+
+function IngredientFolderESP:GetTelemetry()
+    return self._folderCount,self._seen,self._visible
+end
+
+function IngredientFolderESP:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._generation+=1
+    local generation=self._generation
+    self._links[#self._links+1]=workspace.ChildAdded:Connect(function(child)
+        if self._enabled and child:IsA("Folder") then
+            task.defer(function()
+                if self._enabled and generation==self._generation then
+                    self:_checkFolder(child,generation)
+                end
+            end)
+        end
+    end)
+    self._links[#self._links+1]=workspace.DescendantRemoving:Connect(function(child)
+        if self._tracked[child] then self:_remove(child) end
+        if self._folderLinks[child] then
+            self._folderLinks[child]:Disconnect()
+            self._folderLinks[child]=nil
+            self._folders[child]=nil
+            self._folderCount=math.max(0,self._folderCount-1)
+        end
+    end)
+    self._links[#self._links+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=0.7 then
+            self._elapsed=0
+            self:_refresh()
+        end
+    end)
+    task.spawn(function()
+        for index,child in ipairs(workspace:GetChildren()) do
+            if not self._enabled or generation~=self._generation then return end
+            if child:IsA("Folder") then self:_checkFolder(child,generation) end
+            if index%12==0 then task.wait() end
+        end
+    end)
+end
+
+function IngredientFolderESP:Disable()
+    self._enabled=false
+    self._generation+=1
+    for _,conn in ipairs(self._links) do conn:Disconnect() end
+    table.clear(self._links)
+    for _,conn in pairs(self._folderLinks) do conn:Disconnect() end
+    table.clear(self._folderLinks)
+    table.clear(self._folders)
+    self._folderCount=0
+    for item in pairs(self._tracked) do self:_remove(item) end
+    self._seen,self._visible,self._elapsed=0,0,0
+end
+function IngredientFolderESP:Cleanup() self:Disable() end
+
 local GameLoader = (function()
 --!strict
 -- Central registry for place-specific feature bundles.
@@ -9809,6 +10030,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("GreyMushroomESP", TrinketESP.new("GreyMushroom"))
         manager:RegisterFeature("ManaFlowerESP", TrinketESP.new("ManaFlower"))
         manager:RegisterFeature("IngredientMemory", ingredientMemory)
+        manager:RegisterFeature("IngredientFolderESP", IngredientFolderESP.new())
     end,
 }
 
@@ -9924,7 +10146,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Config with Ingredient Memory. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Config with Ingredient Folder Detection. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
