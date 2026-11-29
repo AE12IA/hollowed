@@ -8959,7 +8959,6 @@ local ESP_STUDS_DISTANCE = 300
 -- Session only: discovered positions are not saved to disk or shared with the server.
 local IngredientLocationMemory = {}
 IngredientLocationMemory.__index = IngredientLocationMemory
-local ingredientMemory = IngredientLocationMemory.new and nil or nil
 
 function IngredientLocationMemory.new()
     return setmetatable({
