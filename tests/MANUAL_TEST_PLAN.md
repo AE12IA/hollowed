@@ -2,17 +2,17 @@
 
 **Status: not executed.** Run inside a Roblox Studio test client in an experience/place you are authorized to edit.
 
-1. With \`TargetPlaceId\` set to the current test place, press **Play**. Look for "HYDROXIDE / READY", then Home/Visuals/Settings. Confirm Home says Ready.
+1. With `TargetPlaceId` set to the current test place, press **Play**. Look for "HYDROXIDE / READY", then Home/Visuals/Settings. Confirm Home says Ready.
 2. In a separate place with a different PlaceId, leave the original config unchanged: the loader must show "WRONG PLACE" and must not register features.
-3. Create a Model called \`ChestPreset_TestA\` in Workspace and insert an Anchored BasePart; also create a BasePart \`ChestPreset_TestB\`. Ensure neither appears as an ESP before activating the toggle.
+3. Create a Model called `ChestPreset_TestA` in Workspace and insert an Anchored BasePart; also create a BasePart `ChestPreset_TestB`. Ensure neither appears as an ESP before activating the toggle.
 4. Click Visuals → Chest ESP once. Confirm two gold diamond Billboards and distance labels appear, with matching outlines.
 5. Move the camera; labels must update roughly every 0.15 seconds. Check distance is **studs** (despite the requested "m" display suffix).
 6. Place one chest more than 2000 studs from the camera. Confirm no label or outline for it.
 7. Create 35+ distinct nearby chests. Count Highlight instances under chests: at most 30; nearest eligible should receive them. Roblox rendering may display fewer.
-8. Add a \`ChestPreset_\` Model with no parts, then insert a Part later. Its GUI should appear after the Part is added.
+8. Add a `ChestPreset_` Model with no parts, then insert a Part later. Its GUI should appear after the Part is added.
 9. Remove a chest's BasePart and re-add a new BasePart, or stream the model out and back in. The GUI should be rebuilt with the new Adornee and no orphaned previous objects.
 10. Destroy or rename a chest; its GUI and Highlight should disappear.
-11. Click OFF. Under PlayerGui, verify zero \`HydroxideChestESP\` Billboards; in Workspace, zero \`HydroxideChestESPOutline\` Highlights created by this feature.
+11. Click OFF. Under PlayerGui, verify zero `HydroxideChestESP` Billboards; in Workspace, zero `HydroxideChestESPOutline` Highlights created by this feature.
 12. Toggle ON/OFF ten times. Confirm no duplicate GUI objects or event responses and no rising connection/object counts.
 13. Change Settings theme three times; verify sidebar and switch follow the palette. Cycle keybind and hide/reopen via key and H button.
 14. Confirm minimization and dragging work, and notifications disappear. Confirm Home shows the actual Chest ESP ON/OFF state.
