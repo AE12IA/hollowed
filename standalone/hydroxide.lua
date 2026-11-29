@@ -8955,6 +8955,141 @@ end)()
 -- Shared ESP distance is captured by the GUI and feature controllers.
 local ESP_STUDS_DISTANCE = 300
 
+-- Last-known world positions for streamed-out ingredients (never claims a live pickup).
+-- Session only: discovered positions are not saved to disk or shared with the server.
+local IngredientLocationMemory = {}
+IngredientLocationMemory.__index = IngredientLocationMemory
+local ingredientMemory = IngredientLocationMemory.new and nil or nil
+
+function IngredientLocationMemory.new()
+    return setmetatable({
+        _enabled=false, _records={}, _markers={}, _count=0,
+        _elapsed=0, _connection=nil, _limit=250,
+    },IngredientLocationMemory)
+end
+
+function IngredientLocationMemory:Remember(kind, position)
+    if not self._enabled or typeof(position)~="Vector3" then return end
+    local x=math.floor(position.X/5+0.5)
+    local y=math.floor(position.Y/5+0.5)
+    local z=math.floor(position.Z/5+0.5)
+    local key=kind..":"..x..":"..y..":"..z
+    local entry=self._records[key]
+    if entry then
+        entry.position=position
+        entry.seen=os.clock()
+        return
+    end
+    if self._count>=self._limit then return end
+    self._records[key]={kind=kind,position=position,seen=os.clock()}
+    self._count+=1
+end
+
+function IngredientLocationMemory:_destroyMarker(key)
+    local marker=self._markers[key]
+    if not marker then return end
+    if marker.gui then marker.gui:Destroy() end
+    if marker.part then marker.part:Destroy() end
+    self._markers[key]=nil
+end
+
+function IngredientLocationMemory:_render()
+    if not self._enabled then return end
+    local camera=workspace.CurrentCamera
+    local player=game:GetService("Players").LocalPlayer
+    local pg=player and player:FindFirstChildOfClass("PlayerGui")
+    if not camera or not pg then return end
+    local now=os.clock()
+    local nearby={}
+    local cameraPosition=camera.CFrame.Position
+    for key,entry in pairs(self._records) do
+        local distance=(entry.position-cameraPosition).Magnitude
+        if now-entry.seen>2.5 and distance<=ESP_STUDS_DISTANCE then
+            nearby[#nearby+1]={key=key,entry=entry,distance=distance}
+        else
+            self:_destroyMarker(key)
+        end
+    end
+    table.sort(nearby,function(a,b)return a.distance<b.distance end)
+    for index,data in ipairs(nearby) do
+        if index>60 then
+            self:_destroyMarker(data.key)
+        else
+            local marker=self._markers[data.key]
+            if not marker then
+                local anchor=Instance.new("Part")
+                anchor.Name="HOLLOWED_LastKnownIngredient"
+                anchor.Size=Vector3.new(0.1,0.1,0.1)
+                anchor.Transparency=1
+                anchor.Anchored=true
+                anchor.CanCollide=false
+                anchor.CanTouch=false
+                anchor.CanQuery=false
+                anchor.CFrame=CFrame.new(data.entry.position)
+                anchor.Parent=workspace
+                local gui=Instance.new("BillboardGui")
+                gui.Name="HOLLOWED_LastKnownMarker"
+                gui.Adornee=anchor
+                gui.AlwaysOnTop=true
+                gui.ResetOnSpawn=false
+                gui.MaxDistance=ESP_STUDS_DISTANCE
+                gui.Size=UDim2.fromOffset(190,32)
+                gui.StudsOffsetWorldSpace=Vector3.new(0,2.4,0)
+                local text=Instance.new("TextLabel")
+                text.Size=UDim2.fromScale(1,1)
+                text.BackgroundTransparency=1
+                text.Font=Enum.Font.Gotham
+                text.TextSize=12
+                text.TextColor3=Color3.fromRGB(178,184,194)
+                text.TextStrokeTransparency=0.25
+                text.Parent=gui
+                gui.Parent=pg
+                marker={part=anchor,gui=gui,label=text}
+                self._markers[data.key]=marker
+            end
+            marker.gui.MaxDistance=ESP_STUDS_DISTANCE
+            marker.label.Text=string.format("%s (last seen) [%dm]",
+                data.entry.kind,math.floor(data.distance+0.5))
+        end
+    end
+end
+
+function IngredientLocationMemory:GetCounts()
+    local shown=0
+    for _ in pairs(self._markers) do shown+=1 end
+    return self._count,shown
+end
+
+function IngredientLocationMemory:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._connection=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=1 then
+            self._elapsed=0
+            self:_render()
+        end
+    end)
+end
+
+function IngredientLocationMemory:Disable()
+    self._enabled=false
+    if self._connection then self._connection:Disconnect();self._connection=nil end
+    for key in pairs(self._markers) do self:_destroyMarker(key) end
+end
+
+function IngredientLocationMemory:Clear()
+    self:Disable()
+    table.clear(self._records)
+    self._count=0
+end
+
+function IngredientLocationMemory:Cleanup()
+    self:Clear()
+end
+
+local ingredientMemory=IngredientLocationMemory.new()
+
 local MainWindow = (function()
 --!strict
 -- HOLLOWED feature adapter for the ORIGINAL HYDROXIDE Obsidian UI library.
@@ -9044,8 +9179,9 @@ function Window.new(manager, placeId)
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local ingredientBox = visualTab:AddLeftGroupbox("Ingredient ESP")
     local distanceBox = visualTab:AddRightGroupbox("ESP Distance")
+    local memoryBox = visualTab:AddRightGroupbox("Ingredient Location Memory")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: ESP-Performance-ManaFlower-v5")
+    configurationBox:AddLabel("Build: IngredientMemory-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9097,6 +9233,18 @@ function Window.new(manager, placeId)
         end,
     })
     distanceBox:AddLabel("Shorter range improves performance.")
+    addToggle(memoryBox, "IngredientMemory", "Remember Ingredient Locations",
+        "Mark previously seen ingredient spots after streaming out")
+    memoryBox:AddLabel("Grey markers = last-known locations, not confirmed items.")
+    memoryBox:AddLabel("Only spots discovered this session are remembered.")
+    local memoryStatus=memoryBox:AddLabel("Remembered: 0 | Visible: 0")
+    memoryBox:AddButton("Clear Remembered Locations", function()
+        ingredientMemory:Clear()
+        if manager:GetFeatureState("IngredientMemory") then
+            ingredientMemory:Enable()
+        end
+        self:Notify("Remembered locations cleared")
+    end)
     local ingredientStatus=ingredientBox:AddLabel("Detected: enable an ingredient toggle")
     local trinketStatus=trinketBox:AddLabel("Detected: enable a trinket toggle")
     local trinketStatusClock=0
@@ -9125,12 +9273,15 @@ function Window.new(manager, placeId)
             end
         end
         ingredientStatus:SetText(#ingredients>0 and table.concat(ingredients," | ") or "Detected: enable an ingredient toggle")
+        local remembered,shown=ingredientMemory:GetCounts()
+        memoryStatus:SetText(string.format("Remembered: %d | Visible: %d",remembered,shown))
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
             "FoiralESP", "VantaBlackESP", "HealPlantESP", "GreyMushroomESP", "ManaFlowerESP",
+            "IngredientMemory",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9552,6 +9703,10 @@ function TrinketESP:_update()
                     gui.Parent=playerGui
                     data.part,data.gui,data.label=part,gui,label
                 end
+                if self._kind=="Foiral" or self._kind=="VantaBlack" or self._kind=="HealPlant"
+                    or self._kind=="GreyMushroom" or self._kind=="ManaFlower" then
+                    ingredientMemory:Remember(self._def.name,part.Position)
+                end
                 local distance=(part.Position-cameraPosition).Magnitude
                 local inRange=distance<=ESP_STUDS_DISTANCE
                 data.gui.MaxDistance=ESP_STUDS_DISTANCE
@@ -9654,6 +9809,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("HealPlantESP", TrinketESP.new("HealPlant"))
         manager:RegisterFeature("GreyMushroomESP", TrinketESP.new("GreyMushroom"))
         manager:RegisterFeature("ManaFlowerESP", TrinketESP.new("ManaFlower"))
+        manager:RegisterFeature("IngredientMemory", ingredientMemory)
     end,
 }
 
@@ -9769,7 +9925,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Config (ESP range + Mana Flower). Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Config with Ingredient Memory. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
