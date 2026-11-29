@@ -78,7 +78,13 @@ local success, err = pcall(function()
     mainWindow = MainWindow.new(manager, game.PlaceId)
     mainWindow:SetStatus("Ready")
 
-    local featureCount = 3 + (manager:HasFeature("GroundedFlyExperimental") and 1 or 0)
+    local featureCount = 0
+    for _, featureId in ipairs({
+        "ChestESP", "DiggingESP", "ShipwreckESP", "WalkSpeed",
+        "FlyClassicStudio", "GroundedFlyExperimental", "ClassicWingsVisuals",
+    }) do
+        if manager:HasFeature(featureId) then featureCount += 1 end
+    end
     progress(string.format("READY  /  %d features registered, 0 enabled.", featureCount))
 end)
 if not success then
