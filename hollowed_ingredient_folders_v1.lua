@@ -1,6 +1,6 @@
 -- HOLLOWED fixed trinket ESP launcher, 2026-11-29 corrected range.
 local BUILD = "IngredientFolders-20261129-v1"
-local REVISION = "13494c96be98afe27fb24cb8317678c29889196a"
+local REVISION = "900031f0e15003f5b0e0fc5ec1d7afa90a8c6467"
 local URL = "https://raw.githubusercontent.com/AE12IA/hollowed/" .. REVISION .. "/standalone/hydroxide.lua"
 local function alert(message)
     print("[HOLLOWED " .. BUILD .. "] " .. message)
