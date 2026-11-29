@@ -56,7 +56,8 @@ if not okConfig or not config then
     return
 end
 
-if game.PlaceId ~= config.TargetPlaceId and not RunService:IsStudio() then
+if game.PlaceId ~= config.TargetPlaceId and not RunService:IsStudio()
+    and not table.find(config.AdditionalTestPlaceIds or {}, game.PlaceId) then
     progress(string.format(
         "WRONG PLACE  /  Expected %d, received %d. No features loaded.",
         config.TargetPlaceId, game.PlaceId
