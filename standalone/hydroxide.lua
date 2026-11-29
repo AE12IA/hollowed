@@ -19,6 +19,9 @@ return {
     DiggingUpdateInterval = 0.15,
     DiggingColor = Color3.fromRGB(114, 226, 180),
     DefaultKeybind = Enum.KeyCode.RightControl,
+    WalkSpeedDefault = 16,
+    WalkSpeedMin = 0,
+    WalkSpeedMax = 145,
     FlyDefaultSpeed = 100,
     FlyMinSpeed = 0,
     FlyMaxSpeed = 145,
@@ -829,280 +832,96 @@ end
 return DiggingESP
 end)()
 
-local Fly = (function()
+local WalkSpeed = (function()
 --!strict
--- HOLLOWED Fly: local, camera-relative client flight.
--- Game creator should implement server validation/permission policy for multiplayer.
+-- Client-side WalkSpeed adjustment with normal Humanoid property semantics.
+-- Upstream HYDROXIDE uses a Rogue Lineage-specific Boosts/SpeedBoost IntValue;
+-- this controller intentionally does not forge that game's boost state.
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
--- imported from the bundled local module scope
--- imported from the bundled local module scope
+-- Config provided by bundle
+-- Maid provided by bundle
 
-local Fly = {}
-Fly.__index = Fly
+local WalkSpeed = {}
+WalkSpeed.__index = WalkSpeed
 
-local UP = Vector3.new(0, 1, 0)
-local EPSILON = 0.0001
-
-function Fly.new()
+function WalkSpeed.new()
     return setmetatable({
-        _enabled = false,
-        _destroyed = false,
-        _speed = Config.FlyDefaultSpeed,
-        _lifetime = Maid.new(),
-        _characterMaid = Maid.new(),
-        _rigMaid = Maid.new(),
-        _character = nil,
-        _root = nil,
+        _active = false,
+        _maid = Maid.new(),
         _humanoid = nil,
-        _attachment = nil,
-        _velocity = nil,
-        _orientation = nil,
-        _beforePlatformStand = nil,
-        _beforeAutoRotate = nil,
-        _smoothedVelocity = Vector3.zero,
-    }, Fly)
+        _previousSpeed = nil,
+        _speed = Config.WalkSpeedDefault or 16,
+    }, WalkSpeed)
 end
 
-function Fly:Init()
-    -- Feature state starts OFF. Registration performs no movement.
-end
+function WalkSpeed:Init() end
 
-function Fly:GetSpeed()
+function WalkSpeed:GetSpeed()
     return self._speed
 end
 
-function Fly:SetSpeed(value)
-    assert(type(value) == "number" and value == value, "Invalid fly speed")
-    self._speed = math.clamp(value, Config.FlyMinSpeed, Config.FlyMaxSpeed)
-end
-
-function Fly:_detach()
-    self._rigMaid:Clean()
-    self._rigMaid = Maid.new()
-    if self._orientation then
-        self._orientation:Destroy()
-        self._orientation = nil
-    end
-    if self._velocity then
-        self._velocity:Destroy()
-        self._velocity = nil
-    end
-    if self._root and self._root.Parent then
-        -- Do not carry controlled flight momentum into normal character movement.
-        self._root.AssemblyLinearVelocity = Vector3.zero
-    end
-    if self._attachment then
-        self._attachment:Destroy()
-        self._attachment = nil
-    end
-    if self._humanoid and self._humanoid.Parent then
-        self._humanoid.PlatformStand = self._beforePlatformStand == true
-        self._humanoid.AutoRotate = self._beforeAutoRotate ~= false
-        if not self._humanoid.PlatformStand and self._humanoid.Health > 0 then
-            self._humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-        end
-    end
-    self._root = nil
-    self._humanoid = nil
-    self._beforePlatformStand = nil
-    self._beforeAutoRotate = nil
-    self._smoothedVelocity = Vector3.zero
-end
-
-function Fly:_attach()
-    if not self._enabled then
-        return
-    end
-    local character = self._character
-    if not character then
-        self:_detach()
-        return
-    end
-    local root = character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    if not root or not root:IsA("BasePart")
-        or not humanoid or humanoid.Health <= 0 then
-        self:_detach()
-        return
-    end
-    if self._root == root and self._humanoid == humanoid and self._velocity then
-        return
-    end
-
-    self:_detach()
-    self._root = root
-    self._humanoid = humanoid
-    self._beforePlatformStand = humanoid.PlatformStand
-    self._beforeAutoRotate = humanoid.AutoRotate
-
-    local attachment = Instance.new("Attachment")
-    attachment.Name = "HollowedFlyAttachment"
-    attachment.Parent = root
-
-    local velocity = Instance.new("LinearVelocity")
-    velocity.Name = "HollowedFlyLinearVelocity"
-    velocity.Attachment0 = attachment
-    velocity.RelativeTo = Enum.ActuatorRelativeTo.World
-    velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-    velocity.VectorVelocity = Vector3.zero
-    velocity.MaxForce = math.huge
-    velocity.ForceLimitsEnabled = false
-    velocity.Parent = root
-
-    -- LinearVelocity does not constrain pitch/roll/yaw. A dedicated orientation
-    -- controller keeps the rig upright while PlatformStand disables humanoid rotation.
-    local orientation = Instance.new("AlignOrientation")
-    orientation.Name = "HollowedFlyOrientation"
-    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
-    orientation.Attachment0 = attachment
-    orientation.MaxTorque = math.huge
-    orientation.Responsiveness = 20
-    orientation.RigidityEnabled = false
-    orientation.ReactionTorqueEnabled = false
-    orientation.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, -1), UP)
-    orientation.Parent = root
-
-    self._attachment = attachment
-    self._velocity = velocity
-    self._orientation = orientation
-    humanoid.AutoRotate = false
-    humanoid.PlatformStand = true
-
-    self._rigMaid:Give(humanoid.Died:Connect(function()
-        if self._humanoid == humanoid then
-            self:_detach()
-        end
-    end))
-end
-
-function Fly:_setCharacter(character)
-    self:_detach()
-    self._characterMaid:Clean()
-    self._characterMaid = Maid.new()
-    self._character = character
-    if character then
-        self._characterMaid:Give(character.ChildAdded:Connect(function(child)
-            if child.Name == "HumanoidRootPart" or child:IsA("Humanoid") then
-                self:_attach()
-            end
-        end))
-        self._characterMaid:Give(character.ChildRemoved:Connect(function(child)
-            if child == self._root or child == self._humanoid then
-                self:_attach()
-            end
-        end))
-        self:_attach()
-    end
-end
-
-local function held(code)
-    return UserInputService:IsKeyDown(code)
-end
-
-function Fly:_update(dt)
-    if not self._enabled then
-        return
-    end
-    if not self._velocity or not self._velocity.Parent then
-        self:_attach()
-        if not self._velocity then
-            return
-        end
-    end
-    local root = self._root
+function WalkSpeed:_restore()
     local humanoid = self._humanoid
-    if not root or not root.Parent or not humanoid or humanoid.Health <= 0 then
-        self:_detach()
-        return
+    if humanoid and humanoid.Parent and self._previousSpeed ~= nil then
+        humanoid.WalkSpeed = self._previousSpeed
     end
-
-    local camera = Workspace.CurrentCamera
-    -- Hold a level upright pose; only horizontal camera heading changes yaw.
-    -- When the camera points straight up/down, retain the previous yaw.
-    if camera and self._orientation then
-        local flatHeading = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
-        if flatHeading.Magnitude > EPSILON then
-            self._orientation.CFrame = CFrame.lookAt(Vector3.zero, flatHeading.Unit, UP)
-        end
-    end
-    local desired = Vector3.zero
-    if camera and not UserInputService:GetFocusedTextBox() then
-        local cf = camera.CFrame
-        local forward = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
-        if forward.Magnitude <= EPSILON then
-            forward = Vector3.new(0, 0, -1)
-        else
-            forward = forward.Unit
-        end
-        local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
-        if right.Magnitude <= EPSILON then
-            right = Vector3.new(-forward.Z, 0, forward.X)
-        else
-            right = right.Unit
-        end
-
-        if held(Enum.KeyCode.W) then desired += forward end
-        if held(Enum.KeyCode.S) then desired -= forward end
-        if held(Enum.KeyCode.D) then desired += right end
-        if held(Enum.KeyCode.A) then desired -= right end
-        if held(Enum.KeyCode.Space) then desired += UP end
-        if held(Enum.KeyCode.LeftControl) then desired -= UP end
-    end
-    if desired.Magnitude > EPSILON then
-        desired = desired.Unit * self._speed
-    end
-
-    -- Exponential smoothing gives consistent acceleration on varying frame rates.
-    local blend = 1 - math.exp(-math.clamp(dt, 0, 0.25) * 14)
-    self._smoothedVelocity = self._smoothedVelocity:Lerp(desired, blend)
-    if desired.Magnitude < EPSILON and self._smoothedVelocity.Magnitude < 0.08 then
-        self._smoothedVelocity = Vector3.zero
-    end
-    self._velocity.VectorVelocity = self._smoothedVelocity
+    self._humanoid = nil
+    self._previousSpeed = nil
 end
 
-function Fly:Enable()
-    if self._destroyed or self._enabled then
-        return
+function WalkSpeed:_adopt(character)
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid == self._humanoid then return end
+    self:_restore()
+    if humanoid and humanoid.Health > 0 then
+        self._humanoid = humanoid
+        self._previousSpeed = humanoid.WalkSpeed
+        humanoid.WalkSpeed = self._speed
     end
-    self._enabled = true
+end
+
+function WalkSpeed:SetSpeed(speed)
+    assert(type(speed) == "number" and speed == speed, "Invalid WalkSpeed")
+    self._speed = math.clamp(speed, Config.WalkSpeedMin or 0, Config.WalkSpeedMax or 100)
+    if self._active and self._humanoid and self._humanoid.Parent then
+        self._humanoid.WalkSpeed = self._speed
+    end
+end
+
+function WalkSpeed:Enable()
+    if self._active then return end
     local player = Players.LocalPlayer
-    assert(player, "Fly requires LocalPlayer")
-
-    self._lifetime:Give(player.CharacterAdded:Connect(function(character)
-        self:_setCharacter(character)
-    end))
-    self._lifetime:Give(player.CharacterRemoving:Connect(function(character)
-        if self._character == character then
-            self:_setCharacter(nil)
+    assert(player, "WalkSpeed requires LocalPlayer")
+    self._active = true
+    self._maid:Give(player.CharacterAdded:Connect(function(character)
+        self:_adopt(character)
+        if not self._humanoid then
+            local humanoid = character:WaitForChild("Humanoid", 5)
+            if self._active and humanoid and player.Character == character then
+                self:_adopt(character)
+            end
         end
     end))
-    self:_setCharacter(player.Character)
-    self._lifetime:Give(RunService.Heartbeat:Connect(function(dt)
-        self:_update(dt)
+    self._maid:Give(player.CharacterRemoving:Connect(function(character)
+        if self._humanoid and self._humanoid.Parent == character then
+            self:_restore()
+        end
     end))
+    self:_adopt(player.Character)
 end
 
-function Fly:Disable()
-    if not self._enabled then
-        return
-    end
-    self._enabled = false
-    self._lifetime:Clean()
-    self:_detach()
-    self._characterMaid:Clean()
-    self._character = nil
+function WalkSpeed:Disable()
+    if not self._active then return end
+    self._active = false
+    self._maid:Clean()
+    self:_restore()
 end
 
-function Fly:Cleanup()
+function WalkSpeed:Cleanup()
     self:Disable()
-    self._destroyed = true
 end
 
-return Fly
+return WalkSpeed
 end)()
 
 local FlyClassicStudio = (function()
@@ -1874,7 +1693,7 @@ function MainWindow.new(manager, placeId)
         self:_sampleDebugPanel(dt)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
-        local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
+        local featureNames = { WalkSpeed = "WalkSpeed", FlyClassicStudio = "Classic Fly",
             GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP",
             DiggingESP = "Digging ESP", ClassicWingsVisuals = "Classic Wings Visuals" }
         self:_appendDebugLog((featureNames[id] or tostring(id)) ..
@@ -1894,20 +1713,20 @@ function MainWindow.new(manager, placeId)
         elseif id == "FlyClassicStudio" then
             self:_drawClassicFlyToggle(enabled)
             self:_refreshStatus()
-        elseif id == "Fly" then
+        elseif id == "WalkSpeed" then
             self._recentFlyJumps = {}
             self._diagnosticLastPosition = nil
             self._diagnosticLastSample = nil
             if enabled then
                 self._flyEnabledAt = os.clock()
-                self._flySafetyMessage = "Monitoring"
+                self._flySafetyMessage = "N/A (WalkSpeed only)"
             else
                 self._flyEnabledAt = nil
                 if not self._flySafetyStopPending then
                     self._flySafetyMessage = "Inactive"
                 end
             end
-            self:_drawFlyToggle(enabled)
+            self:_drawWalkSpeedToggle(enabled)
             self:_refreshStatus()
         end
     end))
@@ -1932,7 +1751,7 @@ function MainWindow:_applyTheme()
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
     self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
-    self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+    self:_drawWalkSpeedToggle(self._manager:GetFeatureState("WalkSpeed"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
     self:_drawClassicWingsToggle(self._manager:GetFeatureState("ClassicWingsVisuals"))
     self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
@@ -2032,7 +1851,7 @@ function MainWindow:_buildHome(page, placeId)
     self:_panelLine(details, 45, "Place ID", tostring(placeId))
     self._statusLabel = self:_panelLine(details, 76, "Loader status", "Initializing")
     self._featureLabel = self:_panelLine(details, 107, "Chest ESP", "OFF")
-    self._flyStatusLabel = self:_panelLine(details, 138, "Fly", "OFF")
+    self._flyStatusLabel = self:_panelLine(details, 138, "Movement", "OFF")
 
     -- Game titles are looked up dynamically, not guessed.
     task.spawn(function()
@@ -2190,23 +2009,23 @@ end
 
 function MainWindow:_buildMovement(page)
     local scheme = Config.Themes.Default
-    self:_pageTitle(page, "Movement", "Camera-relative flight controls")
+    self:_pageTitle(page, "Movement", "WalkSpeed adjustment and optional flight experiments")
     local panel = self:_panel(page, 70, 295)
 
-    local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
+    local section = text(panel, "MOVEMENT", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 12)
     section.Size = UDim2.new(1, -30, 0, 24)
     self:_bind(section, "TextColor3", "Accent")
 
     local row = new("TextButton", {
-        Name = "Fly_Toggle",
+        Name = "WalkSpeed_Toggle",
         Position = UDim2.fromOffset(16, 43),
         Size = UDim2.new(1, -32, 0, 37),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
     }, panel)
-    local label = text(row, "Fly", 16, scheme.Text, "bold")
+    local label = text(row, "WalkSpeed", 16, scheme.Text, "bold")
     label.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(label, "TextColor3", "Text")
 
@@ -2229,7 +2048,7 @@ function MainWindow:_buildMovement(page)
     self._flySwitchDot = dot
 
     self._maid:Give(row.MouseButton1Click:Connect(function()
-        local desired = not self._manager:GetFeatureState("Fly")
+        local desired = not self._manager:GetFeatureState("WalkSpeed")
         if desired and self._manager:HasFeature("GroundedFlyExperimental") then
             local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", false)
             if not ok then self:Notify(tostring(err)); return end
@@ -2241,12 +2060,12 @@ function MainWindow:_buildMovement(page)
                 return
             end
         end
-        local ok, err = self._manager:SetFeatureState("Fly", desired)
+        local ok, err = self._manager:SetFeatureState("WalkSpeed", desired)
         if ok then
-            self:Notify("Fly " .. (desired and "enabled" or "disabled"))
+            self:Notify("WalkSpeed " .. (desired and "enabled" or "disabled"))
         else
-            self:Notify("Fly error: " .. tostring(err))
-            self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+            self:Notify("WalkSpeed error: " .. tostring(err))
+            self:_drawWalkSpeedToggle(self._manager:GetFeatureState("WalkSpeed"))
         end
     end))
 
@@ -2293,7 +2112,7 @@ function MainWindow:_buildMovement(page)
             if not ok then self:Notify(tostring(err)); return end
         end
         if desired then
-            local stopped, reason = self._manager:SetFeatureState("Fly", false)
+            local stopped, reason = self._manager:SetFeatureState("WalkSpeed", false)
             if not stopped then
                 self:Notify("Could not stop current Fly: " .. tostring(reason))
                 return
@@ -2342,7 +2161,7 @@ function MainWindow:_buildMovement(page)
         end
         local desired = not self._manager:GetFeatureState("GroundedFlyExperimental")
         if desired then
-            for _, featureId in ipairs({ "Fly", "FlyClassicStudio" }) do
+            for _, featureId in ipairs({ "WalkSpeed", "FlyClassicStudio" }) do
                 local ok, err = self._manager:SetFeatureState(featureId, false)
                 if not ok then self:Notify(tostring(err)); return end
             end
@@ -2356,12 +2175,12 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
-    local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    local speedTitle = text(panel, "Movement Speed", 14, scheme.Muted, "bold")
     self._flySpeedTitle = speedTitle
     speedTitle.Position = UDim2.fromOffset(17, 169)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
-    local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
+    local speedLabel = text(panel, "16", 14, scheme.Accent, "bold")
     speedLabel.TextXAlignment = Enum.TextXAlignment.Right
     speedLabel.Position = UDim2.new(1, -78, 0, 169)
     speedLabel.Size = UDim2.fromOffset(60, 26)
@@ -2380,7 +2199,7 @@ function MainWindow:_buildMovement(page)
     self:_bind(track, "BackgroundColor3", "Elevated")
     local fill = new("Frame", {
         Name = "Fill",
-        Size = UDim2.fromScale(Config.FlyDefaultSpeed / Config.FlyMaxSpeed, 1),
+        Size = UDim2.fromScale(Config.WalkSpeedDefault / Config.FlyMaxSpeed, 1),
         BackgroundColor3 = scheme.Accent,
         BorderSizePixel = 0,
     }, track)
@@ -2402,7 +2221,7 @@ function MainWindow:_buildMovement(page)
         if not track.Parent or track.AbsoluteSize.X < 1 then return end
         local fraction = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
         local speed = math.floor(Config.FlyMinSpeed + fraction * (Config.FlyMaxSpeed - Config.FlyMinSpeed) + 0.5)
-        local ok, err = self._manager:SetFeatureSpeed("Fly", speed)
+        local ok, err = self._manager:SetFeatureSpeed("WalkSpeed", speed)
         if ok and studioAvailable then
             ok, err = self._manager:SetFeatureSpeed("FlyClassicStudio", speed)
         end
@@ -2433,7 +2252,7 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: normal walk  •  Local support does not grant server flight", 11, scheme.Muted)
+    local controls = text(panel, "WASD: normal walk  •  WalkSpeed is client-side only", 11, scheme.Muted)
     controls.Position = UDim2.fromOffset(17, 225)
     controls.Size = UDim2.new(1, -34, 0, 30)
     self:_bind(controls, "TextColor3", "Muted")
@@ -2457,7 +2276,7 @@ function MainWindow:_buildMovement(page)
     local plus = self:_actionButton(panel, 256, "+", function() offsetBy(0.25) end)
     plus.Position = UDim2.new(1, -72, 0, 256)
     plus.Size = UDim2.fromOffset(44, 30)
-    self:_drawFlyToggle(false)
+    self:_drawWalkSpeedToggle(false)
     self:_drawClassicFlyToggle(false)
     self:_drawGroundedFlyToggle(false)
     self:_drawGroundedOffset()
@@ -2521,7 +2340,7 @@ function MainWindow:_drawClassicWingsToggle(enabled)
     }):Play()
 end
 
-function MainWindow:_drawFlyToggle(enabled)
+function MainWindow:_drawWalkSpeedToggle(enabled)
     if not self._flySwitch or not self._flySwitchDot then return end
     local scheme = Config.Themes[self._themeName]
     TweenService:Create(self._flySwitch, SWITCH_TWEEN, {
@@ -2566,10 +2385,12 @@ end
 function MainWindow:_drawFlySpeed()
     local speed = (self._manager:GetFeatureState("GroundedFlyExperimental")
         and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
-        or self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+        or (self._manager:GetFeatureState("FlyClassicStudio")
+            and self._manager:GetFeatureSpeed("FlyClassicStudio"))
+        or self._manager:GetFeatureSpeed("WalkSpeed") or Config.WalkSpeedDefault
     if self._flySpeedTitle then
         self._flySpeedTitle.Text = self._manager:GetFeatureState("GroundedFlyExperimental")
-            and "Support follow speed" or "Fly Speed"
+            and "Support follow speed" or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic Fly Speed" or "WalkSpeed")
     end
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
@@ -2619,7 +2440,7 @@ function MainWindow:_buildDiagnostics(page)
     local panel = self:_panel(page, 76, 262)
     self._diagnosticValues = {}
     local rows = {
-        { "Fly enabled", "fly" },
+        { "Movement mode", "fly" },
         { "Selected speed", "speed" },
         { "Character", "character" },
         { "Root present", "root" },
@@ -2910,7 +2731,7 @@ function MainWindow:_debugToast(key, message, minimumInterval)
 end
 
 function MainWindow:_activeControllerName()
-    if self._manager:GetFeatureState("Fly") then return "Regular Fly" end
+    if self._manager:GetFeatureState("WalkSpeed") then return "WalkSpeed" end
     if self._manager:GetFeatureState("FlyClassicStudio") then return "Classic Fly" end
     if self._manager:GetFeatureState("GroundedFlyExperimental") then
         return "Grounded Fly (client only)"
@@ -3089,7 +2910,7 @@ function MainWindow:_sampleDebugPanel(dt)
     local controller = self:_activeControllerName()
     local movementSpeed = enabled and self._manager:GetFeatureSpeed("GroundedFlyExperimental")
         or (controller == "Classic Fly" and self._manager:GetFeatureSpeed("FlyClassicStudio"))
-        or self._manager:GetFeatureSpeed("Fly") or 0
+        or self._manager:GetFeatureSpeed("WalkSpeed") or 0
     local possibleContact = info and info.LocalContactCandidate == true
     local feetDistance = info and info.FeetToPlatform
 
@@ -3165,7 +2986,7 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastSurface = nil
         self._diagnosticLastState = nil
         self._recentFlyJumps = {}
-        if self._manager:GetFeatureState("Fly") then
+        if self._manager:GetFeatureState("WalkSpeed") then
             self._flyEnabledAt = now
         end
     end
@@ -3207,7 +3028,7 @@ function MainWindow:_sampleDiagnostics(dt)
         if self._diagnosticLastPosition and self._diagnosticLastSample then
             local elapsed = math.max(now - self._diagnosticLastSample, 0.001)
             local displacement = (root.Position - self._diagnosticLastPosition).Magnitude
-            local selectedSpeed = self._manager:GetFeatureSpeed("Fly") or 0
+            local selectedSpeed = self._manager:GetFeatureSpeed("WalkSpeed") or 0
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
@@ -3229,10 +3050,10 @@ function MainWindow:_sampleDiagnostics(dt)
                 end
                 print(string.format("[HOLLOWED telemetry] anomalous displacement %.1f studs / %.3f sec; floor=%s; state=%s; anchored=%s; controller=%s",
                     displacement, elapsed, floor, state, tostring(root.Anchored),
-                    self._manager:GetFeatureState("Fly") and "Regular"
+                    self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
                         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
             or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Local" or "OFF"))))
-                local flying = self._manager:GetFeatureState("Fly")
+                local flying = false -- WalkSpeed is not flight: no automatic flight shutdown
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
                     local recent = self._recentFlyJumps
@@ -3244,7 +3065,7 @@ function MainWindow:_sampleDiagnostics(dt)
                     if #recent >= FLY_JUMP_LIMIT then
                         self._flySafetyStopPending = true
                         self._flySafetyMessage = "Stopped: repeated jumps"
-                        local ok, err = self._manager:SetFeatureState("Fly", false)
+                        local ok, err = self._manager:SetFeatureState("WalkSpeed", false)
                         self._flySafetyStopPending = false
                         if ok then
                             self:Notify("Fly stopped: repeated position jumps detected")
@@ -3266,13 +3087,13 @@ function MainWindow:_sampleDiagnostics(dt)
     if self._debugPaused or not self._diagnosticValues then return end
 
     local values = self._diagnosticValues
-    values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
+    values.fly.Text = self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
                 or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     values.speed.Text = tostring(
         (self._manager:GetFeatureState("GroundedFlyExperimental")
             and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
-        or self._manager:GetFeatureSpeed("Fly") or "--")
+        or self._manager:GetFeatureSpeed("WalkSpeed") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
     if root and root:IsA("BasePart") then
@@ -3327,7 +3148,7 @@ function MainWindow:_buildSettings(page)
     self:_actionButton(p2, 53, "Disable all features", function()
         local chestOk = self._manager:DisableFeature("ChestESP")
         local diggingOk = self._manager:DisableFeature("DiggingESP")
-        local flyOk = self._manager:DisableFeature("Fly")
+        local flyOk = self._manager:DisableFeature("WalkSpeed")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
         local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
         local wingsOk = not self._manager:HasFeature("ClassicWingsVisuals") or self._manager:DisableFeature("ClassicWingsVisuals")
@@ -3345,7 +3166,7 @@ function MainWindow:_refreshStatus()
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
     end
     if self._flyStatusLabel then
-        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "Regular"
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
             or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
                 or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     end
@@ -3464,8 +3285,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ChestESP", ChestESP.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
-        -- Fly provided by bundle
-        manager:RegisterFeature("Fly", Fly.new())
+        -- WalkSpeed provided by bundle
+        manager:RegisterFeature("WalkSpeed", WalkSpeed.new())
         -- FlyClassicStudio provided by bundle
         manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
         -- ClassicWingsVisuals provided by bundle
