@@ -13,6 +13,7 @@ function ClassicWingsVisuals.new(manager)
         _manager = manager,
         _active = false,
         _maid = Maid.new(),
+        _visualMaid = Maid.new(),
         _watch = Maid.new(),
         _visual = nil,
     }, ClassicWingsVisuals)
@@ -30,6 +31,7 @@ function ClassicWingsVisuals:Init()
 end
 
 function ClassicWingsVisuals:_remove()
+    self._visualMaid:Clean()
     if self._visual then
         self._visual:Destroy()
         self._visual = nil
@@ -88,7 +90,7 @@ function ClassicWingsVisuals:_attach()
                 { BackgroundTransparency = 0.42 })
             pulse:Play()
             -- Tween is owned so it can be canceled on disable/respawn.
-            self._maid:Give(function() pulse:Cancel() end)
+            self._visualMaid:Give(function() pulse:Cancel() end)
         end
     end
     gui.Parent = playerGui
@@ -107,9 +109,9 @@ function ClassicWingsVisuals:Enable()
         task.defer(function()
             if not self._active then return end
             local character = player.Character
-            local torso = character and (character:WaitForChild("UpperTorso", 2)
+            local torso = character and (character:FindFirstChild("UpperTorso")
                 or character:FindFirstChild("Torso")
-                or character:FindFirstChild("HumanoidRootPart"))
+                or character:WaitForChild("HumanoidRootPart", 2))
             if torso and self._active then self:_attach() end
         end)
     end))
