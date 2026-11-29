@@ -949,142 +949,181 @@ end
 return Classic
 end)()
 
-local GroundedFlyExperimental = (function()
+local GroundedFlyClient = (function()
 --!strict
--- Experimental client controller. A server-owned support platform is mandatory.
--- This module NEVER creates a local platform or modifies normal character physics.
+-- Client-only grounded-contact experiment. Not server-owned, not authoritative.
+-- Observe local Humanoid floor/state while a transparent collidable part follows
+-- the local character. This does NOT verify accepted movement on the server.
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 -- Config provided by bundle
 -- Maid provided by bundle
 
-local Grounded = {}
-Grounded.__index = Grounded
-local REMOTE_NAME = "HOLLOWED_GroundedFlyAuthorization"
+local GroundedClient = {}
+GroundedClient.__index = GroundedClient
+
+local PART_NAME = "HOLLOWED_LocalSupport_Experimental"
+local WIDTH = 7
+local THICKNESS = 0.8
 local MIN_OFFSET, MAX_OFFSET = -1.5, 1.5
-local MAX_SERVER_SPEED = 60
 
-function Grounded.IsAvailable()
-    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
-    return folder ~= nil and folder:GetAttribute("ServerAuthorized") == true
-        and folder:FindFirstChild("Request") ~= nil
-        and folder:FindFirstChild("Input") ~= nil
-        and folder:FindFirstChild("Status") ~= nil
-end
-
-function Grounded.new()
+function GroundedClient.new()
     return setmetatable({
         _active = false,
         _maid = Maid.new(),
-        _speed = math.min(Config.FlyDefaultSpeed, MAX_SERVER_SPEED),
+        _character = nil,
+        _root = nil,
+        _humanoid = nil,
+        _platform = nil,
+        _speed = Config.FlyDefaultSpeed,
         _offset = 0,
-        _statusCallback = nil,
-        _serverGap = nil,
-        _serverState = "No server sample",
-    }, Grounded)
+        _lastFloor = nil,
+        _lastState = nil,
+        _localContact = false,
+    }, GroundedClient)
 end
 
-function Grounded:Init() end
+function GroundedClient:Init() end
 
-function Grounded:SetOnServerStopped(callback)
-    self._statusCallback = callback
-end
-
-function Grounded:GetSpeed()
+function GroundedClient:GetSpeed()
     return self._speed
 end
 
-function Grounded:SetSpeed(speed)
-    assert(type(speed) == "number" and speed == speed, "Invalid speed")
-    self._speed = math.clamp(speed, Config.FlyMinSpeed, MAX_SERVER_SPEED)
+function GroundedClient:SetSpeed(value)
+    assert(type(value) == "number" and value == value, "Invalid follow speed")
+    self._speed = math.clamp(value, Config.FlyMinSpeed, Config.FlyMaxSpeed)
 end
 
-function Grounded:GetTelemetry()
-    return self._serverGap, self._serverState
-end
-
-function Grounded:GetOffset()
+function GroundedClient:GetOffset()
     return self._offset
 end
 
-function Grounded:SetOffset(offset)
-    assert(type(offset) == "number" and offset == offset, "Invalid offset")
-    self._offset = math.clamp(offset, MIN_OFFSET, MAX_OFFSET)
+function GroundedClient:SetOffset(value)
+    assert(type(value) == "number" and value == value, "Invalid support offset")
+    self._offset = math.clamp(value, MIN_OFFSET, MAX_OFFSET)
 end
 
-function Grounded:Enable()
-    if self._active then return end
-    assert(Grounded.IsAvailable(), "Server-authorized support system not installed")
-    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
-    local request = folder:FindFirstChild("Request")
-    local input = folder:FindFirstChild("Input")
-    local status = folder:FindFirstChild("Status")
-    local ok, accepted, reason = pcall(function()
-        return request:InvokeServer("Start", self._offset, self._speed)
-    end)
-    assert(ok and accepted == true, tostring(reason or accepted or "Server declined support"))
-    self._active = true
-    self._serverGap = nil
-    self._serverState = "Waiting for sample"
-
-    self._maid:Give(status.OnClientEvent:Connect(function(state, message, floor, humanoidState, supportPosition)
-        if state == "Sample" and typeof(message) == "Vector3" then
-            local player = Players.LocalPlayer
-            local character = player and player.Character
-            local root = character and character:FindFirstChild("HumanoidRootPart")
-            if root then
-                -- Unsynchronized comparison: arrival latency affects this estimate.
-                self._serverGap = (root.Position - message).Magnitude
-                self._serverState = tostring(floor) .. " / " .. tostring(humanoidState)
-                print(string.format("[HOLLOWED grounded] client-server snapshot gap %.1f studs (not time-synchronized); serverFloor=%s; serverState=%s; support=%s",
-                    self._serverGap, tostring(floor), tostring(humanoidState), tostring(supportPosition)))
-            end
-        end
-        if state == "Stopped" and self._active then
-            warn("[HOLLOWED grounded experiment] Server ended support:", message)
-            if self._statusCallback then self._statusCallback() else self:Disable() end
-        end
-    end))
-    local sendElapsed = 0
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        if not self._active then return end
-        sendElapsed += dt
-        if sendElapsed < 0.11 then return end
-        sendElapsed = 0
-        local vertical = 0
-        if not UserInputService:GetFocusedTextBox() then
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then vertical -= 1 end
-        end
-        input:FireServer(vertical, self._offset, self._speed)
-    end))
-    local player = Players.LocalPlayer
-    self._maid:Give(player.CharacterRemoving:Connect(function()
-        if self._statusCallback then self._statusCallback() else self:Disable() end
-    end))
+function GroundedClient:GetTelemetry()
+    local state = self._lastFloor or "Unknown"
+    return nil, string.format("LOCAL ONLY: %s / contact %s", state,
+        self._localContact and "Y" or "N")
 end
 
-function Grounded:Disable()
+function GroundedClient:_removePlatform()
+    if self._platform then
+        self._platform:Destroy()
+        self._platform = nil
+    end
+    self._character = nil
+    self._root = nil
+    self._humanoid = nil
+    self._lastFloor = nil
+    self._lastState = nil
+    self._localContact = false
+end
+
+function GroundedClient:_attach()
     if not self._active then return end
-    self._active = false
-    self._maid:Clean()
-    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
-    local request = folder and folder:FindFirstChild("Request")
-    if request then
-        local ok, err = pcall(function()
-            request:InvokeServer("Stop")
-        end)
-        if not ok then warn("[HOLLOWED grounded experiment] Stop failed:", err) end
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not root or not root:IsA("BasePart") or not humanoid
+        or humanoid.Health <= 0 or not character.Parent then
+        self:_removePlatform()
+        return
+    end
+    if self._character == character and self._root == root
+        and self._humanoid == humanoid and self._platform then
+        return
+    end
+    self:_removePlatform()
+    self._character, self._root, self._humanoid = character, root, humanoid
+
+    local part = Instance.new("Part")
+    part.Name = PART_NAME
+    part.Size = Vector3.new(WIDTH, THICKNESS, WIDTH)
+    part.Anchored = true
+    part.Transparency = 1
+    part.CanCollide = true
+    part.CanTouch = false
+    part.CanQuery = true
+    part.CastShadow = false
+    part.CFrame = CFrame.new(root.Position.X,
+        root.Position.Y - humanoid.HipHeight - root.Size.Y / 2 - THICKNESS / 2
+            + self._offset, root.Position.Z)
+    part.Parent = workspace
+    self._platform = part
+end
+
+function GroundedClient:_sample(dt)
+    if not self._active then return end
+    local player = Players.LocalPlayer
+    if player and (player.Character ~= self._character
+        or not self._root or not self._root.Parent
+        or not self._platform or not self._platform.Parent
+        or not self._humanoid or self._humanoid.Health <= 0) then
+        self:_attach()
+    end
+    local root, humanoid, part = self._root, self._humanoid, self._platform
+    if not root or not humanoid or not part then return end
+
+    local feetY = root.Position.Y - humanoid.HipHeight - root.Size.Y / 2
+    local wantedY = feetY - THICKNESS / 2 + self._offset
+    local currentY = part.Position.Y
+    local step = math.max(0, math.min(dt, 0.1))
+    local nextY = currentY + math.clamp(wantedY - currentY,
+        -self._speed * step, self._speed * step)
+    -- Only the local part is moved, never the character or HumanoidRootPart.
+    part.CFrame = CFrame.new(root.Position.X, nextY, root.Position.Z)
+
+    local floor = humanoid.FloorMaterial.Name
+    local state = humanoid:GetState().Name
+    local top = part.Position.Y + THICKNESS / 2
+    -- Geometric proximity is not a verified contact manifold or server claim.
+    local distance = feetY - top
+    self._localContact = distance >= -0.5 and distance <= 1.5
+        and math.abs(root.Position.X - part.Position.X) < WIDTH / 2
+        and math.abs(root.Position.Z - part.Position.Z) < WIDTH / 2
+    if floor ~= self._lastFloor or state ~= self._lastState then
+        print(string.format(
+            "[HOLLOWED local support] state=%s floor=%s candidateContact=%s feetToSupport=%.2f anchoredPart=%s (CLIENT ONLY)",
+            state, floor, tostring(self._localContact), distance,
+            tostring(part.Anchored)))
+        self._lastFloor = floor
+        self._lastState = state
     end
 end
 
-function Grounded:Cleanup()
+function GroundedClient:Enable()
+    if self._active then return end
+    local player = Players.LocalPlayer
+    assert(player, "Local grounded experiment requires LocalPlayer")
+    self._active = true
+    self._maid:Give(player.CharacterAdded:Connect(function()
+        self:_removePlatform()
+    end))
+    self._maid:Give(player.CharacterRemoving:Connect(function()
+        self:_removePlatform()
+    end))
+    self:_attach()
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        self:_sample(dt)
+    end))
+end
+
+function GroundedClient:Disable()
+    if not self._active then return end
+    self._active = false
+    self._maid:Clean()
+    self:_removePlatform()
+end
+
+function GroundedClient:Cleanup()
     self:Disable()
 end
 
-return Grounded
+return GroundedClient
 end)()
 
 local MainWindow = (function()
@@ -1698,7 +1737,7 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
-    -- Requires an actual server-created authorization endpoint.
+    -- Local-only support contact experiment; no server authorization claimed.
     local groundedAvailable = self._manager:HasFeature("GroundedFlyExperimental")
     local groundedRow = new("TextButton", {
         Name = "GroundedFlyExperimental_Toggle",
@@ -1709,7 +1748,7 @@ function MainWindow:_buildMovement(page)
         AutoButtonColor = false,
     }, panel)
     local groundedLabel = text(groundedRow,
-        groundedAvailable and "Grounded Fly Experimental" or "Grounded Fly (server required)",
+        groundedAvailable and "Grounded Fly Experimental (Client)" or "Grounded Fly (unavailable)",
         14, groundedAvailable and scheme.Text or scheme.Muted, "bold")
     groundedLabel.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(groundedLabel, "TextColor3", groundedAvailable and "Text" or "Muted")
@@ -1727,7 +1766,7 @@ function MainWindow:_buildMovement(page)
     self._groundedFlySwitchDot = gd
     self._maid:Give(groundedRow.MouseButton1Click:Connect(function()
         if not groundedAvailable then
-            self:Notify("Install/authorize the Grounded Fly server component")
+            self:Notify("Local support controller unavailable")
             return
         end
         local desired = not self._manager:GetFeatureState("GroundedFlyExperimental")
@@ -1739,7 +1778,7 @@ function MainWindow:_buildMovement(page)
         end
         local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", desired)
         if ok then
-            self:Notify("Grounded Fly " .. (desired and "authorized" or "disabled"))
+            self:Notify("Local support " .. (desired and "active (client only)" or "disabled"))
         else
             self:Notify("Grounded Fly error: " .. tostring(err))
             self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
@@ -1747,6 +1786,7 @@ function MainWindow:_buildMovement(page)
     end))
 
     local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    self._flySpeedTitle = speedTitle
     speedTitle.Position = UDim2.fromOffset(17, 169)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
@@ -1822,7 +1862,7 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: move  •  Space: up  •  Shift: Classic/Grounded down", 11, scheme.Muted)
+    local controls = text(panel, "WASD: normal walk  •  Local support does not grant server flight", 11, scheme.Muted)
     controls.Position = UDim2.fromOffset(17, 225)
     controls.Size = UDim2.new(1, -34, 0, 30)
     self:_bind(controls, "TextColor3", "Muted")
@@ -1833,7 +1873,7 @@ function MainWindow:_buildMovement(page)
     self._groundedOffsetLabel = offsetLabel
     local function offsetBy(delta)
         if not groundedAvailable then
-            self:Notify("Grounded server required")
+            self:Notify("Local support controller unavailable")
             return
         end
         local value = math.clamp((self._manager:GetFeatureOffset("GroundedFlyExperimental") or 0) + delta, -1.5, 1.5)
@@ -1899,6 +1939,10 @@ function MainWindow:_drawFlySpeed()
     local speed = (self._manager:GetFeatureState("GroundedFlyExperimental")
         and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
         or self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+    if self._flySpeedTitle then
+        self._flySpeedTitle.Text = self._manager:GetFeatureState("GroundedFlyExperimental")
+            and "Support follow speed" or "Fly Speed"
+    end
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
     end
@@ -1947,7 +1991,7 @@ function MainWindow:_buildDiagnostics(page)
         { "Time in air", "air" },
         { "Large position jumps", "jumps" },
         { "Fly safety", "safety" },
-        { "Server snapshot delta", "serverGap" },
+        { "Grounded support test", "serverGap" },
     }
     for i, row in ipairs(rows) do
         local y = 9 + (i - 1) * 19
@@ -2039,7 +2083,7 @@ function MainWindow:_sampleDiagnostics(dt)
                     displacement, elapsed, floor, state, tostring(root.Anchored),
                     self._manager:GetFeatureState("Fly") and "Regular"
                         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
-            or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))))
+            or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Local" or "OFF"))))
                 local flying = self._manager:GetFeatureState("Fly")
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
@@ -2105,11 +2149,10 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticJumpCount, self._diagnosticGroundJumps, self._diagnosticAirJumps)
     values.safety.Text = self._flySafetyMessage
     if self._manager:GetFeatureState("GroundedFlyExperimental") then
-        local gap, serverState = self._manager:GetFeatureTelemetry("GroundedFlyExperimental")
-        values.serverGap.Text = gap and string.format("%.1f studs (unsynced)", gap)
-            or (serverState or "Waiting for server")
+        local _, localState = self._manager:GetFeatureTelemetry("GroundedFlyExperimental")
+        values.serverGap.Text = localState or "Local support active"
     else
-        values.serverGap.Text = "N/A (server test only)"
+        values.serverGap.Text = "OFF (client only)"
     end
 end
 
@@ -2267,16 +2310,10 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("Fly", Fly.new())
         -- FlyClassicStudio provided by bundle
         manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
-        -- Only expose the experimental mode if an actual server-side authorization
-        -- service has been installed in this experience.
-        -- GroundedFlyExperimental provided by bundle
-        if GroundedFlyExperimental.IsAvailable() then
-            local grounded = GroundedFlyExperimental.new()
-            grounded:SetOnServerStopped(function()
-                manager:SetFeatureState("GroundedFlyExperimental", false)
-            end)
-            manager:RegisterFeature("GroundedFlyExperimental", grounded)
-        end
+        -- Local-only support contact diagnostic: never asks the server for authority.
+        -- The separate server-backed module remains available for owned test places.
+        -- GroundedFlyClient provided by bundle
+        manager:RegisterFeature("GroundedFlyExperimental", GroundedFlyClient.new())
     end,
 }
 
