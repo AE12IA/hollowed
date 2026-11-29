@@ -25,6 +25,26 @@ function FeatureManager:RegisterFeature(id, controller)
     self._states[id] = false
 end
 
+function FeatureManager:GetFeatureSpeed(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetSpeed) == "function" then
+        return feature:GetSpeed()
+    end
+    return nil
+end
+
+function FeatureManager:SetFeatureSpeed(id, speed)
+    if self._closed then
+        return false, "Feature manager is closed"
+    end
+    local feature = self._features[id]
+    if not feature or type(feature.SetSpeed) ~= "function" then
+        return false, "Feature does not support speed: " .. tostring(id)
+    end
+    local ok, err = pcall(function() feature:SetSpeed(speed) end)
+    return ok, ok and nil or tostring(err)
+end
+
 function FeatureManager:HasFeature(id)
     return self._features[id] ~= nil
 end
