@@ -278,11 +278,14 @@ function MainWindow.new(manager, placeId)
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         local featureNames = { WalkSpeed = "WalkSpeed", FlyClassicStudio = "Classic Fly",
             GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP",
-            DiggingESP = "Digging ESP", ClassicWingsVisuals = "Classic Wings Visuals" }
+            DiggingESP = "Digging ESP", ShipwreckESP = "Shipwreck ESP",
+            ClassicWingsVisuals = "Classic Wings Visuals" }
         self:_appendDebugLog((featureNames[id] or tostring(id)) ..
             (enabled and " enabled" or " disabled"))
         if id == "ClassicWingsVisuals" then
             self:_drawClassicWingsToggle(enabled)
+        elseif id == "ShipwreckESP" then
+            self:_drawShipwreckToggle(enabled)
         elseif id == "DiggingESP" then
             self:_drawDiggingToggle(enabled)
             self:_refreshStatus()
@@ -336,6 +339,7 @@ function MainWindow:_applyTheme()
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
     self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
+    self:_drawShipwreckToggle(self._manager:GetFeatureState("ShipwreckESP"))
     self:_drawWalkSpeedToggle(self._manager:GetFeatureState("WalkSpeed"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
     self:_drawClassicWingsToggle(self._manager:GetFeatureState("ClassicWingsVisuals"))
@@ -452,7 +456,7 @@ end
 function MainWindow:_buildVisuals(page)
     local scheme = Config.Themes.Default
     self:_pageTitle(page, "Visuals", "World ESP and visual enhancements")
-    local panel = self:_panel(page, 76, 259)
+    local panel = self:_panel(page, 76, 335)
     local section = text(panel, "WORLD ESP", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 13)
     section.Size = UDim2.new(1, -32, 0, 22)
@@ -562,8 +566,64 @@ function MainWindow:_buildVisuals(page)
             self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
         end
     end))
+    -- Shipwreck_<id> objects appear alongside the game's InterestPoints.
+    local shipwreckRow = new("TextButton", {
+        Name = "ShipwreckESP_Toggle",
+        Position = UDim2.fromOffset(16, 244),
+        Size = UDim2.new(1, -32, 0, 40),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local shipwreckLabel = text(shipwreckRow, "Shipwreck ESP", 16, scheme.Text, "bold")
+    shipwreckLabel.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(shipwreckLabel, "TextColor3", "Text")
+    local shipwreckSwitch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, shipwreckRow)
+    rounded(shipwreckSwitch, 9)
+    self._shipwreckSwitch = shipwreckSwitch
+    local shipwreckDot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, shipwreckSwitch)
+    rounded(shipwreckDot, 7)
+    self._shipwreckSwitchDot = shipwreckDot
+
+    local shipwreckInfo = text(panel, "Shipwreck_   •   2,000 studs   •   nearest 30 outlines", 11, scheme.Muted)
+    shipwreckInfo.Position = UDim2.fromOffset(17, 290)
+    shipwreckInfo.Size = UDim2.new(1, -34, 0, 33)
+    self:_bind(shipwreckInfo, "TextColor3", "Muted")
+    self._maid:Give(shipwreckRow.MouseButton1Click:Connect(function()
+        local desired = not self._manager:GetFeatureState("ShipwreckESP")
+        local ok, err = self._manager:SetFeatureState("ShipwreckESP", desired)
+        if ok then
+            self:Notify("Shipwreck ESP " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Shipwreck ESP error: " .. tostring(err))
+            self:_drawShipwreckToggle(self._manager:GetFeatureState("ShipwreckESP"))
+        end
+    end))
     self:_drawChestToggle(false)
     self:_drawDiggingToggle(false)
+    self:_drawShipwreckToggle(false)
+end
+
+function MainWindow:_drawShipwreckToggle(enabled)
+    if not self._shipwreckSwitch or not self._shipwreckSwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._shipwreckSwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._shipwreckSwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
 end
 
 function MainWindow:_drawDiggingToggle(enabled)
@@ -1714,11 +1774,12 @@ function MainWindow:_buildSettings(page)
     self:_actionButton(p2, 53, "Disable all features", function()
         local chestOk = self._manager:DisableFeature("ChestESP")
         local diggingOk = self._manager:DisableFeature("DiggingESP")
+        local shipwreckOk = self._manager:DisableFeature("ShipwreckESP")
         local flyOk = self._manager:DisableFeature("WalkSpeed")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
         local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
         local wingsOk = not self._manager:HasFeature("ClassicWingsVisuals") or self._manager:DisableFeature("ClassicWingsVisuals")
-        if chestOk and diggingOk and flyOk and classicOk and groundedOk and wingsOk then
+        if chestOk and diggingOk and shipwreckOk and flyOk and classicOk and groundedOk and wingsOk then
             self:Notify("All features disabled")
         end
     end)
