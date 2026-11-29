@@ -68,3 +68,13 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 47. Respawn during both controllers. Verify the old avatar is cleaned and each controller reattaches to the new character without duplicate loops.
 48. Test the standalone loader in an authorized live non-Studio client in the supported PlaceId. Verify Classic appears as enabled-capable and actually runs RenderStepped/direct AssemblyLinearVelocity rather than simply changing its switch color; regular Fly and Chest ESP continue working.
 49. Verify enabling either Fly disables the other, the shared speed slider affects both, and diagnostics/status show the active controller. No live-game compatibility or server-side acceptance claims can be made from static checks. Runtime behavior remains untested.
+
+## Classic Fly grounded/airborne investigation (not run)
+
+50. With both Fly modes OFF, record Diagnostics Humanoid state, FloorMaterial, root Anchored, velocity and initial jump counters on a solid floor.
+51. Enable Classic Fly and test separately: grounded WASD, ascent from floor, stationary airborne hover, airborne WASD, descent and landing. Use the same speed and durations in each run. Read F9 [HOLLOWED telemetry] state-transition and anomalous-position logs. Log FPS/ping separately.
+52. Repeat the same matrix with Regular Fly. Track observed floor/state transition, whether the root is anchored and when large position jumps occur.
+53. Repeat with no Fly controller and a normal jump to identify baseline state transitions. Treat FloorMaterial=Air as a local observation, not proof of server-side ground classification.
+54. In an experience controlled by the testers, add a separate server-side timestamped position and network-ownership logger. Correlate with client logs using elapsed times and a clock-offset estimate. A client-only script cannot measure authoritative server position differences.
+55. Only after the baseline is reproducible in the owned test place, evaluate a separate server-created support platform (server owns/validates it), then a server-authorized custom movement controller. Do not silently modify Classic Fly or claim a stability improvement without measured runs.
+56. If any controller leaves an anchored root or unexpected objects/connections after disabling or respawning, treat as a cleanup defect and report it independently.
