@@ -9032,9 +9032,11 @@ function Window.new(manager, placeId)
     self._gui.Name = "HOLLOWED_MainWindow"
 
     local visualTab = main:AddTab("Visuals", "eye")
+    local playerTab = main:AddTab("Player", "user")
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
+    local playerBox = playerTab:AddLeftGroupbox("Player Safety")
     local configurationBox = configTab:AddLeftGroupbox("Session")
 
     local function addToggle(box, featureId, label, tooltip)
@@ -9061,9 +9063,11 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
+    addToggle(playerBox, "NoFall", "No Fall Damage", "Client-side soft landing attempt; server damage may still apply")
+    playerBox:AddLabel("Client-side only; server fall damage may still apply.")
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "DiggingESP", "ShipwreckESP", "NoFall",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9323,6 +9327,49 @@ end
 return Window
 end)()
 
+-- No Fall: client-side landing-speed mitigation (not server-authoritative).
+local NoFall = {}
+NoFall.__index = NoFall
+function NoFall.new()
+    return setmetatable({ _enabled = false, _connection = nil }, NoFall)
+end
+function NoFall:Enable()
+    if self._enabled then return end
+    self._enabled = true
+    local RunService = game:GetService("RunService")
+    local Players = game:GetService("Players")
+    self._connection = RunService.Heartbeat:Connect(function()
+        local player = Players.LocalPlayer
+        local character = player and player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not root or humanoid.Health <= 0 then return end
+        if not root:IsA("BasePart") or root.Anchored then return end
+        if humanoid.FloorMaterial ~= Enum.Material.Air then return end
+        local v = root.AssemblyLinearVelocity
+        if v.Y >= -18 then return end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {character}
+        params.IgnoreWater = false
+        local hit = workspace:Raycast(root.Position, Vector3.new(0, -7, 0), params)
+        if not hit or not hit.Instance or not hit.Instance.CanCollide then return end
+        -- Attempt to soften impact before contact. Custom server damage can
+        -- still apply; this never edits health or claims server protection.
+        root.AssemblyLinearVelocity = Vector3.new(v.X, -16, v.Z)
+    end)
+end
+function NoFall:Disable()
+    self._enabled = false
+    if self._connection then
+        self._connection:Disconnect()
+        self._connection = nil
+    end
+end
+function NoFall:Cleanup()
+    self:Disable()
+end
+
 local GameLoader = (function()
 --!strict
 -- Central registry for place-specific feature bundles.
@@ -9342,6 +9389,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
         manager:RegisterFeature("ShipwreckESP", ShipwreckESP.new())
+        manager:RegisterFeature("NoFall", NoFall.new())
     end,
 }
 
@@ -9453,7 +9501,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Player / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
