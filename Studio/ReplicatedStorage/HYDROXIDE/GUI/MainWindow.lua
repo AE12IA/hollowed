@@ -278,10 +278,12 @@ function MainWindow.new(manager, placeId)
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
             GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP",
-            DiggingESP = "Digging ESP" }
+            DiggingESP = "Digging ESP", ClassicWingsVisuals = "Classic Wings Visuals" }
         self:_appendDebugLog((featureNames[id] or tostring(id)) ..
             (enabled and " enabled" or " disabled"))
-        if id == "DiggingESP" then
+        if id == "ClassicWingsVisuals" then
+            self:_drawClassicWingsToggle(enabled)
+        elseif id == "DiggingESP" then
             self:_drawDiggingToggle(enabled)
             self:_refreshStatus()
         elseif id == "ChestESP" then
@@ -334,6 +336,7 @@ function MainWindow:_applyTheme()
     self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
     self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
+    self:_drawClassicWingsToggle(self._manager:GetFeatureState("ClassicWingsVisuals"))
     self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
     self:_drawGroundedOffset()
 end
@@ -861,6 +864,63 @@ function MainWindow:_buildMovement(page)
     self:_drawGroundedFlyToggle(false)
     self:_drawGroundedOffset()
     self:_drawFlySpeed()
+
+    local wingsPanel = self:_panel(page, 372, 50)
+    local wingsRow = new("TextButton", {
+        Name = "ClassicWingsVisuals_Toggle",
+        Position = UDim2.fromOffset(15, 5),
+        Size = UDim2.new(1, -30, 0, 40),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, wingsPanel)
+    local wingsLabel = text(wingsRow, "Classic Fly - Wings Visuals (cosmetic)", 13, scheme.Text, "bold")
+    wingsLabel.Position = UDim2.fromOffset(2, 0)
+    wingsLabel.Size = UDim2.new(1, -85, 1, 0)
+    self:_bind(wingsLabel, "TextColor3", "Text")
+    local wingsSwitch = new("Frame", {
+        Position = UDim2.new(1, -36, 0, 10),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, wingsRow)
+    rounded(wingsSwitch, 9)
+    self._classicWingsSwitch = wingsSwitch
+    local wingsDot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, wingsSwitch)
+    rounded(wingsDot, 7)
+    self._classicWingsSwitchDot = wingsDot
+    self._maid:Give(wingsRow.MouseButton1Click:Connect(function()
+        if not self._manager:GetFeatureState("FlyClassicStudio") then
+            self:Notify("Enable Classic Fly first - wings are visual only")
+            return
+        end
+        local desired = not self._manager:GetFeatureState("ClassicWingsVisuals")
+        local ok, err = self._manager:SetFeatureState("ClassicWingsVisuals", desired)
+        if ok then
+            self:Notify("Cosmetic wings " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Wings error: " .. tostring(err))
+            self:_drawClassicWingsToggle(self._manager:GetFeatureState("ClassicWingsVisuals"))
+        end
+    end))
+    self:_drawClassicWingsToggle(false)
+end
+
+function MainWindow:_drawClassicWingsToggle(enabled)
+    if not self._classicWingsSwitch or not self._classicWingsSwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._classicWingsSwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._classicWingsSwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
 end
 
 function MainWindow:_drawFlyToggle(enabled)
@@ -1672,7 +1732,8 @@ function MainWindow:_buildSettings(page)
         local flyOk = self._manager:DisableFeature("Fly")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
         local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
-        if chestOk and diggingOk and flyOk and classicOk and groundedOk then
+        local wingsOk = not self._manager:HasFeature("ClassicWingsVisuals") or self._manager:DisableFeature("ClassicWingsVisuals")
+        if chestOk and diggingOk and flyOk and classicOk and groundedOk and wingsOk then
             self:Notify("All features disabled")
         end
     end)
