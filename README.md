@@ -223,3 +223,15 @@ Under **Visuals → Shipwreck ESP**, a third independent world-ESP toggle highli
 The detector targets **shipwreck location objects**, not `ShipwreckInteraction` scripts. Models must have a BasePart for position-based markers. It works independently from Chest ESP and Digging Spot ESP, and neither activates interactions nor retrieves treasure. With StreamingEnabled, only replicated/client-loaded locations can appear.
 
 Code: `Studio/ReplicatedStorage/HYDROXIDE/Features/ShipwreckESP.lua`, registered through `GameLoader.lua` and included in `standalone/hydroxide.lua`. No movement controllers were changed.
+
+## Original HYDROXIDE Obsidian UI (default)
+
+HOLLOWED's **default** interface now uses the **original HYDROXIDE `DEPENDENCIES/Library.lua` UI component implementation** (the Obsidian-style window), rather than the previous cyan dashboard. Source: `Studio/ReplicatedStorage/HYDROXIDE/GUI/ObsidianLibrary.lua`, adapted from `themike-fart/HYDROXIDE`. The library's tabs, groupboxes, switches, sliders, typeface, 780x600 resizable window and purple-accent theme are used directly. The new `ObsidianMainWindow.lua` adapter maps HOLLOWED's actual FeatureManager states to those controls, including **Chest ESP, Digging Spot ESP, Shipwreck ESP, WalkSpeed, Classic Fly, local Grounded Fly, cosmetic Wings**, local Diagnostics, and manual Skywalker/Classic observations.
+
+The old `GUI/MainWindow.lua` dashboard is retained in source for comparison but **is no longer the default** in the standalone bundle or Studio bootstrap. Original movement features and ESP controllers are unchanged by this UI replacement. The standalone `standalone/hydroxide.lua` embeds the modified original Obsidian library and new adapter locally—no dependency on an external icon loader.
+
+**Changes versus upstream:** Window is titled HOLLOWED; only the HOLLOWED-supported tabs/features are populated; the upstream dynamic icon loader (`loadstring(game:HttpGet(...))`) and automatic file/asset downloads are disabled to prevent fetching executable code at startup. As a result, some original icon glyphs may be absent. The broader original HYDROXIDE game-specific tabs/features are not reproduced because HOLLOWED doesn't implement them. Exact pixel equivalence across Roblox viewport scales and font availability is unverified. The underlying UI framework, components, geometry, controls, palette, and layout style are from the upstream source.
+
+**Diagnostics:** Available as a tab in the new UI, including character, velocity, FloorMaterial, current controller and airborne state; local grounded support snapshot; bounded last-100 event history and export; pause/resume; and the manual Skywalker versus Classic comparison. The visible event feed shows its newest ten entries to fit original compact groupboxes; Copy Diagnostics includes the last hundred. Clipboard fallback provides a selectable text input. All values remain client-only.
+
+**Licensing:** The upstream HYDROXIDE dependency is licensed GPL-3.0-or-later; its source and copyright notice are preserved, and `LICENSE` includes the upstream GPL text. Redistributors should comply with the applicable GPL requirements.
