@@ -29,12 +29,12 @@ Files: [loader.lua](loader.lua) and [standalone/hydroxide.lua](standalone/hydrox
 
 **Option B: manual import.**
 
-1. In Roblox Studio, create `ReplicatedStorage > HYDROXIDE` as a Folder.
+1. In Roblox Studio, create `ReplicatedStorage > HOLLOWED` as a Folder.
 2. Inside it, create `Config` and `FeatureManager` as **ModuleScripts**, using the respective `.lua` source.
-3. Create `HYDROXIDE > Shared > Maid` as a ModuleScript.
-4. Create `HYDROXIDE > Features > ChestESP` as a ModuleScript.
-5. Create `HYDROXIDE > GUI > MainWindow` as a ModuleScript.
-6. Create `HYDROXIDE > Main > GameLoader` as a ModuleScript.
+3. Create `HOLLOWED > Shared > Maid` as a ModuleScript.
+4. Create `HOLLOWED > Features > ChestESP` as a ModuleScript.
+5. Create `HOLLOWED > GUI > MainWindow` as a ModuleScript.
+6. Create `HOLLOWED > Main > GameLoader` as a ModuleScript.
 7. Create a **LocalScript** at `StarterPlayer > StarterPlayerScripts > Hydroxide`, using `Hydroxide.client.lua`.
 8. Set the target experience's **PlaceId** to the configured value by running it in the target place; the script intentionally declines to initialize elsewhere.
 9. Press Play to test from a client. Use the Visuals tab to switch Chest ESP ON or OFF.
@@ -58,7 +58,7 @@ StarterPlayerScripts/Hydroxide.client.lua
        ├─ Movement (animated Fly switch and speed slider)
        └─ Settings (theme cycle, hotkey cycle, hide, disable features)
 
-ReplicatedStorage/HYDROXIDE/
+ReplicatedStorage/HOLLOWED/
   ├─ Config
   ├─ Shared/Maid
   ├─ FeatureManager
