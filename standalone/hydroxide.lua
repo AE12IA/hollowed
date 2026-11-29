@@ -9037,7 +9037,7 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: TrinketESP-20261129-v3")
+    configurationBox:AddLabel("Build: TrinketESP-20261129-v4")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9350,7 +9350,7 @@ return Window
 end)()
 
 
--- Trinket ESP v3: supports Models/Trinkets and Interactions/Button/TrinketSpot.
+-- Trinket ESP v4: support any named TrinketSpot metadata and physical interaction anchors.
 -- Never use ReplicatedStorage templates or a player's Backpack as physical world markers.
 local TrinketESP = {}
 TrinketESP.__index = TrinketESP
@@ -9390,9 +9390,11 @@ local function trinketPart(item)
     if item:IsA("Attachment") and item.Parent and item.Parent:IsA("BasePart") then
         return item.Parent
     end
-    if item:IsA("ObjectValue") and item.Value and item.Value:IsA("BasePart")
-       and item.Value:IsDescendantOf(workspace) then
-        return item.Value
+    if item:IsA("ObjectValue") and item.Value then
+        if item.Value:IsA("BasePart") and item.Value:IsDescendantOf(workspace) then return item.Value end
+        if item.Value:IsA("Model") and item.Value:IsDescendantOf(workspace) then
+            return item.Value.PrimaryPart or item.Value:FindFirstChildWhichIsA("BasePart",true)
+        end
     end
     if item:IsA("Model") or item:IsA("Tool") or item:IsA("Folder") then
         local child=item:FindFirstChildWhichIsA("BasePart",true)
@@ -9406,9 +9408,14 @@ local function trinketPart(item)
         if parent.Name=="TrinketSpot" then
             local nested=parent:FindFirstChildWhichIsA("BasePart",true)
             if nested then return nested end
+            -- Often the metadata is a StringValue/ObjectValue below a
+            -- TrinketSpot and the actual object is held by Button or its model.
             local ancestor=parent.Parent
             while ancestor and ancestor~=workspace do
                 if ancestor:IsA("BasePart") then return ancestor end
+                if ancestor:IsA("Attachment") and ancestor.Parent:IsA("BasePart") then
+                    return ancestor.Parent
+                end
                 if ancestor:IsA("Model") then
                     local part=ancestor.PrimaryPart or ancestor:FindFirstChildWhichIsA("BasePart",true)
                     if part then return part end
@@ -9430,17 +9437,18 @@ function TrinketESP.new(kind)
 end
 function TrinketESP:_matches(item)
     if not item:IsDescendantOf(workspace) then return false end
-    if underPlayerCharacter(item) then return false end
+    -- Player-nested TrinketSpot metadata can describe the nearby pickup.
+    -- Only exclude player models when no known world interaction context exists.
+    if underPlayerCharacter(item) and not hasKnownContext(item) then return false end
     if normalizeTrinketName(item.Name)~=normalizeTrinketName(self._def.name) then return false end
-    -- Only mark physical instances or objects within known pickup containers.
-    -- Nonphysical metadata is allowed only if it resolves to an in-world part.
-    if not (item:IsA("BasePart") or item:IsA("Model") or item:IsA("Tool")
-        or item:IsA("Folder") or item:IsA("Attachment") or item:IsA("ObjectValue")) then
+    -- Under TrinketSpot, name-only ValueBases also identify an item.
+    -- A physical BasePart is still needed before drawing an ESP.
+    local contextual=hasKnownContext(item)
+    if not contextual and not (item:IsA("BasePart") or item:IsA("Model") or item:IsA("Tool")) then
         return false
     end
     local part=trinketPart(item)
     return part~=nil and part:IsDescendantOf(workspace)
-        and (hasKnownContext(item) or item:IsA("BasePart") or item:IsA("Model") or item:IsA("Tool"))
 end
 function TrinketESP:_remove(item)
     local data=self._entries[item]
