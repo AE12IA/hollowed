@@ -537,8 +537,8 @@ function MainWindow:_buildMovement(page)
     end))
 
     -- Two flight controls share the existing Movement panel.
-    -- The comparison controller is intentionally restricted to Roblox Studio.
-    local studioAvailable = RunService:IsStudio() and self._manager:HasFeature("FlyClassicStudio")
+    -- Only show as usable when the actual controller is registered.
+    local studioAvailable = self._manager:HasFeature("FlyClassicStudio")
     local classicRow = new("TextButton", {
         Name = "FlyClassicStudio_Toggle",
         Position = UDim2.fromOffset(16, 85),
@@ -548,7 +548,7 @@ function MainWindow:_buildMovement(page)
         AutoButtonColor = false,
     }, panel)
     local classicLabel = text(classicRow,
-        studioAvailable and "Classic Fly (Studio)" or "Classic Fly (Studio only)",
+        studioAvailable and "Classic Fly" or "Classic Fly (unavailable)",
         15, studioAvailable and scheme.Text or scheme.Muted, "bold")
     classicLabel.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(classicLabel, "TextColor3", studioAvailable and "Text" or "Muted")
@@ -570,7 +570,7 @@ function MainWindow:_buildMovement(page)
     self._classicFlySwitchDot = classicDot
     self._maid:Give(classicRow.MouseButton1Click:Connect(function()
         if not studioAvailable then
-            self:Notify("Classic Fly is available in Roblox Studio only")
+            self:Notify("Classic Fly controller is not registered")
             return
         end
         local desired = not self._manager:GetFeatureState("FlyClassicStudio")
@@ -663,8 +663,8 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: Move    Space: Up    Left Ctrl: Down", 12, scheme.Muted)
-    controls.Position = UDim2.fromOffset(17, 194)
+    local controls = text(panel, "WASD  •  Space: Up  •  Ctrl: Regular down  •  Shift: Classic down", 11, scheme.Muted)
+    controls.Position = UDim2.fromOffset(17, 209)
     controls.Size = UDim2.new(1, -34, 0, 42)
     self:_bind(controls, "TextColor3", "Muted")
     self:_drawFlyToggle(false)
@@ -844,7 +844,8 @@ function MainWindow:_sampleDiagnostics(dt)
     if not self._diagnosticValues then return end
 
     local values = self._diagnosticValues
-    values.fly.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
+    values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
+        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
     values.speed.Text = tostring(self._manager:GetFeatureSpeed("Fly") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
@@ -907,7 +908,8 @@ function MainWindow:_refreshStatus()
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
     end
     if self._flyStatusLabel then
-        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "Regular"
+            or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
     end
 end
 
