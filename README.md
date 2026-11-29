@@ -1,6 +1,6 @@
-# HYDROXIDE — Studio Edition
+# HOLLOWED — Studio Edition
 
-A new, connected **Roblox Studio-compatible** HYDROXIDE-style client UI for **PlaceId `77356854247251`**.
+A new, connected **Roblox Studio-compatible** HOLLOWED client UI for **PlaceId `77356854247251`**.
 
 This repository contains **new application code**, not a working copy of the old executor-oriented HYDROXIDE client. It borrows the original visual patterns (dark panel, Code typography, sidebar tabs, accent palette, 32x18 animated switch), without loading the old exploit code. The Studio version uses ordinary ModuleScripts; the optional standalone loader uses `game:HttpGet` and `loadstring`.
 
@@ -15,7 +15,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/
 This loads `standalone/hydroxide.lua`, which bundles **the same FeatureManager, GameLoader, GUI and ChestESP source modules** from this repository into one executable chunk. The bundled modules do **not** call `require(script.Parent...)`. The Visuals → Chest ESP and Movement → Fly switches are connected to the single authoritative feature manager. The Fly speed slider updates the controller immediately.
 
 - Runs **only when `game.PlaceId == 77356854247251`**. Check PlaceId, not GameId/universe ID.
-- Displays HYDROXIDE's Home, Visuals and Settings UI, with Chest ESP and Fly **OFF** initially.
+- Displays HOLLOWED's Home, Visuals and Settings UI, with Chest ESP and Fly **OFF** initially.
 - **RightControl** toggles the interface by default; the Settings tab can change this key.
 - Re-running the loader cleans up the prior standalone session before opening another.
 - Requires a client environment supporting remote Luau execution. Roblox Studio's normal LocalScripts do **not** allow `loadstring` as a standard client workflow; use the **Studio installation instructions** below for Studio.
