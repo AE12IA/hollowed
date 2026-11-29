@@ -14,10 +14,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ChestESP", ChestESP.new())
         local Fly = require(script.Parent.Parent.Features.Fly)
         manager:RegisterFeature("Fly", Fly.new())
-        if RunService:IsStudio() then
-            local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
-            manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
-        end
+        local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
+        manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
     end,
 }
 
