@@ -1101,6 +1101,155 @@ local function diagnosticVector(vector)
     return string.format("%.1f, %.1f, %.1f", vector.X, vector.Y, vector.Z)
 end
 
+local function debugClock()
+    return os.date("%H:%M:%S") .. string.format(".%02d", math.floor(os.clock() * 100) % 100)
+end
+
+function MainWindow:_drawDebugLog()
+    local lines = self._debugLog
+    if not self._debugLogLabel then return end
+    self._debugLogLabel.Text = #lines > 0 and table.concat(lines, "\n") or "No events yet"
+    local totalHeight = math.max(200, 8 + #lines * 33)
+    self._debugLogLabel.Size = UDim2.new(1, -24, 0, totalHeight)
+    self._debugLogScroller.CanvasSize = UDim2.fromOffset(0, totalHeight + 10)
+    self._debugLogScroller.CanvasPosition = Vector2.new(0,
+        math.max(0, totalHeight + 10 - self._debugLogScroller.AbsoluteSize.Y))
+end
+
+function MainWindow:_appendDebugLog(message)
+    if self._closed then return end
+    local entry = "[" .. debugClock() .. "] " .. tostring(message)
+    local history = self._debugLog
+    history[#history + 1] = entry
+    while #history > 100 do table.remove(history, 1) end
+    self:_drawDebugLog()
+end
+
+function MainWindow:_debugToast(key, message, minimumInterval)
+    if self._closed then return end
+    local now = os.clock()
+    if now - (self._debugToastCooldowns[key] or -math.huge) < (minimumInterval or 10) then
+        return
+    end
+    self._debugToastCooldowns[key] = now
+    self:Notify(message)
+end
+
+function MainWindow:_activeControllerName()
+    if self._manager:GetFeatureState("Fly") then return "Regular Fly" end
+    if self._manager:GetFeatureState("FlyClassicStudio") then return "Classic Fly" end
+    if self._manager:GetFeatureState("GroundedFlyExperimental") then
+        return "Grounded Fly (client only)"
+    end
+    return "OFF"
+end
+
+function MainWindow:_diagnosticsText()
+    local lines = {
+        "HOLLOWED - LOCAL CLIENT DIAGNOSTICS",
+        "Captured at " .. os.date("%Y-%m-%d %H:%M:%S"),
+        "Server authority: NOT AVAILABLE",
+        "Active controller: " .. self:_activeControllerName(),
+        "",
+        "LIVE VALUES",
+    }
+    if self._debugValues then
+        local keys = {
+            "characterLoaded", "state", "floor", "rootPosition",
+            "rootVelocity", "anchored", "groundedEnabled",
+            "platformExists", "platformPosition", "offset", "contact",
+            "distance", "activeController", "activeSpeed",
+            "groundState", "transition",
+        }
+        for _, key in ipairs(keys) do
+            local field = self._debugValues[key]
+            lines[#lines + 1] = key .. ": " .. (field and field.Text or "--")
+        end
+    end
+    if self._diagnosticValues then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "ORIGINAL DIAGNOSTICS"
+        for _, key in ipairs({
+            "fly", "speed", "character", "root", "objects", "position",
+            "velocity", "rotation", "humanoid", "air", "jumps", "safety", "serverGap",
+        }) do
+            local label = self._diagnosticValues[key]
+            lines[#lines + 1] = key .. ": " .. (label and label.Text or "--")
+        end
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "EVENT LOG (last 100)"
+    for _, entry in ipairs(self._debugLog) do
+        lines[#lines + 1] = entry
+    end
+    return table.concat(lines, "\n")
+end
+
+function MainWindow:_sampleDebugPanel(dt)
+    if self._closed then return end
+    self._debugElapsed += dt
+    if self._debugElapsed < 0.2 then return end
+    self._debugElapsed = 0
+
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if root and not root:IsA("BasePart") then root = nil end
+    local info = self._manager:GetFeatureDebugInfo("GroundedFlyExperimental")
+    local enabled = self._manager:GetFeatureState("GroundedFlyExperimental")
+    local supportExists = info ~= nil and info.PlatformExists == true
+    local supportPos = info and info.PlatformPosition
+    local floor = humanoid and humanoid.FloorMaterial.Name or "Unknown"
+    local state = humanoid and humanoid:GetState().Name or "Unknown"
+    local controller = self:_activeControllerName()
+    local movementSpeed = enabled and self._manager:GetFeatureSpeed("GroundedFlyExperimental")
+        or (controller == "Classic Fly" and self._manager:GetFeatureSpeed("FlyClassicStudio"))
+        or self._manager:GetFeatureSpeed("Fly") or 0
+    local possibleContact = info and info.LocalContactCandidate == true
+    local feetDistance = info and info.FeetToPlatform
+
+    if supportExists ~= self._debugLastPlatform then
+        self._debugLastPlatform = supportExists
+        self:_appendDebugLog("Local support platform " ..
+            (supportExists and "created" or "removed"))
+        self:_debugToast("platform:" .. tostring(supportExists),
+            supportExists and "Local support platform created" or "Local support platform removed", 8)
+    end
+    if possibleContact ~= self._debugLastContact then
+        self._debugLastContact = possibleContact
+        self:_appendDebugLog("Local support proximity " ..
+            (possibleContact and "detected (candidate only)" or "lost"))
+        if possibleContact then
+            self:_debugToast("contact", "Local support proximity detected (not server contact)", 15)
+        end
+    end
+    if controller ~= self._debugLastController then
+        self._debugLastController = controller
+        self:_appendDebugLog("Active controller: " .. controller)
+    end
+
+    if self._debugPaused or not self._debugValues then return end
+    local v = self._debugValues
+    v.characterLoaded.Text = character and "YES" or "NO"
+    v.state.Text = state
+    v.floor.Text = floor
+    v.rootPosition.Text = root and diagnosticVector(root.Position) or "--"
+    v.rootVelocity.Text = root and diagnosticVector(root.AssemblyLinearVelocity) or "--"
+    v.anchored.Text = root and tostring(root.Anchored) or "--"
+    v.groundedEnabled.Text = enabled and "ON (LOCAL)" or "OFF"
+    v.platformExists.Text = supportExists and "YES (LOCAL)" or "NO"
+    v.platformPosition.Text = supportPos and diagnosticVector(supportPos) or "--"
+    v.offset.Text = info and string.format("%+.2f studs", info.VerticalOffset or 0) or "--"
+    v.contact.Text = info and (possibleContact and "Candidate YES" or "Candidate NO") or "--"
+    v.distance.Text = feetDistance and string.format("%.2f studs (feet/top)", feetDistance) or "--"
+    v.activeController.Text = controller
+    v.activeSpeed.Text = string.format("%.0f studs/s", movementSpeed)
+    v.groundState.Text = floor == "Air" and "Airborne (local)" or "Grounded (local)"
+    v.transition.Text = self._debugLastTransition
+    self._debugSnapshot = self:_diagnosticsText()
+end
+
 function MainWindow:_sampleDiagnostics(dt)
     -- Low-overhead, read-only client telemetry; no physics or character writes.
     if self._closed then return end
