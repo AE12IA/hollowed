@@ -1,12 +1,12 @@
--- HYDROXIDE - bundled standalone Luau client runtime.
+-- HOLLOWED - bundled standalone Luau client runtime.
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
 --!strict
--- HYDROXIDE Studio edition: shared, static configuration.
+-- HOLLOWED Studio edition: shared, static configuration.
 return {
     TargetPlaceId = 77356854247251,
-    Brand = "HYDROXIDE",
+    Brand = "HOLLOWED",
     ChestPrefix = "ChestPreset_",
     ChestMaxDistance = 2000, -- studs
     ChestMaxHighlights = 30,
@@ -294,7 +294,7 @@ function ChestESP:_attach(chest)
     end
 
     local gui = Instance.new("BillboardGui")
-    gui.Name = "HydroxideChestESP"
+    gui.Name = "HollowedChestESP"
     gui.AlwaysOnTop = true
     gui.Adornee = part
     gui.Size = UDim2.fromOffset(112, 42)
@@ -423,7 +423,7 @@ function ChestESP:_update()
         if index <= Config.ChestMaxHighlights then
             if not data.Highlight then
                 local highlight = Instance.new("Highlight")
-                highlight.Name = "HydroxideChestESPOutline"
+                highlight.Name = "HollowedChestESPOutline"
                 highlight.Adornee = entry.Chest
                 highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 highlight.FillTransparency = 1
@@ -497,7 +497,7 @@ end)()
 
 local Fly = (function()
 --!strict
--- HYDROXIDE Fly: local, camera-relative client flight.
+-- HOLLOWED Fly: local, camera-relative client flight.
 -- Game creator should implement server validation/permission policy for multiplayer.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -605,11 +605,11 @@ function Fly:_attach()
     self._beforeAutoRotate = humanoid.AutoRotate
 
     local attachment = Instance.new("Attachment")
-    attachment.Name = "HydroxideFlyAttachment"
+    attachment.Name = "HollowedFlyAttachment"
     attachment.Parent = root
 
     local velocity = Instance.new("LinearVelocity")
-    velocity.Name = "HydroxideFlyLinearVelocity"
+    velocity.Name = "HollowedFlyLinearVelocity"
     velocity.Attachment0 = attachment
     velocity.RelativeTo = Enum.ActuatorRelativeTo.World
     velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
@@ -621,7 +621,7 @@ function Fly:_attach()
     -- LinearVelocity does not constrain pitch/roll/yaw. A dedicated orientation
     -- controller keeps the rig upright while PlatformStand disables humanoid rotation.
     local orientation = Instance.new("AlignOrientation")
-    orientation.Name = "HydroxideFlyOrientation"
+    orientation.Name = "HollowedFlyOrientation"
     orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
     orientation.Attachment0 = attachment
     orientation.MaxTorque = math.huge
@@ -773,7 +773,7 @@ end)()
 
 local MainWindow = (function()
 --!strict
--- HYDROXIDE-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
+-- HOLLOWED-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
 -- UI only talks to FeatureManager; it never creates ESP objects itself.
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -819,9 +819,9 @@ end
 
 function MainWindow.new(manager, placeId)
     local player = Players.LocalPlayer
-    assert(player, "HYDROXIDE needs a LocalPlayer")
+    assert(player, "HOLLOWED needs a LocalPlayer")
     local playerGui = player:WaitForChild("PlayerGui")
-    local existing = playerGui:FindFirstChild("HYDROXIDE_MainWindow")
+    local existing = playerGui:FindFirstChild("HOLLOWED_MainWindow")
     if existing then
         existing:Destroy()
     end
@@ -842,7 +842,7 @@ function MainWindow.new(manager, placeId)
     local palette = Config.Themes.Default
 
     local gui = new("ScreenGui", {
-        Name = "HYDROXIDE_MainWindow",
+        Name = "HOLLOWED_MainWindow",
         ResetOnSpawn = false,
         IgnoreGuiInset = true,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -893,7 +893,7 @@ function MainWindow.new(manager, placeId)
     }, window)
     self._header = header
     self:_bind(header, "BackgroundColor3", "Panel")
-    local brand = text(header, "HYDROXIDE", 21, palette.Accent, "bold")
+    local brand = text(header, "HOLLOWED", 21, palette.Accent, "bold")
     brand.Size = UDim2.fromOffset(205, 28)
     brand.Position = UDim2.fromOffset(18, 8)
     self:_bind(brand, "TextColor3", "Accent")
@@ -1120,7 +1120,7 @@ end
 
 function MainWindow:_buildHome(page, placeId)
     local scheme = Config.Themes.Default
-    self:_pageTitle(page, "Home", "Your connected HYDROXIDE control center")
+    self:_pageTitle(page, "Home", "Your connected HOLLOWED control center")
     local hero = self:_panel(page, 76, 110)
     local wordmark = text(hero, "H Y D R O X I D E", 24, scheme.Accent, "bold")
     wordmark.Position = UDim2.fromOffset(18, 16)
@@ -1483,7 +1483,7 @@ function MainWindow:Notify(message)
     end
     local scheme = Config.Themes[self._themeName]
     local notification = new("TextLabel", {
-        Name = "HYDROXIDE_Notification",
+        Name = "HOLLOWED_Notification",
         Size = UDim2.fromOffset(390, 52),
         Position = UDim2.new(1, -410, 1, -78),
         BackgroundColor3 = scheme.Panel,
@@ -1491,7 +1491,7 @@ function MainWindow:Notify(message)
         Font = Enum.Font.Code,
         TextSize = 15,
         TextWrapped = true,
-        Text = "  HYDROXIDE  •  " .. tostring(message),
+        Text = "  HOLLOWED  •  " .. tostring(message),
         ZIndex = 20,
     }, self._gui)
     rounded(notification, 6)
@@ -1572,7 +1572,7 @@ end)()
 -- Entry point: the only place where the UI and feature modules are wired together.
 local Players = game:GetService("Players")
 local environment = type(getgenv) == "function" and getgenv() or _G
-local SESSION_KEY = "HYDROXIDE_StudioEdition_Session"
+local SESSION_KEY = "HOLLOWED_StudioEdition_Session"
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -1580,7 +1580,7 @@ end
 
 if game.PlaceId ~= Config.TargetPlaceId then
     warn(string.format(
-        "[HYDROXIDE] Unsupported game. PlaceId %d required; current PlaceId is %d.",
+        "[HOLLOWED] Unsupported game. PlaceId %d required; current PlaceId is %d.",
         Config.TargetPlaceId, game.PlaceId
     ))
     return
@@ -1588,7 +1588,7 @@ end
 
 local player = Players.LocalPlayer
 if not player then
-    warn("[HYDROXIDE] LocalPlayer is unavailable (requires client execution).")
+    warn("[HOLLOWED] LocalPlayer is unavailable (requires client execution).")
     return
 end
 player:WaitForChild("PlayerGui")
@@ -1624,14 +1624,14 @@ environment[SESSION_KEY] = session
 
 local ok, failure = xpcall(function()
     local function progress(message)
-        print("[HYDROXIDE] " .. tostring(message))
+        print("[HOLLOWED] " .. tostring(message))
     end
     progress("Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
-    progress("Initializing HYDROXIDE interface...")
+    progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
     session.Window:SetStatus("Ready")
-    session.Window:Notify("HYDROXIDE ready - Chest ESP is OFF")
+    session.Window:Notify("HOLLOWED ready - Chest ESP is OFF")
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
@@ -1640,6 +1640,6 @@ end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
 if not ok then
-    warn("[HYDROXIDE] Startup failed: " .. tostring(failure))
+    warn("[HOLLOWED] Startup failed: " .. tostring(failure))
     session:Cleanup()
 end
