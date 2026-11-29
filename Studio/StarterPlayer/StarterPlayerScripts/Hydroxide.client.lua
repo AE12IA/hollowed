@@ -67,11 +67,9 @@ end
 local manager = nil
 local mainWindow = nil
 local success, err = pcall(function()
-    progress("Loading feature manager...")
-    local FeatureManager = require(root:WaitForChild("FeatureManager"))
-    local ChestESP = require(root:WaitForChild("Features"):WaitForChild("ChestESP"))
-    manager = FeatureManager.new()
-    manager:RegisterFeature("ChestESP", ChestESP.new())
+    progress("Loading game-specific modules...")
+    local GameLoader = require(root:WaitForChild("Main"):WaitForChild("GameLoader"))
+    manager = GameLoader.Load(game.PlaceId, progress)
 
     progress("Building interface and linking controls...")
     local MainWindow = require(root:WaitForChild("GUI"):WaitForChild("MainWindow"))
