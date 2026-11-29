@@ -75,6 +75,10 @@ function MainWindow.new(manager, placeId)
         _diagnosticLastCharacter = nil,
         _diagnosticLastSample = nil,
         _diagnosticJumpCount = 0,
+        _diagnosticGroundJumps = 0,
+        _diagnosticAirJumps = 0,
+        _diagnosticLastSurface = nil,
+        _diagnosticLastState = nil,
         _recentFlyJumps = {},
         _flyEnabledAt = nil,
         _flySafetyMessage = "Inactive",
@@ -764,7 +768,7 @@ function MainWindow:_buildDiagnostics(page)
 
     local note = self:_panel(page, 336, 35)
     local description = text(note,
-        "Client-side warning only. A jump does not prove anti-cheat.",
+        "Client-only readings. Check F9 for state and jump logs; server position is unknown.",
         12, scheme.Muted)
     description.Position = UDim2.fromOffset(15, 5)
     description.Size = UDim2.new(1, -30, 1, -10)
@@ -789,12 +793,29 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastSample = nil
         self._diagnosticAirTime = 0
         self._diagnosticJumpCount = 0
+        self._diagnosticGroundJumps = 0
+        self._diagnosticAirJumps = 0
+        self._diagnosticLastSurface = nil
+        self._diagnosticLastState = nil
         self._recentFlyJumps = {}
         if self._manager:GetFeatureState("Fly") then
             self._flyEnabledAt = now
         end
     end
-    if humanoid and humanoid.FloorMaterial == Enum.Material.Air then
+    local floor = humanoid and humanoid.FloorMaterial.Name or "Unknown"
+    local state = humanoid and humanoid:GetState().Name or "Unknown"
+    local airborne = floor == "Air"
+    if floor ~= self._diagnosticLastSurface or state ~= self._diagnosticLastState then
+        if self._diagnosticLastSurface ~= nil and self._diagnosticLastState ~= nil then
+            print(string.format("[HOLLOWED telemetry] %.2f sec: state %s -> %s; floor %s -> %s; rootAnchored=%s; velocity=%s",
+                now, self._diagnosticLastState, state, self._diagnosticLastSurface, floor,
+                tostring(root and root:IsA("BasePart") and root.Anchored or false),
+                (root and root:IsA("BasePart")) and diagnosticVector(root.AssemblyLinearVelocity) or "--"))
+        end
+        self._diagnosticLastSurface = floor
+        self._diagnosticLastState = state
+    end
+    if airborne then
         self._diagnosticAirTime += math.max(0, math.min(dt, 0.5))
     else
         self._diagnosticAirTime = 0
@@ -811,6 +832,15 @@ function MainWindow:_sampleDiagnostics(dt)
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                if airborne then
+                    self._diagnosticAirJumps += 1
+                else
+                    self._diagnosticGroundJumps += 1
+                end
+                print(string.format("[HOLLOWED telemetry] anomalous displacement %.1f studs / %.3f sec; floor=%s; state=%s; anchored=%s; controller=%s",
+                    displacement, elapsed, floor, state, tostring(root.Anchored),
+                    self._manager:GetFeatureState("Fly") and "Regular"
+                        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")))
                 local flying = self._manager:GetFeatureState("Fly")
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
@@ -853,8 +883,9 @@ function MainWindow:_sampleDiagnostics(dt)
         local attachment = root:FindFirstChild("HollowedFlyAttachment")
         local velocity = root:FindFirstChild("HollowedFlyLinearVelocity")
         local orientation = root:FindFirstChild("HollowedFlyOrientation")
-        values.objects.Text = string.format("Attachment %s / Velocity %s / Orient %s",
-            attachment and "Y" or "N", velocity and "Y" or "N", orientation and "Y" or "N")
+        values.objects.Text = string.format("A %s / V %s / O %s / Anchored %s",
+            attachment and "Y" or "N", velocity and "Y" or "N", orientation and "Y" or "N",
+            root.Anchored and "Y" or "N")
         values.position.Text = diagnosticVector(root.Position)
         values.velocity.Text = diagnosticVector(root.AssemblyLinearVelocity)
         values.rotation.Text = diagnosticVector(root.Orientation)
@@ -865,9 +896,10 @@ function MainWindow:_sampleDiagnostics(dt)
         values.rotation.Text = "--"
     end
     values.humanoid.Text = humanoid and
-        (humanoid:GetState().Name .. " / PlatformStand " .. tostring(humanoid.PlatformStand)) or "Not found"
+        (state .. " / Floor " .. floor .. " / Stand " .. tostring(humanoid.PlatformStand)) or "Not found"
     values.air.Text = string.format("%.1f seconds (client)", self._diagnosticAirTime)
-    values.jumps.Text = tostring(self._diagnosticJumpCount) .. " (unverified)"
+    values.jumps.Text = string.format("%d (ground %d / air %d; unverified)",
+        self._diagnosticJumpCount, self._diagnosticGroundJumps, self._diagnosticAirJumps)
     values.safety.Text = self._flySafetyMessage
 end
 
