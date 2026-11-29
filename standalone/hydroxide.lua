@@ -1132,6 +1132,181 @@ end
 return ShipwreckESP
 end)()
 
+
+-- Separate World ESPs for the InterestPoints objects seen in Explorer.
+-- Matching is prefix based: LightningField_, TinyMovableBlock_, FireplaceCageInteraction_.
+-- Each toggle only uses client-replicated Workspace instances.
+local InterestPointESP = {}
+InterestPointESP.__index = InterestPointESP
+local INTEREST_POINT_TYPES = {
+    LightningField = {prefix="LightningField_",label="Lightning Field",color=Color3.fromRGB(255,235,105)},
+    Box = {prefix="TinyMovableBlock_",label="Box",color=Color3.fromRGB(225,172,105)},
+    Brazier = {prefix="FireplaceCageInteraction_",label="Brazier",color=Color3.fromRGB(255,137,88)},
+}
+function InterestPointESP.new(kind)
+    assert(INTEREST_POINT_TYPES[kind],"Unknown World ESP type")
+    return setmetatable({
+        _def=INTEREST_POINT_TYPES[kind],_kind=kind,_enabled=false,
+        _tracked={},_connections={},_elapsed=0,_generation=0,
+    },InterestPointESP)
+end
+function InterestPointESP:Init() end
+function InterestPointESP:_matches(instance)
+    return (instance:IsA("Model") or instance:IsA("BasePart") or instance:IsA("Folder"))
+        and instance.Name:sub(1,#self._def.prefix)==self._def.prefix
+end
+function InterestPointESP:_part(item)
+    if item:IsA("BasePart") then return item end
+    if item:IsA("Model") and item.PrimaryPart then return item.PrimaryPart end
+    local child=item:FindFirstChildWhichIsA("BasePart",true)
+    if child then return child end
+    -- Named interaction points can be markers without a physical child.
+    -- Use a BasePart on an immediate parent model if available.
+    local ancestor=item.Parent
+    while ancestor and ancestor~=workspace and ancestor.Name~="InterestPoints" do
+        if ancestor:IsA("BasePart") then return ancestor end
+        if ancestor:IsA("Model") then
+            local part=ancestor.PrimaryPart or ancestor:FindFirstChildWhichIsA("BasePart",true)
+            if part then return part end
+        end
+        ancestor=ancestor.Parent
+    end
+    return nil
+end
+function InterestPointESP:_remove(item)
+    local data=self._tracked[item]
+    if not data then return end
+    if data.gui then data.gui:Destroy() end
+    if data.outline then data.outline:Destroy() end
+    self._tracked[item]=nil
+end
+function InterestPointESP:_onAdded(item)
+    if not self._enabled then return end
+    if self:_matches(item) and item:IsDescendantOf(workspace) then
+        self._tracked[item]=self._tracked[item] or {}
+    end
+    -- Resolve named markers that receive their physical parts later.
+    local ancestor=item.Parent
+    while ancestor and ancestor~=workspace do
+        if self:_matches(ancestor) then
+            self._tracked[ancestor]=self._tracked[ancestor] or {}
+            break
+        end
+        ancestor=ancestor.Parent
+    end
+end
+function InterestPointESP:_refresh()
+    local player=game:GetService("Players").LocalPlayer
+    local pg=player and player:FindFirstChildOfClass("PlayerGui")
+    local camera=workspace.CurrentCamera
+    if not pg or not camera then return end
+    local candidates={}
+    local cameraPos=camera.CFrame.Position
+    for item,data in pairs(self._tracked) do
+        if not item:IsDescendantOf(workspace) or not self:_matches(item) then
+            self:_remove(item)
+        else
+            local part=self:_part(item)
+            if part and part:IsDescendantOf(workspace) then
+                local distance=(part.Position-cameraPos).Magnitude
+                if distance<=2000 then
+                    candidates[#candidates+1]={item=item,data=data,part=part,distance=distance}
+                else
+                    if data.gui then data.gui.Enabled=false end
+                    if data.outline then data.outline:Destroy();data.outline=nil end
+                end
+            else
+                if data.gui then data.gui.Enabled=false end
+                if data.outline then data.outline:Destroy();data.outline=nil end
+            end
+        end
+    end
+    table.sort(candidates,function(a,b)return a.distance<b.distance end)
+    for index,entry in ipairs(candidates) do
+        local data=entry.data
+        if index<=90 then
+            if data.part~=entry.part or not data.gui or not data.gui.Parent then
+                if data.gui then data.gui:Destroy() end
+                if data.outline then data.outline:Destroy();data.outline=nil end
+                local gui=Instance.new("BillboardGui")
+                gui.Name="HOLLOWED_WorldESP_"..self._kind
+                gui.Adornee=entry.part
+                gui.AlwaysOnTop=true
+                gui.ResetOnSpawn=false
+                gui.MaxDistance=2000
+                gui.Size=UDim2.fromOffset(168,42)
+                gui.StudsOffsetWorldSpace=Vector3.new(0,2.7,0)
+                local text=Instance.new("TextLabel")
+                text.Size=UDim2.fromScale(1,1)
+                text.BackgroundTransparency=1
+                text.Font=Enum.Font.GothamBold
+                text.TextSize=12
+                text.TextColor3=self._def.color
+                text.TextStrokeTransparency=0.25
+                text.Parent=gui
+                gui.Parent=pg
+                data.part,data.gui,data.label=entry.part,gui,text
+            end
+            data.gui.Enabled=true
+            data.label.Text=string.format("%s [%dm]",self._def.label,math.floor(entry.distance+0.5))
+            if index<=30 and not data.outline then
+                local h=Instance.new("Highlight")
+                h.Name="HOLLOWED_WorldOutline_"..self._kind
+                h.Adornee=entry.item:IsA("Model") and entry.item or entry.part
+                h.FillTransparency=1
+                h.OutlineTransparency=0.15
+                h.OutlineColor=self._def.color
+                h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                h.Parent=entry.part
+                data.outline=h
+            elseif index>30 and data.outline then
+                data.outline:Destroy()
+                data.outline=nil
+            end
+        else
+            if data.gui then data.gui.Enabled=false end
+            if data.outline then data.outline:Destroy();data.outline=nil end
+        end
+    end
+end
+function InterestPointESP:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._generation+=1
+    local generation=self._generation
+    self._connections[#self._connections+1]=workspace.DescendantAdded:Connect(function(instance)
+        self:_onAdded(instance)
+    end)
+    self._connections[#self._connections+1]=workspace.DescendantRemoving:Connect(function(instance)
+        if self._tracked[instance] then self:_remove(instance) end
+    end)
+    -- One initial, batched scan. No repeated GetDescendants() loop.
+    task.spawn(function()
+        local descendants=workspace:GetDescendants()
+        for index,instance in ipairs(descendants) do
+            if not self._enabled or generation~=self._generation then return end
+            if self:_matches(instance) then self:_onAdded(instance) end
+            if index%350==0 then task.wait() end
+        end
+        self:_refresh()
+    end)
+    self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=0.5 then
+            self._elapsed=0
+            self:_refresh()
+        end
+    end)
+end
+function InterestPointESP:Disable()
+    self._enabled=false
+    self._generation+=1
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for item in pairs(self._tracked) do self:_remove(item) end
+end
+function InterestPointESP:Cleanup() self:Disable() end
+
 local WalkSpeed = (function()
 --!strict
 -- Client-side WalkSpeed adjustment with normal Humanoid property semantics.
@@ -9039,7 +9214,7 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: WorldESP-Only-20261129-v2")
+    configurationBox:AddLabel("Build: WorldESP-InterestPoints-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9065,9 +9240,13 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
+    addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
+    addToggle(espBox, "BoxESP", "Boxes ESP", "TinyMovableBlock_ markers")
+    addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
+            "LightningFieldESP", "BoxESP", "BrazierESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9347,6 +9526,9 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
         manager:RegisterFeature("ShipwreckESP", ShipwreckESP.new())
+        manager:RegisterFeature("LightningFieldESP", InterestPointESP.new("LightningField"))
+        manager:RegisterFeature("BoxESP", InterestPointESP.new("Box"))
+        manager:RegisterFeature("BrazierESP", InterestPointESP.new("Brazier"))
     end,
 }
 
@@ -9468,7 +9650,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: World ESP only / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: World ESP with Lightning Fields, Boxes, Braziers / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
