@@ -16,6 +16,12 @@
           "$path": "Studio/StarterPlayer/StarterPlayerScripts/Hydroxide.client.lua"
         }
       }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "HollowedGroundedFly": {
+        "$path": "Studio/ServerScriptService/HollowedGroundedFly.server.lua"
+      }
     }
   }
 }
