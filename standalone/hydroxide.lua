@@ -130,6 +130,14 @@ function FeatureManager:SetFeatureSpeed(id, speed)
 end
 
 -- Optional controller parameter for server-authorized experiments.
+function FeatureManager:GetFeatureTelemetry(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetTelemetry) == "function" then
+        return feature:GetTelemetry()
+    end
+    return nil, nil
+end
+
 function FeatureManager:GetFeatureOffset(id)
     local feature = self._features[id]
     if feature and type(feature.GetOffset) == "function" then
@@ -972,6 +980,8 @@ function Grounded.new()
         _speed = math.min(Config.FlyDefaultSpeed, MAX_SERVER_SPEED),
         _offset = 0,
         _statusCallback = nil,
+        _serverGap = nil,
+        _serverState = "No server sample",
     }, Grounded)
 end
 
@@ -988,6 +998,10 @@ end
 function Grounded:SetSpeed(speed)
     assert(type(speed) == "number" and speed == speed, "Invalid speed")
     self._speed = math.clamp(speed, Config.FlyMinSpeed, MAX_SERVER_SPEED)
+end
+
+function Grounded:GetTelemetry()
+    return self._serverGap, self._serverState
 end
 
 function Grounded:GetOffset()
@@ -1011,8 +1025,22 @@ function Grounded:Enable()
     end)
     assert(ok and accepted == true, tostring(reason or accepted or "Server declined support"))
     self._active = true
+    self._serverGap = nil
+    self._serverState = "Waiting for sample"
 
-    self._maid:Give(status.OnClientEvent:Connect(function(state, message)
+    self._maid:Give(status.OnClientEvent:Connect(function(state, message, floor, humanoidState, supportPosition)
+        if state == "Sample" and typeof(message) == "Vector3" then
+            local player = Players.LocalPlayer
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            if root then
+                -- Unsynchronized comparison: arrival latency affects this estimate.
+                self._serverGap = (root.Position - message).Magnitude
+                self._serverState = tostring(floor) .. " / " .. tostring(humanoidState)
+                print(string.format("[HOLLOWED grounded] client-server snapshot gap %.1f studs (not time-synchronized); serverFloor=%s; serverState=%s; support=%s",
+                    self._serverGap, tostring(floor), tostring(humanoidState), tostring(supportPosition)))
+            end
+        end
         if state == "Stopped" and self._active then
             warn("[HOLLOWED grounded experiment] Server ended support:", message)
             if self._statusCallback then self._statusCallback() else self:Disable() end
@@ -1903,7 +1931,7 @@ end
 function MainWindow:_buildDiagnostics(page)
     self:_pageTitle(page, "Diagnostics", "Live Fly telemetry - no F9 required")
     local scheme = Config.Themes.Default
-    local panel = self:_panel(page, 76, 252)
+    local panel = self:_panel(page, 76, 262)
     self._diagnosticValues = {}
     local rows = {
         { "Fly enabled", "fly" },
@@ -1918,9 +1946,10 @@ function MainWindow:_buildDiagnostics(page)
         { "Time in air", "air" },
         { "Large position jumps", "jumps" },
         { "Fly safety", "safety" },
+        { "Server snapshot delta", "serverGap" },
     }
     for i, row in ipairs(rows) do
-        local y = 9 + (i - 1) * 20
+        local y = 9 + (i - 1) * 19
         local left = text(panel, row[1], 12, scheme.Muted)
         left.Position = UDim2.fromOffset(15, y)
         left.Size = UDim2.new(0.38, -15, 0, 19)
@@ -1934,7 +1963,7 @@ function MainWindow:_buildDiagnostics(page)
         self._diagnosticValues[row[2]] = right
     end
 
-    local note = self:_panel(page, 336, 35)
+    local note = self:_panel(page, 342, 27)
     local description = text(note,
         "Client-only readings. Check F9 for state and jump logs; server position is unknown.",
         12, scheme.Muted)
@@ -2046,7 +2075,10 @@ function MainWindow:_sampleDiagnostics(dt)
     values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
                 or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
-    values.speed.Text = tostring(self._manager:GetFeatureSpeed("Fly") or "--")
+    values.speed.Text = tostring(
+        (self._manager:GetFeatureState("GroundedFlyExperimental")
+            and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
+        or self._manager:GetFeatureSpeed("Fly") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
     if root and root:IsA("BasePart") then
@@ -2071,6 +2103,13 @@ function MainWindow:_sampleDiagnostics(dt)
     values.jumps.Text = string.format("%d (ground %d / air %d; unverified)",
         self._diagnosticJumpCount, self._diagnosticGroundJumps, self._diagnosticAirJumps)
     values.safety.Text = self._flySafetyMessage
+    if self._manager:GetFeatureState("GroundedFlyExperimental") then
+        local gap, serverState = self._manager:GetFeatureTelemetry("GroundedFlyExperimental")
+        values.serverGap.Text = gap and string.format("%.1f studs (unsynced)", gap)
+            or (serverState or "Waiting for server")
+    else
+        values.serverGap.Text = "N/A (server test only)"
+    end
 end
 
 function MainWindow:_buildSettings(page)
