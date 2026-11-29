@@ -83,6 +83,15 @@ function MainWindow.new(manager, placeId)
         _flyEnabledAt = nil,
         _flySafetyMessage = "Inactive",
         _flySafetyStopPending = false,
+        _debugLog = {},
+        _debugPaused = false,
+        _debugElapsed = 0,
+        _debugLastTransition = "None",
+        _debugLastPlatform = false,
+        _debugLastContact = false,
+        _debugLastController = "OFF",
+        _debugSnapshot = "Waiting for first sample",
+        _debugToastCooldowns = {},
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -260,8 +269,13 @@ function MainWindow.new(manager, placeId)
     end))
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         self:_sampleDiagnostics(dt)
+        self:_sampleDebugPanel(dt)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
+        local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
+            GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP" }
+        self:_appendDebugLog((featureNames[id] or tostring(id)) ..
+            (enabled and " enabled" or " disabled"))
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
@@ -292,6 +306,7 @@ function MainWindow.new(manager, placeId)
 
     self:SetTheme("Default")
     self:ShowPage("Home")
+    self:_appendDebugLog("Diagnostics initialized (client only)")
     return self
 end
 
@@ -428,6 +443,23 @@ function MainWindow:_buildVisuals(page)
     section.Position = UDim2.fromOffset(18, 13)
     section.Size = UDim2.new(1, -32, 0, 22)
     self:_bind(section, "TextColor3", "Accent")
+    local openDiagnostics = new("TextButton", {
+        Name = "MovementDiagnostics",
+        Position = UDim2.new(1, -143, 0, 9),
+        Size = UDim2.fromOffset(128, 27),
+        Text = "Diagnostics  >",
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Accent,
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, panel)
+    rounded(openDiagnostics, 5)
+    self:_bind(openDiagnostics, "TextColor3", "Accent")
+    self:_bind(openDiagnostics, "BackgroundColor3", "Elevated")
+    self._maid:Give(openDiagnostics.MouseButton1Click:Connect(function()
+        self:ShowPage("Diagnostics")
+    end))
 
     local row = new("TextButton", {
         Name = "ChestESP_Toggle",
