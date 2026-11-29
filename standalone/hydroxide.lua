@@ -1,7 +1,5 @@
 -- HYDROXIDE - bundled standalone Luau client runtime.
--- Generated from the canonical Studio ModuleScripts; no separate GUI or separate ESP state.
--- This file is loaded by loader.lua, not executed through Roblox Studio's require system.
--- Source modules (FeatureManager, ChestESP, GUI) are scoped in this single chunk.
+-- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
 --!strict
@@ -15,6 +13,9 @@ return {
     ChestUpdateInterval = 0.15,
     ChestColor = Color3.fromRGB(255, 214, 80),
     DefaultKeybind = Enum.KeyCode.RightControl,
+    FlyDefaultSpeed = 100,
+    FlyMinSpeed = 0,
+    FlyMaxSpeed = 145,
     Themes = {
         Default = {
             Background = Color3.fromRGB(21, 21, 21),
@@ -106,6 +107,26 @@ function FeatureManager:RegisterFeature(id, controller)
     end
     self._features[id] = controller
     self._states[id] = false
+end
+
+function FeatureManager:GetFeatureSpeed(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetSpeed) == "function" then
+        return feature:GetSpeed()
+    end
+    return nil
+end
+
+function FeatureManager:SetFeatureSpeed(id, speed)
+    if self._closed then
+        return false, "Feature manager is closed"
+    end
+    local feature = self._features[id]
+    if not feature or type(feature.SetSpeed) ~= "function" then
+        return false, "Feature does not support speed: " .. tostring(id)
+    end
+    local ok, err = pcall(function() feature:SetSpeed(speed) end)
+    return ok, ok and nil or tostring(err)
 end
 
 function FeatureManager:HasFeature(id)
@@ -474,6 +495,251 @@ end
 return ChestESP
 end)()
 
+local Fly = (function()
+--!strict
+-- HYDROXIDE Fly: local, camera-relative client flight.
+-- Game creator should implement server validation/permission policy for multiplayer.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+-- imported from the bundled local module scope
+-- imported from the bundled local module scope
+
+local Fly = {}
+Fly.__index = Fly
+
+local UP = Vector3.new(0, 1, 0)
+local EPSILON = 0.0001
+
+function Fly.new()
+    return setmetatable({
+        _enabled = false,
+        _destroyed = false,
+        _speed = Config.FlyDefaultSpeed,
+        _lifetime = Maid.new(),
+        _characterMaid = Maid.new(),
+        _rigMaid = Maid.new(),
+        _character = nil,
+        _root = nil,
+        _humanoid = nil,
+        _attachment = nil,
+        _velocity = nil,
+        _beforePlatformStand = nil,
+        _beforeAutoRotate = nil,
+        _smoothedVelocity = Vector3.zero,
+    }, Fly)
+end
+
+function Fly:Init()
+    -- Feature state starts OFF. Registration performs no movement.
+end
+
+function Fly:GetSpeed()
+    return self._speed
+end
+
+function Fly:SetSpeed(value)
+    assert(type(value) == "number" and value == value, "Invalid fly speed")
+    self._speed = math.clamp(value, Config.FlyMinSpeed, Config.FlyMaxSpeed)
+end
+
+function Fly:_detach()
+    self._rigMaid:Clean()
+    self._rigMaid = Maid.new()
+    if self._velocity then
+        self._velocity:Destroy()
+        self._velocity = nil
+    end
+    if self._attachment then
+        self._attachment:Destroy()
+        self._attachment = nil
+    end
+    if self._humanoid and self._humanoid.Parent then
+        self._humanoid.PlatformStand = self._beforePlatformStand == true
+        self._humanoid.AutoRotate = self._beforeAutoRotate ~= false
+        if not self._humanoid.PlatformStand and self._humanoid.Health > 0 then
+            self._humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+    self._root = nil
+    self._humanoid = nil
+    self._beforePlatformStand = nil
+    self._beforeAutoRotate = nil
+    self._smoothedVelocity = Vector3.zero
+end
+
+function Fly:_attach()
+    if not self._enabled then
+        return
+    end
+    local character = self._character
+    if not character then
+        self:_detach()
+        return
+    end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not root or not root:IsA("BasePart")
+        or not humanoid or humanoid.Health <= 0 then
+        self:_detach()
+        return
+    end
+    if self._root == root and self._humanoid == humanoid and self._velocity then
+        return
+    end
+
+    self:_detach()
+    self._root = root
+    self._humanoid = humanoid
+    self._beforePlatformStand = humanoid.PlatformStand
+    self._beforeAutoRotate = humanoid.AutoRotate
+
+    local attachment = Instance.new("Attachment")
+    attachment.Name = "HydroxideFlyAttachment"
+    attachment.Parent = root
+
+    local velocity = Instance.new("LinearVelocity")
+    velocity.Name = "HydroxideFlyLinearVelocity"
+    velocity.Attachment0 = attachment
+    velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+    velocity.VectorVelocity = Vector3.zero
+    velocity.MaxForce = math.huge
+    velocity.ForceLimitsEnabled = false
+    velocity.Parent = root
+
+    self._attachment = attachment
+    self._velocity = velocity
+    humanoid.AutoRotate = false
+    humanoid.PlatformStand = true
+
+    self._rigMaid:Give(humanoid.Died:Connect(function()
+        if self._humanoid == humanoid then
+            self:_detach()
+        end
+    end))
+end
+
+function Fly:_setCharacter(character)
+    self:_detach()
+    self._characterMaid:Clean()
+    self._characterMaid = Maid.new()
+    self._character = character
+    if character then
+        self._characterMaid:Give(character.ChildAdded:Connect(function(child)
+            if child.Name == "HumanoidRootPart" or child:IsA("Humanoid") then
+                self:_attach()
+            end
+        end))
+        self._characterMaid:Give(character.ChildRemoved:Connect(function(child)
+            if child == self._root or child == self._humanoid then
+                self:_attach()
+            end
+        end))
+        self:_attach()
+    end
+end
+
+local function held(code)
+    return UserInputService:IsKeyDown(code)
+end
+
+function Fly:_update(dt)
+    if not self._enabled then
+        return
+    end
+    if not self._velocity or not self._velocity.Parent then
+        self:_attach()
+        if not self._velocity then
+            return
+        end
+    end
+    local root = self._root
+    local humanoid = self._humanoid
+    if not root or not root.Parent or not humanoid or humanoid.Health <= 0 then
+        self:_detach()
+        return
+    end
+
+    local camera = Workspace.CurrentCamera
+    local desired = Vector3.zero
+    if camera and not UserInputService:GetFocusedTextBox() then
+        local cf = camera.CFrame
+        local forward = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+        if forward.Magnitude <= EPSILON then
+            forward = Vector3.new(0, 0, -1)
+        else
+            forward = forward.Unit
+        end
+        local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+        if right.Magnitude <= EPSILON then
+            right = Vector3.new(-forward.Z, 0, forward.X)
+        else
+            right = right.Unit
+        end
+
+        if held(Enum.KeyCode.W) then desired += forward end
+        if held(Enum.KeyCode.S) then desired -= forward end
+        if held(Enum.KeyCode.D) then desired += right end
+        if held(Enum.KeyCode.A) then desired -= right end
+        if held(Enum.KeyCode.Space) then desired += UP end
+        if held(Enum.KeyCode.LeftControl) then desired -= UP end
+    end
+    if desired.Magnitude > EPSILON then
+        desired = desired.Unit * self._speed
+    end
+
+    -- Exponential smoothing gives consistent acceleration on varying frame rates.
+    local blend = 1 - math.exp(-math.clamp(dt, 0, 0.25) * 14)
+    self._smoothedVelocity = self._smoothedVelocity:Lerp(desired, blend)
+    if desired.Magnitude < EPSILON and self._smoothedVelocity.Magnitude < 0.08 then
+        self._smoothedVelocity = Vector3.zero
+    end
+    self._velocity.VectorVelocity = self._smoothedVelocity
+end
+
+function Fly:Enable()
+    if self._destroyed or self._enabled then
+        return
+    end
+    self._enabled = true
+    local player = Players.LocalPlayer
+    assert(player, "Fly requires LocalPlayer")
+
+    self._lifetime:Give(player.CharacterAdded:Connect(function(character)
+        self:_setCharacter(character)
+    end))
+    self._lifetime:Give(player.CharacterRemoving:Connect(function(character)
+        if self._character == character then
+            self:_setCharacter(nil)
+        end
+    end))
+    self:_setCharacter(player.Character)
+    self._lifetime:Give(RunService.Heartbeat:Connect(function(dt)
+        self:_update(dt)
+    end))
+end
+
+function Fly:Disable()
+    if not self._enabled then
+        return
+    end
+    self._enabled = false
+    self._lifetime:Clean()
+    self:_detach()
+    self._characterMaid:Clean()
+    self._character = nil
+end
+
+function Fly:Cleanup()
+    self:Disable()
+    self._destroyed = true
+end
+
+return Fly
+end)()
+
 local MainWindow = (function()
 --!strict
 -- HYDROXIDE-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
@@ -668,11 +934,11 @@ function MainWindow.new(manager, placeId)
         ClipsDescendants = true,
     }, contentPanel)
 
-    local pages = { "Home", "Visuals", "Settings" }
+    local pages = { "Home", "Visuals", "Movement", "Settings" }
     for i, name in ipairs(pages) do
         local nav = new("TextButton", {
             Name = "Nav_" .. name,
-            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or "⚙   ") .. name,
+            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or name == "Movement" and "➤   " or "⚙   ") .. name,
             Font = Enum.Font.Code,
             TextSize = 16,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -700,6 +966,7 @@ function MainWindow.new(manager, placeId)
 
     self:_buildHome(self._pages.Home, placeId)
     self:_buildVisuals(self._pages.Visuals)
+    self:_buildMovement(self._pages.Movement)
     self:_buildSettings(self._pages.Settings)
     self:_makeDraggable(window, header)
 
@@ -717,6 +984,9 @@ function MainWindow.new(manager, placeId)
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
+            self:_refreshStatus()
+        elseif id == "Fly" then
+            self:_drawFlyToggle(enabled)
             self:_refreshStatus()
         end
     end))
@@ -739,6 +1009,7 @@ function MainWindow:_applyTheme()
     end
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
+    self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
 end
 
 function MainWindow:SetTheme(themeName)
@@ -829,11 +1100,12 @@ function MainWindow:_buildHome(page, placeId)
     description.Size = UDim2.new(1, -35, 0, 32)
     self:_bind(description, "TextColor3", "Muted")
 
-    local details = self:_panel(page, 201, 140)
+    local details = self:_panel(page, 201, 171)
     self._gameLabel = self:_panelLine(details, 14, "Experience", "Resolving...")
     self:_panelLine(details, 45, "Place ID", tostring(placeId))
     self._statusLabel = self:_panelLine(details, 76, "Loader status", "Initializing")
     self._featureLabel = self:_panelLine(details, 107, "Chest ESP", "OFF")
+    self._flyStatusLabel = self:_panelLine(details, 138, "Fly", "OFF")
 
     -- Game titles are looked up dynamically, not guessed.
     task.spawn(function()
@@ -914,6 +1186,158 @@ function MainWindow:_drawChestToggle(enabled)
     }):Play()
 end
 
+function MainWindow:_buildMovement(page)
+    local scheme = Config.Themes.Default
+    self:_pageTitle(page, "Movement", "Camera-relative flight controls")
+    local panel = self:_panel(page, 76, 222)
+
+    local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
+    section.Position = UDim2.fromOffset(18, 12)
+    section.Size = UDim2.new(1, -30, 0, 24)
+    self:_bind(section, "TextColor3", "Accent")
+
+    local row = new("TextButton", {
+        Name = "Fly_Toggle",
+        Position = UDim2.fromOffset(16, 43),
+        Size = UDim2.new(1, -32, 0, 37),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local label = text(row, "Fly", 16, scheme.Text, "bold")
+    label.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(label, "TextColor3", "Text")
+
+    local switch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, row)
+    rounded(switch, 9)
+    self._flySwitch = switch
+
+    local dot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, switch)
+    rounded(dot, 7)
+    self._flySwitchDot = dot
+
+    self._maid:Give(row.MouseButton1Click:Connect(function()
+        local desired = not self._manager:GetFeatureState("Fly")
+        local ok, err = self._manager:SetFeatureState("Fly", desired)
+        if ok then
+            self:Notify("Fly " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Fly error: " .. tostring(err))
+            self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+        end
+    end))
+
+    local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    speedTitle.Position = UDim2.fromOffset(17, 91)
+    speedTitle.Size = UDim2.fromOffset(200, 26)
+    self:_bind(speedTitle, "TextColor3", "Muted")
+    local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
+    speedLabel.TextXAlignment = Enum.TextXAlignment.Right
+    speedLabel.Position = UDim2.new(1, -78, 0, 91)
+    speedLabel.Size = UDim2.fromOffset(60, 26)
+    self:_bind(speedLabel, "TextColor3", "Accent")
+    self._flySpeedLabel = speedLabel
+
+    local track = new("Frame", {
+        Name = "FlySpeedSlider",
+        Position = UDim2.fromOffset(19, 129),
+        Size = UDim2.new(1, -38, 0, 7),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+        Active = true,
+    }, panel)
+    rounded(track, 4)
+    self:_bind(track, "BackgroundColor3", "Elevated")
+    local fill = new("Frame", {
+        Name = "Fill",
+        Size = UDim2.fromScale(Config.FlyDefaultSpeed / Config.FlyMaxSpeed, 1),
+        BackgroundColor3 = scheme.Accent,
+        BorderSizePixel = 0,
+    }, track)
+    rounded(fill, 4)
+    self:_bind(fill, "BackgroundColor3", "Accent")
+    self._flySpeedFill = fill
+
+    local hitbox = new("TextButton", {
+        Name = "SliderHitbox",
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 0, 0, -13),
+        Size = UDim2.new(1, 0, 0, 33),
+        Text = "",
+        AutoButtonColor = false,
+    }, track)
+
+    local dragging = false
+    local function updateSpeedFromX(x)
+        if not track.Parent or track.AbsoluteSize.X < 1 then return end
+        local fraction = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local speed = math.floor(Config.FlyMinSpeed + fraction * (Config.FlyMaxSpeed - Config.FlyMinSpeed) + 0.5)
+        local ok, err = self._manager:SetFeatureSpeed("Fly", speed)
+        if ok then
+            self:_drawFlySpeed()
+        else
+            self:Notify("Fly speed error: " .. tostring(err))
+        end
+    end
+    self._maid:Give(hitbox.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        dragging = true
+        updateSpeedFromX(input.Position.X)
+    end))
+    self._maid:Give(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            updateSpeedFromX(input.Position.X)
+        end
+    end))
+    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    local controls = text(panel, "WASD: Move    Space: Up    Left Ctrl: Down", 12, scheme.Muted)
+    controls.Position = UDim2.fromOffset(17, 158)
+    controls.Size = UDim2.new(1, -34, 0, 42)
+    self:_bind(controls, "TextColor3", "Muted")
+    self:_drawFlyToggle(false)
+    self:_drawFlySpeed()
+end
+
+function MainWindow:_drawFlyToggle(enabled)
+    if not self._flySwitch or not self._flySwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._flySwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._flySwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
+end
+
+function MainWindow:_drawFlySpeed()
+    local speed = self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+    if self._flySpeedLabel then
+        self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
+    end
+    if self._flySpeedFill then
+        local frac = (speed - Config.FlyMinSpeed) / (Config.FlyMaxSpeed - Config.FlyMinSpeed)
+        self._flySpeedFill.Size = UDim2.fromScale(math.clamp(frac, 0, 1), 1)
+    end
+end
+
 function MainWindow:_actionButton(parent, y, caption, click)
     local scheme = Config.Themes.Default
     local button = new("TextButton", {
@@ -955,8 +1379,9 @@ function MainWindow:_buildSettings(page)
         self:SetVisible(false)
     end)
     self:_actionButton(p2, 53, "Disable all features", function()
-        local ok = self._manager:DisableFeature("ChestESP")
-        if ok then
+        local chestOk = self._manager:DisableFeature("ChestESP")
+        local flyOk = self._manager:DisableFeature("Fly")
+        if chestOk and flyOk then
             self:Notify("All features disabled")
         end
     end)
@@ -968,6 +1393,9 @@ function MainWindow:_refreshStatus()
     end
     if self._featureLabel then
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
+    end
+    if self._flyStatusLabel then
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
     end
 end
 
@@ -1076,6 +1504,8 @@ local PLACE_FEATURES = {
         -- Only require game-specific features after the PlaceId is validated.
 -- imported from the bundled local module scope
         manager:RegisterFeature("ChestESP", ChestESP.new())
+-- imported from the bundled local module scope
+        manager:RegisterFeature("Fly", Fly.new())
     end,
 }
 
@@ -1107,7 +1537,6 @@ end
 
 return GameLoader
 end)()
-
 
 -- Entry point: the only place where the UI and feature modules are wired together.
 local Players = game:GetService("Players")
