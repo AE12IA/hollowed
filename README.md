@@ -161,3 +161,15 @@ To publish without opening Studio each time:
 This workflow publishes using Roblox's `POST /universes/v1/{universeId}/places/{placeId}/versions?versionType=Published` endpoint. A valid API key **does not** grant extra Roblox ownership or developer permissions. Errors and missing permission stop deployment. The GitHub workflow does not modify any existing Regular Fly or Classic Fly controller.
 
 **Important:** This repository has no production map/terrain/assets source. Do not use this minimal Rojo build to publish over an existing production place or a populated testing place you need to preserve. To preserve an existing place, source-control the complete place before building/publishing it.
+
+## Live-client Grounded Fly Experimental (Client)
+
+**Current Movement behavior:** The third toggle now runs the independent `Studio/ReplicatedStorage/HYDROXIDE/Features/GroundedFlyClient.lua` module, **without requiring `HollowedGroundedFly.server.lua`**. This supersedes older paragraphs describing the third toggle as always server-gated. The separate server-authorized controller and deployment workflow remain in the repository for owned experiences but are **not used by this live-client toggle**.
+
+The client-only test creates one local, invisible, anchored, collision-enabled `HOLLOWED_LocalSupport_Experimental` Part and follows the LocalPlayer's root in Workspace. The Part has `CanCollide=true` but **is not server-replicated and cannot establish authoritative contact**. The client controller never changes the character's CFrame, root velocity, Humanoid state, or server movement rules. It is an experiment in **local contact detection**, not a guaranteed flight mechanic. Normal WASD / camera control is left to Roblox, and Space remains the ordinary jump action. The existing speed slider adjusts the platform's vertical follow-speed; the separate +/- offset controls adjust the relative support height from -1.5 to +1.5 studs.
+
+The local platform is destroyed on disable, character removal or respawn, and session cleanup; it is recreated for a newly available character while the toggle remains ON. A dedicated Diagnostics row reports the **local** FloorMaterial plus an approximate support proximity indicator. F9 prints local Humanoid state / FloorMaterial transitions with an explicit CLIENT ONLY label. Approximate proximity is **not proof** of solver contact; the authoritative server's contact and position remain unknown.
+
+Both existing Fly controllers remain unchanged and mutually exclusive with the local experiment. The older server-enabled implementation `GroundedFlyExperimental.lua` and `Studio/ServerScriptService/HollowedGroundedFly.server.lua` stay separate and are not overwritten. Use that approach only when a controlled experience actually installs the server component. A client-only support cannot be assumed to prevent server-side position corrections.
+
+**Testing status:** Static integration checks only; no live Roblox runtime validation has been performed by the assistant.
