@@ -9037,8 +9037,9 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local ingredientBox = visualTab:AddLeftGroupbox("Ingredient ESP")
+    local distanceBox = visualTab:AddRightGroupbox("ESP Distance")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: Ingredients-20261129-v2")
+    configurationBox:AddLabel("Build: ESP-Performance-ManaFlower-v5")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9073,7 +9074,23 @@ function Window.new(manager, placeId)
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "TrinketSpot ingredient markers")
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "TrinketSpot ingredient markers")
     addToggle(ingredientBox, "GreyMushroomESP", "Grey Mushroom ESP", "TrinketSpot ingredient markers")
+    addToggle(ingredientBox, "ManaFlowerESP", "Mana Flower ESP", "TrinketSpot ingredient markers")
     ingredientBox:AddLabel("Ingredient markers are OFF by default.")
+    distanceBox:AddSlider("HOLLOWED_ESPDistance", {
+        Text = "ESP Distance",
+        Default = 300,
+        Min = 25,
+        Max = 4000,
+        Rounding = 0,
+        Suffix = " studs",
+        Callback = function(distance)
+            ESP_STUDS_DISTANCE = distance
+            Config.ChestMaxDistance = distance
+            Config.DiggingMaxDistance = distance
+            Config.ShipwreckMaxDistance = distance
+        end,
+    })
+    distanceBox:AddLabel("Shorter range improves performance.")
     local ingredientStatus=ingredientBox:AddLabel("Detected: enable an ingredient toggle")
     local trinketStatus=trinketBox:AddLabel("Detected: enable a trinket toggle")
     local trinketStatusClock=0
@@ -9094,7 +9111,8 @@ function Window.new(manager, placeId)
         trinketStatus:SetText(#fragments>0 and table.concat(fragments," | ") or "Detected: enable a trinket toggle")
         local ingredients={}
         for _,info in ipairs({{"FoiralESP","Foiral"},{"VantaBlackESP","Vanta"},
-            {"HealPlantESP","Heal Plant"},{"GreyMushroomESP","Grey Mushroom"}}) do
+            {"HealPlantESP","Heal Plant"},{"GreyMushroomESP","Grey Mushroom"},
+            {"ManaFlowerESP","Mana Flower"}}) do
             if manager:GetFeatureState(info[1]) then
                 local found,visible=manager:GetFeatureTelemetry(info[1])
                 ingredients[#ingredients+1]=string.format("%s %d/%d", info[2], found or 0, visible or 0)
@@ -9106,7 +9124,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
-            "FoiralESP", "VantaBlackESP", "HealPlantESP", "GreyMushroomESP",
+            "FoiralESP", "VantaBlackESP", "HealPlantESP", "GreyMushroomESP", "ManaFlowerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9367,10 +9385,12 @@ return Window
 end)()
 
 
--- Trinket ESP v4: support any named TrinketSpot metadata and physical interaction anchors.
+-- Trinket ESP v5: event-based detection with distance controls and Mana Flower.
 -- Never use ReplicatedStorage templates or a player's Backpack as physical world markers.
 local TrinketESP = {}
 TrinketESP.__index = TrinketESP
+local ESP_STUDS_DISTANCE = 300
+local ESP_MAX_VISIBLE = 30
 local TRINKET_DEFS = {
     LifeEssence = {name="Life Essence", color=Color3.fromRGB(105,245,180)},
     Amulet = {name="Amulet", color=Color3.fromRGB(207,183,255)},
@@ -9380,6 +9400,7 @@ local TRINKET_DEFS = {
     VantaBlack = {name="Vanta Black", color=Color3.fromRGB(205,205,225)},
     HealPlant = {name="Heal Plant", color=Color3.fromRGB(95,230,130)},
     GreyMushroom = {name="Grey Mushroom", color=Color3.fromRGB(175,185,196)},
+    ManaFlower = {name="Mana Flower", color=Color3.fromRGB(100,175,255)},
 }
 local function normalizeTrinketName(name)
     return string.lower((string.gsub(name, "[^%w]", "")))
@@ -9514,7 +9535,7 @@ function TrinketESP:_update()
                     gui.ResetOnSpawn=false
                     gui.Size=UDim2.fromOffset(168,44)
                     gui.StudsOffsetWorldSpace=Vector3.new(0,2.7,0)
-                    gui.MaxDistance=4000
+                    gui.MaxDistance=ESP_STUDS_DISTANCE
                     local label=Instance.new("TextLabel")
                     label.BackgroundTransparency=1
                     label.Size=UDim2.fromScale(1,1)
@@ -9527,7 +9548,8 @@ function TrinketESP:_update()
                     data.part,data.gui,data.label=part,gui,label
                 end
                 local distance=(part.Position-cameraPosition).Magnitude
-                local inRange=distance<=4000
+                local inRange=distance<=ESP_STUDS_DISTANCE
+                data.gui.MaxDistance=ESP_STUDS_DISTANCE
                 data.gui.Enabled=inRange
                 if inRange then
                     data.label.Text=string.format("%s [%dm]",self._def.name,math.floor(distance+0.5))
@@ -9543,7 +9565,7 @@ function TrinketESP:_update()
     self._visible=#eligible
     for index,entry in ipairs(eligible) do
         local data=entry.data
-        if index<=30 and not data.outline then
+        if index<=ESP_MAX_VISIBLE and not data.outline then
             local outline=Instance.new("Highlight")
             outline.Name="HOLLOWED_TrinketOutline_"..self._kind
             outline.Adornee=entry.item:IsA("BasePart") and entry.item or data.part
@@ -9553,7 +9575,7 @@ function TrinketESP:_update()
             outline.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
             outline.Parent=data.part
             data.outline=outline
-        elseif index>30 and data.outline then
+        elseif index>ESP_MAX_VISIBLE and data.outline then
             data.outline:Destroy()
             data.outline=nil
         end
@@ -9581,12 +9603,12 @@ function TrinketESP:Enable()
             if item==instance or item:IsDescendantOf(instance) then self:_remove(item) end
         end
     end)
+    -- One initial scan when switched on; thereafter use DescendantAdded.
+    -- Do not repeatedly enumerate all of Workspace (the old 3s scan froze large worlds).
     self:_rescanWorld()
     self._links[#self._links+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
-        self._rescan+=dt
-        if self._rescan>=3 then self._rescan=0; self:_rescanWorld() end
-        if self._elapsed>=0.25 then self._elapsed=0; self:_update() end
+        if self._elapsed>=0.6 then self._elapsed=0; self:_update() end
     end)
     self:_update()
 end
@@ -9626,6 +9648,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("VantaBlackESP", TrinketESP.new("VantaBlack"))
         manager:RegisterFeature("HealPlantESP", TrinketESP.new("HealPlant"))
         manager:RegisterFeature("GreyMushroomESP", TrinketESP.new("GreyMushroom"))
+        manager:RegisterFeature("ManaFlowerESP", TrinketESP.new("ManaFlower"))
     end,
 }
 
@@ -9741,7 +9764,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Config (Trinket ESP). Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Config (ESP range + Mana Flower). Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
