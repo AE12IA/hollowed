@@ -9020,13 +9020,13 @@ function Window.new(manager, placeId)
 
     local main = library:CreateWindow({
         Title = "HOLLOWED",
-        Footer = "HYDROXIDE-style interface  |  client-side tools",
+        Footer = "",
         NotifySide = "Left",
         Center = true,
         AutoShow = true,
         Resizable = true,
         DisableSearch = false,
-        Size = UDim2.fromOffset(780, 600),
+        Size = UDim2.fromOffset(720, 600),
         ToggleKeybind = Config.DefaultKeybind,
         ShowCustomCursor = false,
     })
