@@ -165,3 +165,14 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 117. Travel between streaming regions; verify arriving shipwreck targets are picked up and removed targets clean up labels, outlines and listeners.
 118. Disable Shipwreck ESP and use Disable All. Confirm no `HollowedShipwreckESP` GUI or `HollowedShipwreckESPOutline` remains. Repeat after character respawn/unload.
 119. Verify Chest/Digging ESP, WalkSpeed, Classic Fly, Wings Visuals, Grounded Fly and Diagnostics remain unchanged. Actual Roblox runtime validation is still required.
+
+## Original HYDROXIDE Obsidian GUI migration (runtime NOT tested)
+
+120. Reload live standalone loader. Confirm original Obsidian-style dark purple window, compact groupboxes, original-style switches and sliders, resizable window, searchable tabs and RightControl hide/show. Confirm it no longer displays the previous cyan dashboard.
+121. Under Visuals, separately toggle Chest ESP, Digging Spot ESP and Shipwreck ESP. Confirm actual highlighting and toggle state reflect FeatureManager events.
+122. Under Movement, toggle WalkSpeed, Classic Fly, Grounded Fly (Client), and Classic Wings Visuals; verify mutual exclusion where applicable, actual state and shared movement speed slider (0–145), and correct server-authority disclaimers.
+123. Check that Wings Visuals still requires Classic Fly and auto-removes when Classic Fly is disabled; no game Skywalker ability is forged.
+124. Open Diagnostics, move/jump/respawn, verify local position/velocity/state/floor/airborne/last-state events update about every 0.2s. Check local support telemetry, last-100 event buffer, Clear Logs, Copy Diagnostics, clipboard fallback, Pause/Resume and Skywalker/Classic manual reference controls.
+125. Under Config, press Disable All, check every feature toggles OFF, then Unload and reload without duplicate windows or leftover connections.
+126. Confirm no third-party icon code is downloaded or executed by the bundled GUI. No server scripts are deployed and no F9 is required.
+127. NOTE: UI, appearance, widget lifecycle and Roblox runtime behavior have not been verified by the assistant. Static wiring checks are not a substitute for in-game QA. The original source includes separate game-specific tabs and icons that have not been ported.
