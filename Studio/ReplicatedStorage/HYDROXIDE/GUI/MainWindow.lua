@@ -93,6 +93,9 @@ function MainWindow.new(manager, placeId)
         _debugLastController = "OFF",
         _debugSnapshot = "Waiting for first sample",
         _debugToastCooldowns = {},
+        _comparisonActive = nil,
+        _comparisonResults = {},
+        _comparisonLastCharacter = nil,
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -885,7 +888,7 @@ function MainWindow:_buildDiagnostics(page)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Size = UDim2.fromScale(1, 1),
-        CanvasSize = UDim2.new(0, 0, 0, 1055),
+        CanvasSize = UDim2.new(0, 0, 0, 1210),
         ScrollBarThickness = 5,
         ScrollingDirection = Enum.ScrollingDirection.Y,
     }, page)
@@ -971,7 +974,56 @@ function MainWindow:_buildDiagnostics(page)
         self._debugValues[field[2]] = value
     end
 
-    local logsPanel = self:_panel(page, 731, 306)
+    -- Manual read-only reference sampling: this never activates Skywalker.
+    local compare = self:_panel(page, 731, 146)
+    local compareTitle = text(compare, "FLIGHT COMPARISON  /  OBSERVATION ONLY", 13, scheme.Accent, "bold")
+    compareTitle.Position = UDim2.fromOffset(15, 7)
+    compareTitle.Size = UDim2.new(1, -30, 0, 23)
+    self:_bind(compareTitle, "TextColor3", "Accent")
+    local compareHint = text(compare,
+        "Activate the real Skywalker ability yourself before recording it.", 11, scheme.Muted)
+    compareHint.Position = UDim2.fromOffset(15, 30)
+    compareHint.Size = UDim2.new(1, -30, 0, 18)
+    self:_bind(compareHint, "TextColor3", "Muted")
+    local function compareButton(caption, x, width, callback)
+        local button = new("TextButton", {
+            Name = caption:gsub("[^%a]", ""),
+            Text = caption, Position = UDim2.fromOffset(x, 54),
+            Size = UDim2.fromOffset(width, 29),
+            Font = Enum.Font.Code, TextSize = 12,
+            BackgroundColor3 = scheme.Elevated,
+            TextColor3 = scheme.Text, BorderSizePixel = 0,
+        }, compare)
+        rounded(button, 5)
+        self:_bind(button, "BackgroundColor3", "Elevated")
+        self:_bind(button, "TextColor3", "Text")
+        self._maid:Give(button.MouseButton1Click:Connect(callback))
+    end
+    compareButton("Record Skywalker", 15, 154, function()
+        if self:_activeControllerName() ~= "OFF" then
+            self:Notify("Disable HOLLOWED Fly before recording real Skywalker")
+            return
+        end
+        self:_startFlightComparison("Skywalker")
+    end)
+    compareButton("Record Classic", 177, 139, function()
+        if not self._manager:GetFeatureState("FlyClassicStudio") then
+            self:Notify("Enable Classic Fly before recording Classic")
+            return
+        end
+        self:_startFlightComparison("Classic")
+    end)
+    compareButton("Stop / Save", 324, 122, function()
+        self:_finishFlightComparison("user stop")
+    end)
+    local summary = text(compare, "Skywalker: no sample    Classic: no sample", 11, scheme.Text)
+    summary.Position = UDim2.fromOffset(15, 90)
+    summary.Size = UDim2.new(1, -30, 0, 42)
+    summary.TextYAlignment = Enum.TextYAlignment.Top
+    self:_bind(summary, "TextColor3", "Text")
+    self._comparisonLabel = summary
+
+    local logsPanel = self:_panel(page, 886, 306)
     local heading = text(logsPanel, "EVENT LOG  /  LAST 100", 14, scheme.Accent, "bold")
     heading.Position = UDim2.fromOffset(15, 8)
     heading.Size = UDim2.new(1, -30, 0, 24)
