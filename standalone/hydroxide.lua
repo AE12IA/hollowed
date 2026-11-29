@@ -131,6 +131,15 @@ function FeatureManager:SetFeatureSpeed(id, speed)
 end
 
 -- Optional controller parameter for server-authorized experiments.
+function FeatureManager:GetFeatureDebugInfo(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetDebugInfo) == "function" then
+        local ok, info = pcall(function() return feature:GetDebugInfo() end)
+        if ok then return info end
+    end
+    return nil
+end
+
 function FeatureManager:GetFeatureTelemetry(id)
     local feature = self._features[id]
     if feature and type(feature.GetTelemetry) == "function" then
@@ -1009,6 +1018,30 @@ function GroundedClient:GetTelemetry()
         self._localContact and "Y" or "N")
 end
 
+-- Read-only inspection for the in-GUI debug panel. All readings are LOCAL.
+function GroundedClient:GetDebugInfo()
+    local part = self._platform
+    local root = self._root
+    local humanoid = self._humanoid
+    local exists = part ~= nil and part.Parent ~= nil
+    local feetDistance = nil
+    if exists and root and root.Parent and humanoid then
+        local feetY = root.Position.Y - humanoid.HipHeight - root.Size.Y / 2
+        feetDistance = feetY - (part.Position.Y + part.Size.Y / 2)
+    end
+    return {
+        Enabled = self._active,
+        PlatformExists = exists,
+        PlatformPosition = exists and part.Position or nil,
+        VerticalOffset = self._offset,
+        LocalContactCandidate = self._localContact,
+        FeetToPlatform = feetDistance,
+        FloorMaterial = humanoid and humanoid.FloorMaterial.Name or "Unknown",
+        HumanoidState = humanoid and humanoid:GetState().Name or "Unknown",
+        Authority = "Client only - server contact unknown",
+    }
+end
+
 function GroundedClient:_removePlatform()
     if self._platform then
         self._platform:Destroy()
@@ -1212,6 +1245,15 @@ function MainWindow.new(manager, placeId)
         _flyEnabledAt = nil,
         _flySafetyMessage = "Inactive",
         _flySafetyStopPending = false,
+        _debugLog = {},
+        _debugPaused = false,
+        _debugElapsed = 0,
+        _debugLastTransition = "None",
+        _debugLastPlatform = false,
+        _debugLastContact = false,
+        _debugLastController = "OFF",
+        _debugSnapshot = "Waiting for first sample",
+        _debugToastCooldowns = {},
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -1389,8 +1431,13 @@ function MainWindow.new(manager, placeId)
     end))
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         self:_sampleDiagnostics(dt)
+        self:_sampleDebugPanel(dt)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
+        local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
+            GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP" }
+        self:_appendDebugLog((featureNames[id] or tostring(id)) ..
+            (enabled and " enabled" or " disabled"))
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
@@ -1421,6 +1468,7 @@ function MainWindow.new(manager, placeId)
 
     self:SetTheme("Default")
     self:ShowPage("Home")
+    self:_appendDebugLog("Diagnostics initialized (client only)")
     return self
 end
 
@@ -1557,6 +1605,23 @@ function MainWindow:_buildVisuals(page)
     section.Position = UDim2.fromOffset(18, 13)
     section.Size = UDim2.new(1, -32, 0, 22)
     self:_bind(section, "TextColor3", "Accent")
+    local openDiagnostics = new("TextButton", {
+        Name = "MovementDiagnostics",
+        Position = UDim2.new(1, -143, 0, 9),
+        Size = UDim2.fromOffset(128, 27),
+        Text = "Diagnostics  >",
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Accent,
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, panel)
+    rounded(openDiagnostics, 5)
+    self:_bind(openDiagnostics, "TextColor3", "Accent")
+    self:_bind(openDiagnostics, "BackgroundColor3", "Elevated")
+    self._maid:Give(openDiagnostics.MouseButton1Click:Connect(function()
+        self:ShowPage("Diagnostics")
+    end))
 
     local row = new("TextButton", {
         Name = "ChestESP_Toggle",
@@ -1974,7 +2039,19 @@ function MainWindow:_actionButton(parent, y, caption, click)
 end
 
 function MainWindow:_buildDiagnostics(page)
-    self:_pageTitle(page, "Diagnostics", "Live Fly telemetry - no F9 required")
+    -- Scrollable overview: retains all existing diagnostics and adds an in-GUI
+    -- live debug panel plus a bounded event history.
+    local scroll = new("ScrollingFrame", {
+        Name = "MovementDiagnosticsScroll",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        CanvasSize = UDim2.new(0, 0, 0, 1055),
+        ScrollBarThickness = 5,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, page)
+    page = scroll
+    self:_pageTitle(page, "Diagnostics", "Movement > Diagnostics  •  Client-only live telemetry")
     local scheme = Config.Themes.Default
     local panel = self:_panel(page, 76, 262)
     self._diagnosticValues = {}
@@ -2010,15 +2087,329 @@ function MainWindow:_buildDiagnostics(page)
 
     local note = self:_panel(page, 342, 27)
     local description = text(note,
-        "Client-only readings. Check F9 for state and jump logs; server position is unknown.",
+        "No F9 needed. Local physics only; server position and contact are unknown.",
         12, scheme.Muted)
     description.Position = UDim2.fromOffset(15, 5)
     description.Size = UDim2.new(1, -30, 1, -10)
     self:_bind(description, "TextColor3", "Muted")
+
+    local debugPanel = self:_panel(page, 379, 343)
+    local debugTitle = text(debugPanel, "LIVE DEBUG  /  LOCAL CLIENT", 14, scheme.Accent, "bold")
+    debugTitle.Position = UDim2.fromOffset(15, 8)
+    debugTitle.Size = UDim2.new(1, -30, 0, 23)
+    self:_bind(debugTitle, "TextColor3", "Accent")
+    self._debugValues = {}
+    local fields = {
+        { "Character loaded", "characterLoaded" },
+        { "Humanoid state", "state" },
+        { "FloorMaterial", "floor" },
+        { "Root position", "rootPosition" },
+        { "Root velocity", "rootVelocity" },
+        { "Root anchored", "anchored" },
+        { "Grounded controller", "groundedEnabled" },
+        { "Support platform", "platformExists" },
+        { "Platform position", "platformPosition" },
+        { "Vertical offset", "offset" },
+        { "Local contact candidate", "contact" },
+        { "Feet-to-platform", "distance" },
+        { "Active controller", "activeController" },
+        { "Selected speed", "activeSpeed" },
+        { "Ground state", "groundState" },
+        { "Last state transition", "transition" },
+    }
+    for i, field in ipairs(fields) do
+        local y = 33 + (i - 1) * 18
+        local label = text(debugPanel, field[1], 12, scheme.Muted)
+        label.Position = UDim2.fromOffset(15, y)
+        label.Size = UDim2.new(0.43, -15, 0, 18)
+        self:_bind(label, "TextColor3", "Muted")
+        local value = text(debugPanel, "--", 12, scheme.Text, "bold")
+        value.Position = UDim2.new(0.43, 0, 0, y)
+        value.Size = UDim2.new(0.57, -15, 0, 18)
+        value.TextTruncate = Enum.TextTruncate.AtEnd
+        value.TextXAlignment = Enum.TextXAlignment.Right
+        self:_bind(value, "TextColor3", "Text")
+        self._debugValues[field[2]] = value
+    end
+
+    local logsPanel = self:_panel(page, 731, 306)
+    local heading = text(logsPanel, "EVENT LOG  /  LAST 100", 14, scheme.Accent, "bold")
+    heading.Position = UDim2.fromOffset(15, 8)
+    heading.Size = UDim2.new(1, -30, 0, 24)
+    self:_bind(heading, "TextColor3", "Accent")
+
+    local buttons = {
+        { "Clear Logs", 15, 104, function()
+            table.clear(self._debugLog)
+            self:_drawDebugLog()
+        end },
+        { "Copy Diagnostics", 128, 147, function()
+            local snapshot = self:_diagnosticsText()
+            local clipboard = (type(setclipboard) == "function" and setclipboard)
+                or (type(toclipboard) == "function" and toclipboard)
+            if clipboard then
+                local ok = pcall(clipboard, snapshot)
+                if ok then
+                    self:Notify("Diagnostics copied to clipboard")
+                    return
+                end
+            end
+            if self._debugCopyBox then
+                self._debugCopyBox.Visible = true
+                if self._debugCloseCopy then self._debugCloseCopy.Visible = true end
+                self._debugCopyBox.Text = snapshot
+                self._debugCopyBox:CaptureFocus()
+                self._debugCopyBox.CursorPosition = 1
+                self._debugCopyBox.SelectionStart = #snapshot + 1
+            end
+            self:Notify("Clipboard unavailable: select/copy the text in the box")
+        end },
+        { "Pause Updates", 285, 124, function()
+            self._debugPaused = not self._debugPaused
+            if self._debugPauseButton then
+                self._debugPauseButton.Text = self._debugPaused and "Resume Updates" or "Pause Updates"
+            end
+            self:_appendDebugLog(self._debugPaused and "Live display paused" or "Live display resumed")
+        end },
+    }
+    for _, descriptor in ipairs(buttons) do
+        local btn = new("TextButton", {
+            Name = descriptor[1]:gsub("%s", ""),
+            Text = descriptor[1],
+            Position = UDim2.fromOffset(descriptor[2], 39),
+            Size = UDim2.fromOffset(descriptor[3], 29),
+            Font = Enum.Font.Code,
+            TextSize = 12,
+            BackgroundColor3 = scheme.Elevated,
+            TextColor3 = scheme.Text,
+            BorderSizePixel = 0,
+        }, logsPanel)
+        rounded(btn, 5)
+        self:_bind(btn, "BackgroundColor3", "Elevated")
+        self:_bind(btn, "TextColor3", "Text")
+        self._maid:Give(btn.MouseButton1Click:Connect(descriptor[4]))
+        if descriptor[1] == "Pause Updates" then self._debugPauseButton = btn end
+    end
+
+    local logScroll = new("ScrollingFrame", {
+        Name = "RecentEvents",
+        Position = UDim2.fromOffset(15, 78),
+        Size = UDim2.new(1, -30, 0, 208),
+        CanvasSize = UDim2.fromOffset(0, 208),
+        ScrollBarThickness = 5,
+        BackgroundColor3 = scheme.Background,
+        BorderSizePixel = 0,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, logsPanel)
+    rounded(logScroll, 5)
+    self:_bind(logScroll, "BackgroundColor3", "Background")
+    local logText = text(logScroll, "No events yet", 12, scheme.Text)
+    logText.Name = "LogText"
+    logText.Font = Enum.Font.Code
+    logText.TextXAlignment = Enum.TextXAlignment.Left
+    logText.TextYAlignment = Enum.TextYAlignment.Top
+    logText.TextWrapped = true
+    logText.Position = UDim2.fromOffset(8, 6)
+    logText.Size = UDim2.new(1, -24, 0, 200)
+    self:_bind(logText, "TextColor3", "Text")
+    self._debugLogLabel = logText
+    self._debugLogScroller = logScroll
+
+    -- Read-only TextBox is selectable when clipboard functions are unavailable.
+    local copyBox = new("TextBox", {
+        Name = "SelectDiagnosticsText",
+        Visible = false,
+        Position = UDim2.fromOffset(15, 79),
+        Size = UDim2.new(1, -30, 0, 207),
+        Text = "",
+        TextEditable = false,
+        ClearTextOnFocus = false,
+        MultiLine = true,
+        TextWrapped = false,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Text,
+        BackgroundColor3 = scheme.Background,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+    }, logsPanel)
+    self._debugCopyBox = copyBox
+    self:_bind(copyBox, "TextColor3", "Text")
+    self:_bind(copyBox, "BackgroundColor3", "Background")
+    local closeCopy = new("TextButton", {
+        Name = "CloseCopyView",
+        Text = "Close text view",
+        Position = UDim2.new(1, -146, 0, 8),
+        Size = UDim2.fromOffset(128, 25),
+        Font = Enum.Font.Code,
+        TextSize = 12,
+        TextColor3 = scheme.Text,
+        BackgroundColor3 = scheme.Elevated,
+        Visible = false,
+        ZIndex = 6,
+    }, logsPanel)
+    self:_bind(closeCopy, "TextColor3", "Text")
+    self:_bind(closeCopy, "BackgroundColor3", "Elevated")
+    self._debugCloseCopy = closeCopy
+    self._maid:Give(closeCopy.MouseButton1Click:Connect(function()
+        copyBox.Visible = false
+        closeCopy.Visible = false
+    end))
 end
 
 local function diagnosticVector(vector)
     return string.format("%.1f, %.1f, %.1f", vector.X, vector.Y, vector.Z)
+end
+
+local function debugClock()
+    return os.date("%H:%M:%S") .. string.format(".%02d", math.floor(os.clock() * 100) % 100)
+end
+
+function MainWindow:_drawDebugLog()
+    local lines = self._debugLog
+    if not self._debugLogLabel then return end
+    self._debugLogLabel.Text = #lines > 0 and table.concat(lines, "\n") or "No events yet"
+    local totalHeight = math.max(200, 8 + #lines * 33)
+    self._debugLogLabel.Size = UDim2.new(1, -24, 0, totalHeight)
+    self._debugLogScroller.CanvasSize = UDim2.fromOffset(0, totalHeight + 10)
+    self._debugLogScroller.CanvasPosition = Vector2.new(0,
+        math.max(0, totalHeight + 10 - self._debugLogScroller.AbsoluteSize.Y))
+end
+
+function MainWindow:_appendDebugLog(message)
+    if self._closed then return end
+    local entry = "[" .. debugClock() .. "] " .. tostring(message)
+    local history = self._debugLog
+    history[#history + 1] = entry
+    while #history > 100 do table.remove(history, 1) end
+    self:_drawDebugLog()
+end
+
+function MainWindow:_debugToast(key, message, minimumInterval)
+    if self._closed then return end
+    local now = os.clock()
+    if now - (self._debugToastCooldowns[key] or -math.huge) < (minimumInterval or 10) then
+        return
+    end
+    self._debugToastCooldowns[key] = now
+    self:Notify(message)
+end
+
+function MainWindow:_activeControllerName()
+    if self._manager:GetFeatureState("Fly") then return "Regular Fly" end
+    if self._manager:GetFeatureState("FlyClassicStudio") then return "Classic Fly" end
+    if self._manager:GetFeatureState("GroundedFlyExperimental") then
+        return "Grounded Fly (client only)"
+    end
+    return "OFF"
+end
+
+function MainWindow:_diagnosticsText()
+    local lines = {
+        "HOLLOWED - LOCAL CLIENT DIAGNOSTICS",
+        "Captured at " .. os.date("%Y-%m-%d %H:%M:%S"),
+        "Server authority: NOT AVAILABLE",
+        "Active controller: " .. self:_activeControllerName(),
+        "",
+        "LIVE VALUES",
+    }
+    if self._debugValues then
+        local keys = {
+            "characterLoaded", "state", "floor", "rootPosition",
+            "rootVelocity", "anchored", "groundedEnabled",
+            "platformExists", "platformPosition", "offset", "contact",
+            "distance", "activeController", "activeSpeed",
+            "groundState", "transition",
+        }
+        for _, key in ipairs(keys) do
+            local field = self._debugValues[key]
+            lines[#lines + 1] = key .. ": " .. (field and field.Text or "--")
+        end
+    end
+    if self._diagnosticValues then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "ORIGINAL DIAGNOSTICS"
+        for _, key in ipairs({
+            "fly", "speed", "character", "root", "objects", "position",
+            "velocity", "rotation", "humanoid", "air", "jumps", "safety", "serverGap",
+        }) do
+            local label = self._diagnosticValues[key]
+            lines[#lines + 1] = key .. ": " .. (label and label.Text or "--")
+        end
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "EVENT LOG (last 100)"
+    for _, entry in ipairs(self._debugLog) do
+        lines[#lines + 1] = entry
+    end
+    return table.concat(lines, "\n")
+end
+
+function MainWindow:_sampleDebugPanel(dt)
+    if self._closed then return end
+    self._debugElapsed += dt
+    if self._debugElapsed < 0.2 then return end
+    self._debugElapsed = 0
+
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if root and not root:IsA("BasePart") then root = nil end
+    local info = self._manager:GetFeatureDebugInfo("GroundedFlyExperimental")
+    local enabled = self._manager:GetFeatureState("GroundedFlyExperimental")
+    local supportExists = info ~= nil and info.PlatformExists == true
+    local supportPos = info and info.PlatformPosition
+    local floor = humanoid and humanoid.FloorMaterial.Name or "Unknown"
+    local state = humanoid and humanoid:GetState().Name or "Unknown"
+    local controller = self:_activeControllerName()
+    local movementSpeed = enabled and self._manager:GetFeatureSpeed("GroundedFlyExperimental")
+        or (controller == "Classic Fly" and self._manager:GetFeatureSpeed("FlyClassicStudio"))
+        or self._manager:GetFeatureSpeed("Fly") or 0
+    local possibleContact = info and info.LocalContactCandidate == true
+    local feetDistance = info and info.FeetToPlatform
+
+    if supportExists ~= self._debugLastPlatform then
+        self._debugLastPlatform = supportExists
+        self:_appendDebugLog("Local support platform " ..
+            (supportExists and "created" or "removed"))
+        self:_debugToast("platform:" .. tostring(supportExists),
+            supportExists and "Local support platform created" or "Local support platform removed", 8)
+    end
+    if possibleContact ~= self._debugLastContact then
+        self._debugLastContact = possibleContact
+        self:_appendDebugLog("Local support proximity " ..
+            (possibleContact and "detected (candidate only)" or "lost"))
+        if possibleContact then
+            self:_debugToast("contact", "Local support proximity detected (not server contact)", 15)
+        end
+    end
+    if controller ~= self._debugLastController then
+        self._debugLastController = controller
+        self:_appendDebugLog("Active controller: " .. controller)
+    end
+
+    if self._debugPaused or not self._debugValues then return end
+    local v = self._debugValues
+    v.characterLoaded.Text = character and "YES" or "NO"
+    v.state.Text = state
+    v.floor.Text = floor
+    v.rootPosition.Text = root and diagnosticVector(root.Position) or "--"
+    v.rootVelocity.Text = root and diagnosticVector(root.AssemblyLinearVelocity) or "--"
+    v.anchored.Text = root and tostring(root.Anchored) or "--"
+    v.groundedEnabled.Text = enabled and "ON (LOCAL)" or "OFF"
+    v.platformExists.Text = supportExists and "YES (LOCAL)" or "NO"
+    v.platformPosition.Text = supportPos and diagnosticVector(supportPos) or "--"
+    v.offset.Text = info and string.format("%+.2f studs", info.VerticalOffset or 0) or "--"
+    v.contact.Text = info and (possibleContact and "Candidate YES" or "Candidate NO") or "--"
+    v.distance.Text = feetDistance and string.format("%.2f studs (feet/top)", feetDistance) or "--"
+    v.activeController.Text = controller
+    v.activeSpeed.Text = string.format("%.0f studs/s", movementSpeed)
+    v.groundState.Text = floor == "Air" and "Airborne (local)" or "Grounded (local)"
+    v.transition.Text = self._debugLastTransition
+    self._debugSnapshot = self:_diagnosticsText()
 end
 
 function MainWindow:_sampleDiagnostics(dt)
@@ -2030,6 +2421,12 @@ function MainWindow:_sampleDiagnostics(dt)
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     local now = os.clock()
     if character ~= self._diagnosticLastCharacter then
+        if self._diagnosticLastCharacter ~= nil then
+            self:_appendDebugLog(character and "Character respawned" or "Character removed")
+            if character then self:_debugToast("respawn", "Character respawn detected", 5) end
+        elseif character then
+            self:_appendDebugLog("Character loaded")
+        end
         self._diagnosticLastCharacter = character
         self._diagnosticLastPosition = nil
         self._diagnosticLastSample = nil
@@ -2048,6 +2445,16 @@ function MainWindow:_sampleDiagnostics(dt)
     local state = humanoid and humanoid:GetState().Name or "Unknown"
     local airborne = floor == "Air"
     if floor ~= self._diagnosticLastSurface or state ~= self._diagnosticLastState then
+        if self._diagnosticLastState ~= nil and state ~= self._diagnosticLastState then
+            self._debugLastTransition = self._diagnosticLastState .. " > " .. state
+            self:_appendDebugLog("Humanoid state: " .. self._debugLastTransition)
+            if state == "Freefall" then
+                self:_debugToast("freefall", "Character entered Freefall (client)", 10)
+            end
+        end
+        if self._diagnosticLastSurface ~= nil and floor ~= self._diagnosticLastSurface then
+            self:_appendDebugLog("FloorMaterial: " .. self._diagnosticLastSurface .. " > " .. floor)
+        end
         if self._diagnosticLastSurface ~= nil and self._diagnosticLastState ~= nil then
             print(string.format("[HOLLOWED telemetry] %.2f sec: state %s -> %s; floor %s -> %s; rootAnchored=%s; velocity=%s",
                 now, self._diagnosticLastState, state, self._diagnosticLastSurface, floor,
@@ -2074,6 +2481,10 @@ function MainWindow:_sampleDiagnostics(dt)
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                self:_appendDebugLog(string.format(
+                    "Unexpected position change: %.1f studs / %.3fs; %s; %s (client only)",
+                    displacement, elapsed, floor, state))
+                self:_debugToast("positionJump", "Large client position change detected", 10)
                 if airborne then
                     self._diagnosticAirJumps += 1
                 else
@@ -2250,6 +2661,11 @@ end
 function MainWindow:Notify(message)
     if self._closed then
         return
+    end
+    local lower = string.lower(tostring(message))
+    if lower:find("error", 1, true) or lower:find("failed", 1, true)
+        or lower:find("warning", 1, true) then
+        self:_appendDebugLog("Warning/error: " .. tostring(message))
     end
     local scheme = Config.Themes[self._themeName]
     local notification = new("TextLabel", {
