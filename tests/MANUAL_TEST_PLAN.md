@@ -99,3 +99,18 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 69. Disable Grounded, switch to Classic and Regular, respawn repeatedly, and destroy the GUI/session. Confirm no local support Part or Heartbeat connection remains.
 70. Run the same 30-second grounded/airborne movement conditions with all three modes separately; record time until observed local correction, state, FloorMaterial, root position/velocity, and local jump counts. Do not equate any lack of rubberbanding with a validated server-side bypass.
 71. If the experiment produces movement correction, clipping, stalled jumping, or controller conflicts, stop the test and report the behavior without attempting to defeat the server's validation.
+
+## In-GUI diagnostics and event log (static checks only; runtime untested)
+
+72. Open Movement and click the Diagnostics button; ensure it navigates to the existing Diagnostics page and that the page scrolls to the new live debug section and bounded event log.
+73. With all controllers off, verify character loaded, state, FloorMaterial, root position, velocity, anchor state, controller OFF, and absence of local platform update every ~0.2 seconds.
+74. Toggle Grounded Fly Experimental (Client), verify support existence/position, current offset, approximate feet-to-support gap and local contact candidate. Confirm the label explicitly identifies CLIENT ONLY rather than claiming server validation.
+75. Switch to Classic and Regular separately. Verify enabling/disabling creates controller event entries, displays correct active mode and speed and does not change original Fly physics.
+76. Walk, jump, enter Freefall, land and vary ground surfaces; confirm FloorMaterial and Humanoid state transition logs include timestamps, and latest transition updates in the live values.
+77. Reset/respawn and disable Grounded Fly; ensure character and local platform creation/removal events appear, and the platform disappears. Missing root or Humanoid must display placeholders rather than crash.
+78. Trigger ordinary large position changes in controlled test conditions; confirm jump event and existing detection counters update, and warning toasts are throttled.
+79. Confirm event history caps at 100 entries and remains scrollable. Press Clear Logs; confirm empty log without changing actual controller state.
+80. Press Pause Updates, verify numerical fields freeze but safety checks and event capture continue; Resume Updates restores live fields.
+81. Press Copy Diagnostics where clipboard is available and check export contains live values, original diagnostics, and event history. With clipboard unavailable, verify selectable fallback TextBox appears and can be copied manually.
+82. Close/destroy HOLLOWED GUI, reload and repeat; ensure event subscriptions and Heartbeat UI sampling do not duplicate.
+83. No live Roblox, F9-restricted-client, clipboard, or respawn runtime test has been executed by the assistant; static integration checks are not a substitute.
