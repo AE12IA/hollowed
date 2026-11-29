@@ -21,6 +21,7 @@ function Fly.new()
         _speed = Config.FlyDefaultSpeed,
         _lifetime = Maid.new(),
         _characterMaid = Maid.new(),
+        _rigMaid = Maid.new(),
         _character = nil,
         _root = nil,
         _humanoid = nil,
@@ -46,8 +47,8 @@ function Fly:SetSpeed(value)
 end
 
 function Fly:_detach()
-    self._characterMaid:Clean()
-    self._characterMaid = Maid.new()
+    self._rigMaid:Clean()
+    self._rigMaid = Maid.new()
     if self._velocity then
         self._velocity:Destroy()
         self._velocity = nil
@@ -115,7 +116,7 @@ function Fly:_attach()
     humanoid.AutoRotate = false
     humanoid.PlatformStand = true
 
-    self._characterMaid:Give(humanoid.Died:Connect(function()
+    self._rigMaid:Give(humanoid.Died:Connect(function()
         if self._humanoid == humanoid then
             self:_detach()
         end
@@ -124,6 +125,8 @@ end
 
 function Fly:_setCharacter(character)
     self:_detach()
+    self._characterMaid:Clean()
+    self._characterMaid = Maid.new()
     self._character = character
     if character then
         self._characterMaid:Give(character.ChildAdded:Connect(function(child)
@@ -227,6 +230,7 @@ function Fly:Disable()
     self._enabled = false
     self._lifetime:Clean()
     self:_detach()
+    self._characterMaid:Clean()
     self._character = nil
 end
 
