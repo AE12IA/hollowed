@@ -3,8 +3,8 @@
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
 -- The full HOLLOWED GUI and ESP are bundled in standalone/hydroxide.lua.
 local EXPECTED_PLACE_ID = 77356854247251
-local BUILD = "TrinketESP-20261129-v2"
-local RUNTIME_COMMIT = "71e2b8e685dd4426f560071c5c2a45db5998a8a0"
+local BUILD = "TrinketESP-20261129-v3"
+local RUNTIME_COMMIT = "41a18dc5df545f09ba2c61856a68eb1987b3a8fd"
 local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/" .. RUNTIME_COMMIT .. "/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then
