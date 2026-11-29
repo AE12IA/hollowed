@@ -144,9 +144,18 @@ RunService.Heartbeat:Connect(function(dt)
                     s.baseY = math.clamp(desiredFloor + s.offset,
                         s.baseY - 5 * step, s.baseY + 5 * step)
                 end
-                -- Keep platform no higher than the character's current feet + offset.
-                local cappedY = math.min(s.baseY, desiredFloor + s.offset + 0.25)
+                -- Bound support movement around the current character feet.
+                -- A server-owned moving surface may push the character through
+                -- physical contact, but this is explicitly an unverified prototype.
+                local cappedY = math.clamp(s.baseY, desiredFloor - 3, desiredFloor + s.offset + 0.5)
                 s.platform.CFrame = CFrame.new(rootPosition.X, cappedY, rootPosition.Z)
+                s.elapsed += step
+                if s.elapsed >= 0.5 then
+                    s.elapsed = 0
+                    status:FireClient(player, "Sample", rootPosition,
+                        s.humanoid.FloorMaterial.Name, s.humanoid:GetState().Name,
+                        s.platform.Position)
+                end
             end
         end
     end
