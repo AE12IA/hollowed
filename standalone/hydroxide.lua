@@ -1255,6 +1255,9 @@ function MainWindow.new(manager, placeId)
         _debugLastController = "OFF",
         _debugSnapshot = "Waiting for first sample",
         _debugToastCooldowns = {},
+        _comparisonActive = nil,
+        _comparisonResults = {},
+        _comparisonLastCharacter = nil,
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -2047,7 +2050,7 @@ function MainWindow:_buildDiagnostics(page)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Size = UDim2.fromScale(1, 1),
-        CanvasSize = UDim2.new(0, 0, 0, 1055),
+        CanvasSize = UDim2.new(0, 0, 0, 1210),
         ScrollBarThickness = 5,
         ScrollingDirection = Enum.ScrollingDirection.Y,
     }, page)
@@ -2133,7 +2136,56 @@ function MainWindow:_buildDiagnostics(page)
         self._debugValues[field[2]] = value
     end
 
-    local logsPanel = self:_panel(page, 731, 306)
+    -- Manual read-only reference sampling: this never activates Skywalker.
+    local compare = self:_panel(page, 731, 146)
+    local compareTitle = text(compare, "FLIGHT COMPARISON  /  OBSERVATION ONLY", 13, scheme.Accent, "bold")
+    compareTitle.Position = UDim2.fromOffset(15, 7)
+    compareTitle.Size = UDim2.new(1, -30, 0, 23)
+    self:_bind(compareTitle, "TextColor3", "Accent")
+    local compareHint = text(compare,
+        "Activate the real Skywalker ability yourself before recording it.", 11, scheme.Muted)
+    compareHint.Position = UDim2.fromOffset(15, 30)
+    compareHint.Size = UDim2.new(1, -30, 0, 18)
+    self:_bind(compareHint, "TextColor3", "Muted")
+    local function compareButton(caption, x, width, callback)
+        local button = new("TextButton", {
+            Name = caption:gsub("[^%a]", ""),
+            Text = caption, Position = UDim2.fromOffset(x, 54),
+            Size = UDim2.fromOffset(width, 29),
+            Font = Enum.Font.Code, TextSize = 12,
+            BackgroundColor3 = scheme.Elevated,
+            TextColor3 = scheme.Text, BorderSizePixel = 0,
+        }, compare)
+        rounded(button, 5)
+        self:_bind(button, "BackgroundColor3", "Elevated")
+        self:_bind(button, "TextColor3", "Text")
+        self._maid:Give(button.MouseButton1Click:Connect(callback))
+    end
+    compareButton("Record Skywalker", 15, 154, function()
+        if self:_activeControllerName() ~= "OFF" then
+            self:Notify("Disable HOLLOWED Fly before recording real Skywalker")
+            return
+        end
+        self:_startFlightComparison("Skywalker")
+    end)
+    compareButton("Record Classic", 177, 139, function()
+        if not self._manager:GetFeatureState("FlyClassicStudio") then
+            self:Notify("Enable Classic Fly before recording Classic")
+            return
+        end
+        self:_startFlightComparison("Classic")
+    end)
+    compareButton("Stop / Save", 324, 122, function()
+        self:_finishFlightComparison("user stop")
+    end)
+    local summary = text(compare, "Skywalker: no sample    Classic: no sample", 11, scheme.Text)
+    summary.Position = UDim2.fromOffset(15, 90)
+    summary.Size = UDim2.new(1, -30, 0, 42)
+    summary.TextYAlignment = Enum.TextYAlignment.Top
+    self:_bind(summary, "TextColor3", "Text")
+    self._comparisonLabel = summary
+
+    local logsPanel = self:_panel(page, 886, 306)
     local heading = text(logsPanel, "EVENT LOG  /  LAST 100", 14, scheme.Accent, "bold")
     heading.Position = UDim2.fromOffset(15, 8)
     heading.Size = UDim2.new(1, -30, 0, 24)
@@ -2307,6 +2359,103 @@ function MainWindow:_activeControllerName()
     return "OFF"
 end
 
+function MainWindow:_comparisonSummary(sample)
+    if not sample then return "no sample" end
+    return string.format("%.1fs, airborne %.1fs (max %.1fs), jumps %d, anchored %d/%d",
+        sample.Duration, sample.Airborne, sample.MaxAirStreak,
+        sample.Jumps, sample.AnchoredSamples, sample.Samples)
+end
+
+function MainWindow:_drawComparison()
+    if not self._comparisonLabel then return end
+    local active = self._comparisonActive
+    local sky = self._comparisonResults.Skywalker
+    local classic = self._comparisonResults.Classic
+    local status = active and ("Recording " .. active.Label .. " (manual reference)")
+        or "Idle (Skywalker activation not controlled by HOLLOWED)"
+    self._comparisonLabel.Text = status .. "\n" ..
+        "Skywalker: " .. self:_comparisonSummary(sky) .. "\n" ..
+        "Classic: " .. self:_comparisonSummary(classic)
+end
+
+function MainWindow:_startFlightComparison(label)
+    if self._comparisonActive then
+        self:_finishFlightComparison("switched reference")
+    end
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root or not root:IsA("BasePart") then
+        self:Notify("Cannot sample: character components missing")
+        return
+    end
+    self._comparisonActive = {
+        Label = label, Started = os.clock(), Character = character,
+        Duration = 0, Airborne = 0, AirStreak = 0, MaxAirStreak = 0,
+        Jumps = 0, Samples = 0, AnchoredSamples = 0,
+        LastFloor = humanoid.FloorMaterial.Name,
+        LastState = humanoid:GetState().Name,
+        FinalFloor = humanoid.FloorMaterial.Name,
+        FinalState = humanoid:GetState().Name,
+    }
+    self:_appendDebugLog("Started manual " .. label ..
+        " reference (read-only; no ability activation)")
+    self:_drawComparison()
+end
+
+function MainWindow:_finishFlightComparison(reason)
+    local sample = self._comparisonActive
+    if not sample then return end
+    sample.Duration = os.clock() - sample.Started
+    self._comparisonActive = nil
+    self._comparisonResults[sample.Label] = sample
+    self:_appendDebugLog(string.format(
+        "%s reference saved (%s): %.1fs total; %.1fs airborne; longest air %.1fs; jumps %d; anchored samples %d/%d; final %s/%s",
+        sample.Label, tostring(reason), sample.Duration, sample.Airborne,
+        sample.MaxAirStreak, sample.Jumps, sample.AnchoredSamples,
+        sample.Samples, sample.FinalFloor, sample.FinalState))
+    self:_drawComparison()
+end
+
+function MainWindow:_sampleFlightComparison(dt, character, root, humanoid, floor, state)
+    local sample = self._comparisonActive
+    if not sample then return end
+    if character ~= sample.Character or not root or not root:IsA("BasePart")
+        or not humanoid then
+        self:_finishFlightComparison("character changed")
+        return
+    end
+    if sample.Label == "Classic" and not self._manager:GetFeatureState("FlyClassicStudio") then
+        self:_finishFlightComparison("Classic disabled")
+        return
+    end
+    if sample.Label == "Skywalker" and self:_activeControllerName() ~= "OFF" then
+        self:_finishFlightComparison("HOLLOWED controller enabled")
+        return
+    end
+    local elapsed = math.max(0, math.min(dt, 0.5))
+    sample.Duration = os.clock() - sample.Started
+    sample.Samples += 1
+    if root.Anchored then sample.AnchoredSamples += 1 end
+    if floor == "Air" then
+        sample.Airborne += elapsed
+        sample.AirStreak += elapsed
+        sample.MaxAirStreak = math.max(sample.MaxAirStreak, sample.AirStreak)
+    else
+        sample.AirStreak = 0
+    end
+    sample.FinalFloor, sample.FinalState = floor, state
+    if sample.LastFloor ~= floor or sample.LastState ~= state then
+        self:_appendDebugLog(string.format(
+            "%s reference: floor %s > %s, state %s > %s, elapsed %.1fs",
+            sample.Label, sample.LastFloor, floor, sample.LastState, state,
+            sample.Duration))
+        sample.LastFloor, sample.LastState = floor, state
+    end
+    self:_drawComparison()
+end
+
 function MainWindow:_diagnosticsText()
     local lines = {
         "HOLLOWED - LOCAL CLIENT DIAGNOSTICS",
@@ -2338,6 +2487,19 @@ function MainWindow:_diagnosticsText()
         }) do
             local label = self._diagnosticValues[key]
             lines[#lines + 1] = key .. ": " .. (label and label.Text or "--")
+        end
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "FLIGHT COMPARISON (MANUALLY LABELED)"
+    if self._comparisonActive then
+        lines[#lines + 1] = "Currently recording: " .. self._comparisonActive.Label
+    end
+    for _, label in ipairs({ "Skywalker", "Classic" }) do
+        local sample = self._comparisonResults[label]
+        lines[#lines + 1] = label .. ": " .. self:_comparisonSummary(sample)
+        if sample then
+            lines[#lines + 1] = "  final floor/state: " ..
+                sample.FinalFloor .. "/" .. sample.FinalState
         end
     end
     lines[#lines + 1] = ""
@@ -2478,7 +2640,9 @@ function MainWindow:_sampleDiagnostics(dt)
     end
     self._diagnosticElapsed += dt
     if self._diagnosticElapsed < 0.25 then return end
+    local sampleElapsed = self._diagnosticElapsed
     self._diagnosticElapsed = 0
+    self:_sampleFlightComparison(sampleElapsed, character, root, humanoid, floor, state)
 
     if root and root:IsA("BasePart") then
         if self._diagnosticLastPosition and self._diagnosticLastSample then
@@ -2488,6 +2652,13 @@ function MainWindow:_sampleDiagnostics(dt)
             -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                if self._comparisonActive then
+                    self._comparisonActive.Jumps += 1
+                    self:_appendDebugLog(string.format(
+                        "%s reference position jump: %.1f studs after %.1fs (floor=%s state=%s; local observation)",
+                        self._comparisonActive.Label, displacement,
+                        os.clock() - self._comparisonActive.Started, floor, state))
+                end
                 self:_appendDebugLog(string.format(
                     "Unexpected position change: %.1f studs / %.3fs; %s; %s (client only)",
                     displacement, elapsed, floor, state))
