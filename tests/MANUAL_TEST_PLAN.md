@@ -41,3 +41,12 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 29. Turn Fly OFF and inspect HumanoidRootPart: no `HydroxideFlyOrientation`, `HydroxideFlyAttachment`, or `HydroxideFlyLinearVelocity` may remain. Restore original Humanoid `PlatformStand` and `AutoRotate` state.
 30. Repeat across respawns, speed changes, and while Chest ESP is enabled. Check Output for runtime errors and competing movement/character controllers.
 31. If spinning persists, capture actual RootPart properties, constraint instances, Humanoid states, and a short video; code inspection alone cannot establish whether the game/server is overriding physics.
+
+## Diagnostics regression (not executed)
+
+32. Load via existing `loader.lua`; verify **Diagnostics** appears in sidebar, does not require F9, and shows the live `LocalPlayer.Character` path.
+33. With Fly OFF, verify Fly state OFF and no live flight constraints on the character root.
+34. Enable Fly, verify attachment, velocity, orientation indicators all show Y (if attached to current root). Verify speed matches slider changes in real time.
+35. Observe velocity, orientation, Humanoid state and airborne timer. Screenshot before and after rubberbanding. Do not equate jump count to server anti-cheat proof.
+36. Respawn; confirm diagnostic tracking resets to the new character and does not create constraints on its own.
+37. Disable Fly; verify the Diagnostics panel does not change player movement or interfere with Chest ESP. Check for no duplicate Heartbeat listeners after rerunning the loader.
