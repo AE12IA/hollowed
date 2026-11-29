@@ -9039,7 +9039,7 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: WorldESP-Only-20261129-v1")
+    configurationBox:AddLabel("Build: WorldESP-Only-20261129-v2")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9404,13 +9404,19 @@ if not player then
 end
 player:WaitForChild("PlayerGui")
 
--- Clean up leftover HOLLOWED windows from older sessions, including builds
--- whose session cleanup reference was lost. Keep all unrelated GUIs intact.
+-- Remove stale HOLLOWED windows before creating the new one. Some old builds
+-- gave their ScreenGui a different name, so check the title as a fallback.
 for _, container in ipairs({ player:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }) do
     if container then
         for _, child in ipairs(container:GetChildren()) do
-            if child.Name == "HOLLOWED_MainWindow" then
-                pcall(function() child:Destroy() end)
+            if child:IsA("ScreenGui") then
+                local obsolete = child.Name == "HOLLOWED_MainWindow"
+                    or child.Name == "HOLLOWED_UI"
+                if not obsolete then
+                    local label = child:FindFirstChild("HOLLOWED", true)
+                    obsolete = label ~= nil and label:IsA("TextLabel") and label.Text == "HOLLOWED"
+                end
+                if obsolete then pcall(function() child:Destroy() end) end
             end
         end
     end
@@ -9453,7 +9459,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: Player-NoFall-20261129-v2 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: WorldESP-Only-20261129-v2 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
@@ -9462,7 +9468,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: Visuals / Config with Ingredient Folder Detection. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: World ESP only / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
