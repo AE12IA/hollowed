@@ -1042,14 +1042,14 @@ end
 -- deliberately disables that remote code path; UI tabs remain fully usable.
 local FetchIcons, Icons = false, nil
 function Library:GetIcon(IconName: string)
-    if not FetchIcons then
-        return
-    end
-    local Success, Icon = pcall(Icons.GetAsset, IconName)
-    if not Success then
-        return
-    end
-    return Icon
+    if not IconName then return nil end
+    -- Stable non-network fallback for original icon slots. Prevents nil
+    -- dereferences in the original search/move/keyboard graphics code.
+    return {
+        Url = "",
+        ImageRectOffset = Vector2.zero,
+        ImageRectSize = Vector2.zero,
+    }
 end
 
 function Library:GetCustomIcon(IconName: string)
