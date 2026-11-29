@@ -7991,7 +7991,315 @@ if game.PlaceId == 3541987450 or game.PlaceId == 5208655184 or game.PlaceId == 1
                 end
             })
 
+            -- Chest ESP is intentionally scoped to the existing World ESP controls.
+            -- It uses the library's standard AddToggle switch; no standalone GUI or loader.
+            local function createChestESPController()
+                local playersService = game:GetService("Players")
+                local runService = game:GetService("RunService")
+                local workspaceService = game:GetService("Workspace")
+                local player = playersService.LocalPlayer
+
+                local NAME_PREFIX = "ChestPreset_"
+                local MAX_DISTANCE = 2000 -- studs (the on-screen label uses the requested "m" suffix)
+                local MAX_HIGHLIGHTS = 30
+                local UPDATE_RATE = 0.15
+                local COLOR = Color3.fromRGB(255, 214, 80)
+
+                local controller = {}
+                local active = false
+                local destroyed = false
+                local connections = {}
+                local tracked = {} -- [chest] = {Adornee?, Gui?, Label?, Highlight?, AncestryConnection?}
+                local elapsed = 0
+
+                local function disconnect(connection)
+                    if connection and connection.Connected then
+                        connection:Disconnect()
+                    end
+                end
+
+                local function matches(chest)
+                    return (chest:IsA("Model") or chest:IsA("BasePart"))
+                        and chest.Name:sub(1, #NAME_PREFIX) == NAME_PREFIX
+                end
+
+                local function findAdornee(chest)
+                    if chest:IsA("BasePart") then
+                        return chest
+                    end
+                    return chest:FindFirstChildWhichIsA("BasePart", true)
+                end
+
+                local function destroyVisuals(data)
+                    if data.Highlight then
+                        data.Highlight:Destroy()
+                        data.Highlight = nil
+                    end
+                    if data.Gui then
+                        data.Gui:Destroy()
+                        data.Gui = nil
+                        data.Label = nil
+                    end
+                    data.Adornee = nil
+                end
+
+                local function remove(chest)
+                    local data = tracked[chest]
+                    if not data then
+                        return
+                    end
+                    tracked[chest] = nil
+                    disconnect(data.AncestryConnection)
+                    destroyVisuals(data)
+                end
+
+                local function attach(chest)
+                    local data = tracked[chest]
+                    if not data or not active then
+                        return
+                    end
+                    if not chest:IsDescendantOf(workspaceService) or not matches(chest) then
+                        remove(chest)
+                        return
+                    end
+
+                    local adornee = findAdornee(chest)
+                    if not adornee or not adornee:IsDescendantOf(workspaceService) then
+                        destroyVisuals(data)
+                        return
+                    end
+                    if data.Adornee == adornee and data.Gui and data.Gui.Parent then
+                        return
+                    end
+
+                    destroyVisuals(data)
+                    local playerGui = player:FindFirstChildOfClass("PlayerGui")
+                    if not playerGui then
+                        return -- next update retries once PlayerGui exists
+                    end
+
+                    local gui = Instance.new("BillboardGui")
+                    gui.Name = "ChestESP"
+                    gui.Adornee = adornee
+                    gui.AlwaysOnTop = true
+                    gui.Size = UDim2.fromOffset(110, 40)
+                    gui.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
+                    gui.LightInfluence = 0
+                    gui.MaxDistance = MAX_DISTANCE
+                    gui.ResetOnSpawn = false
+                    gui.Enabled = false
+
+                    local diamond = Instance.new("Frame")
+                    diamond.Name = "Diamond"
+                    diamond.AnchorPoint = Vector2.new(0.5, 0)
+                    diamond.Position = UDim2.fromScale(0.5, 0)
+                    diamond.Size = UDim2.fromOffset(10, 10)
+                    diamond.Rotation = 45
+                    diamond.BackgroundColor3 = COLOR
+                    diamond.BorderSizePixel = 0
+                    diamond.Parent = gui
+
+                    local label = Instance.new("TextLabel")
+                    label.Name = "Distance"
+                    label.BackgroundTransparency = 1
+                    label.AnchorPoint = Vector2.new(0.5, 0)
+                    label.Position = UDim2.new(0.5, 0, 0, 14)
+                    label.Size = UDim2.fromOffset(110, 20)
+                    label.Font = Enum.Font.GothamBold
+                    label.TextSize = 13
+                    label.TextColor3 = COLOR
+                    label.TextStrokeTransparency = 0.4
+                    label.Text = "Chest"
+                    label.Parent = gui
+
+                    gui.Parent = playerGui
+                    data.Adornee = adornee
+                    data.Gui = gui
+                    data.Label = label
+                end
+
+                local function add(chest)
+                    if not active or not matches(chest)
+                        or not chest:IsDescendantOf(workspaceService)
+                        or tracked[chest] then
+                        return
+                    end
+                    local data = {}
+                    tracked[chest] = data
+                    data.AncestryConnection = chest.AncestryChanged:Connect(function()
+                        if not chest:IsDescendantOf(workspaceService) then
+                            remove(chest)
+                        end
+                    end)
+                    attach(chest)
+                end
+
+                local function descendantAdded(instance)
+                    if not active then
+                        return
+                    end
+                    if matches(instance) then
+                        add(instance)
+                    end
+                    -- A streamed-in BasePart can arrive after its matching Model.
+                    local ancestor = instance.Parent
+                    while ancestor and ancestor ~= workspaceService do
+                        if tracked[ancestor] then
+                            attach(ancestor)
+                        elseif matches(ancestor) then
+                            add(ancestor)
+                        end
+                        ancestor = ancestor.Parent
+                    end
+                end
+
+                local function descendantRemoving(instance)
+                    if not active then
+                        return
+                    end
+                    -- DescendantRemoving fires before the instance is detached.
+                    -- Remove matching roots and detach adornments being streamed out.
+                    for chest, data in pairs(tracked) do
+                        if chest == instance or chest:IsDescendantOf(instance) then
+                            remove(chest)
+                        elseif data.Adornee
+                            and (data.Adornee == instance or data.Adornee:IsDescendantOf(instance)) then
+                            destroyVisuals(data)
+                        end
+                    end
+                end
+
+                local function update()
+                    if not active then
+                        return
+                    end
+                    local camera = workspaceService.CurrentCamera
+                    local cameraPosition = camera and camera.CFrame.Position
+                    local nearest = {}
+
+                    for chest, data in pairs(tracked) do
+                        if not chest:IsDescendantOf(workspaceService) or not matches(chest) then
+                            remove(chest)
+                        else
+                            if not data.Adornee or not data.Adornee:IsDescendantOf(workspaceService)
+                                or not data.Gui or not data.Gui.Parent then
+                                attach(chest)
+                            end
+
+                            if data.Gui and data.Adornee and cameraPosition then
+                                local distance = (data.Adornee.Position - cameraPosition).Magnitude
+                                local visible = distance <= MAX_DISTANCE
+                                data.Gui.Enabled = visible
+                                if visible then
+                                    data.Label.Text = string.format("Chest [%dm]", math.floor(distance + 0.5))
+                                    table.insert(nearest, {
+                                        Chest = chest,
+                                        Data = data,
+                                        Distance = distance,
+                                    })
+                                elseif data.Highlight then
+                                    data.Highlight:Destroy()
+                                    data.Highlight = nil
+                                end
+                            else
+                                if data.Gui then
+                                    data.Gui.Enabled = false
+                                end
+                                if data.Highlight then
+                                    data.Highlight:Destroy()
+                                    data.Highlight = nil
+                                end
+                            end
+                        end
+                    end
+
+                    table.sort(nearest, function(a, b)
+                        return a.Distance < b.Distance
+                    end)
+                    for index, entry in ipairs(nearest) do
+                        local data = entry.Data
+                        if index <= MAX_HIGHLIGHTS then
+                            if not data.Highlight then
+                                local highlight = Instance.new("Highlight")
+                                highlight.Name = "ChestESPOutline"
+                                highlight.Adornee = entry.Chest
+                                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                                highlight.FillTransparency = 1
+                                highlight.OutlineColor = COLOR
+                                highlight.OutlineTransparency = 0.2
+                                highlight.Parent = entry.Chest
+                                data.Highlight = highlight
+                            end
+                        elseif data.Highlight then
+                            data.Highlight:Destroy()
+                            data.Highlight = nil
+                        end
+                    end
+                end
+
+                function controller:SetEnabled(enabled)
+                    if destroyed then
+                        return
+                    end
+                    enabled = enabled == true
+                    if active == enabled then
+                        return
+                    end
+                    active = enabled
+                    if active then
+                        elapsed = 0
+                        -- Attach listeners before scanning, so additions are not missed.
+                        connections.Added = workspaceService.DescendantAdded:Connect(descendantAdded)
+                        connections.Removing = workspaceService.DescendantRemoving:Connect(descendantRemoving)
+                        for _, instance in ipairs(workspaceService:GetDescendants()) do
+                            if matches(instance) then
+                                add(instance)
+                            end
+                        end
+                        connections.Update = runService.RenderStepped:Connect(function(dt)
+                            elapsed += dt
+                            if elapsed < UPDATE_RATE then
+                                return
+                            end
+                            elapsed = 0
+                            update()
+                        end)
+                        update()
+                    else
+                        for key, connection in pairs(connections) do
+                            disconnect(connection)
+                            connections[key] = nil
+                        end
+                        for chest in pairs(tracked) do
+                            remove(chest)
+                        end
+                    end
+                end
+
+                function controller:Destroy()
+                    self:SetEnabled(false)
+                    destroyed = true
+                end
+
+                return controller
+            end
+
+            local chestEsp = createChestESPController()
+            -- Chest ESP must always start OFF, even when older configs autoload.
+            shared.SaveManager:SetIgnoreIndexes({ "ChestESP" })
+            library:OnUnload(function()
+                chestEsp:Destroy()
+            end)
+
             local group_misc_esp = Tabs.Visuals:AddLeftGroupbox("World ESP")
+            group_misc_esp:AddToggle("ChestESP", {
+                Text = "Chest ESP",
+                Default = false,
+                Tooltip = "Show nearby ChestPreset_ chests and outline the 30 nearest",
+                Callback = function(enabled)
+                    chestEsp:SetEnabled(enabled)
+                end,
+            })
             local group_ingredient_esp = Tabs.Visuals:AddRightGroupbox("Ingredient ESP")
             local group_ore_esp = Tabs.Visuals:AddLeftGroupbox("Ore ESP")
 
