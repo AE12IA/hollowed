@@ -13,6 +13,11 @@ return {
     ChestMaxHighlights = 30,
     ChestUpdateInterval = 0.15,
     ChestColor = Color3.fromRGB(255, 214, 80),
+    DiggingPrefix = "DiggingPoint_",
+    DiggingMaxDistance = 2000,
+    DiggingMaxHighlights = 30,
+    DiggingUpdateInterval = 0.15,
+    DiggingColor = Color3.fromRGB(114, 226, 180),
     DefaultKeybind = Enum.KeyCode.RightControl,
     FlyDefaultSpeed = 100,
     FlyMinSpeed = 0,
@@ -530,6 +535,298 @@ function ChestESP:Cleanup()
 end
 
 return ChestESP
+end)()
+
+local DiggingESP = (function()
+--!strict
+-- Client-side digging spot visualizer, independently switchable from Digging ESP.
+-- Only a feature controller: it does not create its own settings/menu UI.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+-- Config provided by bundle
+-- Maid provided by bundle
+
+local DiggingESP = {}
+DiggingESP.__index = DiggingESP
+
+local function isDiggingSpot(instance)
+    return (instance:IsA("Model") or instance:IsA("BasePart"))
+        and instance.Name:sub(1, #Config.DiggingPrefix) == Config.DiggingPrefix
+end
+
+local function findDiggingAdornee(spot)
+    if spot:IsA("BasePart") then
+        return spot
+    end
+    return spot:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function clearVisuals(data)
+    if data.Highlight then
+        data.Highlight:Destroy()
+        data.Highlight = nil
+    end
+    if data.Gui then
+        data.Gui:Destroy()
+        data.Gui = nil
+        data.Label = nil
+    end
+    data.Adornee = nil
+end
+
+function DiggingESP.new()
+    return setmetatable({
+        _enabled = false,
+        _destroyed = false,
+        _connections = Maid.new(),
+        _tracked = {}, -- [Instance] = {Adornee, Gui, Label, Highlight, Connection}
+        _elapsed = 0,
+    }, DiggingESP)
+end
+
+function DiggingESP:Init()
+    -- Feature registration must never automatically activate the ESP.
+end
+
+function DiggingESP:_remove(spot)
+    local data = self._tracked[spot]
+    if not data then
+        return
+    end
+    self._tracked[spot] = nil
+    if data.Connection then
+        data.Connection:Disconnect()
+        data.Connection = nil
+    end
+    clearVisuals(data)
+end
+
+function DiggingESP:_attach(spot)
+    local data = self._tracked[spot]
+    if not self._enabled or not data then
+        return
+    end
+    if not spot:IsDescendantOf(Workspace) or not isDiggingSpot(spot) then
+        self:_remove(spot)
+        return
+    end
+    local part = findDiggingAdornee(spot)
+    if not part or not part:IsDescendantOf(Workspace) then
+        clearVisuals(data)
+        return
+    end
+    if data.Gui and data.Gui.Parent and data.Adornee == part then
+        return
+    end
+
+    clearVisuals(data)
+    local player = Players.LocalPlayer
+    local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then
+        return -- retry on next update
+    end
+
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "HollowedDiggingESP"
+    gui.AlwaysOnTop = true
+    gui.Adornee = part
+    gui.Size = UDim2.fromOffset(112, 42)
+    gui.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
+    gui.LightInfluence = 0
+    gui.MaxDistance = Config.DiggingMaxDistance
+    gui.ResetOnSpawn = false
+    gui.Enabled = false
+
+    local diamond = Instance.new("Frame")
+    diamond.Name = "Diamond"
+    diamond.AnchorPoint = Vector2.new(0.5, 0)
+    diamond.Position = UDim2.fromScale(0.5, 0)
+    diamond.Size = UDim2.fromOffset(10, 10)
+    diamond.Rotation = 45
+    diamond.BackgroundColor3 = Config.DiggingColor
+    diamond.BorderSizePixel = 0
+    diamond.Parent = gui
+
+    local label = Instance.new("TextLabel")
+    label.Name = "Distance"
+    label.BackgroundTransparency = 1
+    label.AnchorPoint = Vector2.new(0.5, 0)
+    label.Position = UDim2.new(0.5, 0, 0, 15)
+    label.Size = UDim2.fromOffset(112, 22)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextColor3 = Config.DiggingColor
+    label.TextStrokeTransparency = 0.4
+    label.Text = "Dig Spot"
+    label.Parent = gui
+
+    gui.Parent = playerGui
+    data.Adornee = part
+    data.Gui = gui
+    data.Label = label
+end
+
+function DiggingESP:_add(spot)
+    if not self._enabled or not isDiggingSpot(spot)
+        or not spot:IsDescendantOf(Workspace) or self._tracked[spot] then
+        return
+    end
+    local data = {}
+    self._tracked[spot] = data
+    data.Connection = spot.AncestryChanged:Connect(function()
+        if not spot:IsDescendantOf(Workspace) then
+            self:_remove(spot)
+        end
+    end)
+    self:_attach(spot)
+end
+
+function DiggingESP:_onAdded(instance)
+    if isDiggingSpot(instance) then
+        self:_add(instance)
+    end
+    -- Models may stream before their BaseParts; reacquire on child arrival.
+    local ancestor = instance.Parent
+    while ancestor and ancestor ~= Workspace do
+        if self._tracked[ancestor] then
+            self:_attach(ancestor)
+        elseif isDiggingSpot(ancestor) then
+            self:_add(ancestor)
+        end
+        ancestor = ancestor.Parent
+    end
+end
+
+function DiggingESP:_onRemoving(instance)
+    -- DescendantRemoving runs while the subtree is still parented.
+    for spot, data in pairs(self._tracked) do
+        if spot == instance or spot:IsDescendantOf(instance) then
+            self:_remove(spot)
+        elseif data.Adornee
+            and (data.Adornee == instance or data.Adornee:IsDescendantOf(instance)) then
+            clearVisuals(data)
+        end
+    end
+end
+
+function DiggingESP:_update()
+    local camera = Workspace.CurrentCamera
+    local cameraPosition = camera and camera.CFrame.Position
+    local eligible = {}
+    for spot, data in pairs(self._tracked) do
+        if not spot:IsDescendantOf(Workspace) or not isDiggingSpot(spot) then
+            self:_remove(spot)
+        else
+            if not data.Gui or not data.Gui.Parent or not data.Adornee
+                or not data.Adornee:IsDescendantOf(Workspace) then
+                self:_attach(spot)
+            end
+            if data.Gui and data.Adornee and cameraPosition then
+                local distance = (data.Adornee.Position - cameraPosition).Magnitude
+                local visible = distance <= Config.DiggingMaxDistance
+                data.Gui.Enabled = visible
+                if visible then
+                    data.Label.Text = string.format("Dig [%dm]", math.floor(distance + 0.5))
+                    table.insert(eligible, {
+                        Digging = spot,
+                        Data = data,
+                        Distance = distance,
+                    })
+                elseif data.Highlight then
+                    data.Highlight:Destroy()
+                    data.Highlight = nil
+                end
+            else
+                if data.Gui then
+                    data.Gui.Enabled = false
+                end
+                if data.Highlight then
+                    data.Highlight:Destroy()
+                    data.Highlight = nil
+                end
+            end
+        end
+    end
+
+    table.sort(eligible, function(a, b)
+        return a.Distance < b.Distance
+    end)
+    for index, entry in ipairs(eligible) do
+        local data = entry.Data
+        if index <= Config.DiggingMaxHighlights then
+            if not data.Highlight then
+                local highlight = Instance.new("Highlight")
+                highlight.Name = "HollowedDiggingESPOutline"
+                highlight.Adornee = entry.Digging
+                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                highlight.FillTransparency = 1
+                highlight.OutlineColor = Config.DiggingColor
+                highlight.OutlineTransparency = 0.2
+                highlight.Parent = entry.Digging
+                data.Highlight = highlight
+            end
+        elseif data.Highlight then
+            data.Highlight:Destroy()
+            data.Highlight = nil
+        end
+    end
+end
+
+function DiggingESP:GetTrackedCount()
+    local count = 0
+    for _ in pairs(self._tracked) do
+        count += 1
+    end
+    return count
+end
+
+function DiggingESP:Enable()
+    if self._enabled or self._destroyed then
+        return
+    end
+    self._enabled = true
+    self._elapsed = 0
+
+    self._connections:Give(Workspace.DescendantAdded:Connect(function(instance)
+        self:_onAdded(instance)
+    end))
+    self._connections:Give(Workspace.DescendantRemoving:Connect(function(instance)
+        self:_onRemoving(instance)
+    end))
+    for _, instance in ipairs(Workspace:GetDescendants()) do
+        if isDiggingSpot(instance) then
+            self:_add(instance)
+        end
+    end
+    self._connections:Give(RunService.RenderStepped:Connect(function(dt)
+        self._elapsed += dt
+        if self._elapsed >= Config.DiggingUpdateInterval then
+            self._elapsed = 0
+            self:_update()
+        end
+    end))
+    self:_update()
+end
+
+function DiggingESP:Disable()
+    if not self._enabled then
+        return
+    end
+    self._enabled = false
+    self._connections:Clean()
+    -- Every spot has its own AncestryChanged connection.
+    for spot in pairs(self._tracked) do
+        self:_remove(spot)
+    end
+end
+
+function DiggingESP:Cleanup()
+    self:Disable()
+    self._destroyed = true
+end
+
+return DiggingESP
 end)()
 
 local Fly = (function()
@@ -1439,10 +1736,14 @@ function MainWindow.new(manager, placeId)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         local featureNames = { Fly = "Regular Fly", FlyClassicStudio = "Classic Fly",
-            GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP" }
+            GroundedFlyExperimental = "Grounded Fly (client)", ChestESP = "Chest ESP",
+            DiggingESP = "Digging ESP" }
         self:_appendDebugLog((featureNames[id] or tostring(id)) ..
             (enabled and " enabled" or " disabled"))
-        if id == "ChestESP" then
+        if id == "DiggingESP" then
+            self:_drawDiggingToggle(enabled)
+            self:_refreshStatus()
+        elseif id == "ChestESP" then
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
         elseif id == "GroundedFlyExperimental" then
@@ -1489,6 +1790,7 @@ function MainWindow:_applyTheme()
     end
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
+    self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
     self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
     self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
@@ -1604,7 +1906,7 @@ end
 function MainWindow:_buildVisuals(page)
     local scheme = Config.Themes.Default
     self:_pageTitle(page, "Visuals", "World ESP and visual enhancements")
-    local panel = self:_panel(page, 76, 168)
+    local panel = self:_panel(page, 76, 259)
     local section = text(panel, "WORLD ESP", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 13)
     section.Size = UDim2.new(1, -32, 0, 22)
@@ -1669,7 +1971,65 @@ function MainWindow:_buildVisuals(page)
             self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
         end
     end))
+    -- Digging spots appear as DiggingPoint_<id> under InterestPoints.
+    -- This toggle is independent of Chest ESP.
+    local diggingRow = new("TextButton", {
+        Name = "DiggingESP_Toggle",
+        Position = UDim2.fromOffset(16, 151),
+        Size = UDim2.new(1, -32, 0, 43),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local diggingLabel = text(diggingRow, "Digging Spot ESP", 16, scheme.Text, "bold")
+    diggingLabel.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(diggingLabel, "TextColor3", "Text")
+    local diggingSwitch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, diggingRow)
+    rounded(diggingSwitch, 9)
+    self._diggingSwitch = diggingSwitch
+    local diggingDot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, diggingSwitch)
+    rounded(diggingDot, 7)
+    self._diggingSwitchDot = diggingDot
+
+    local diggingInfo = text(panel, "DiggingPoint_   •   2,000 studs   •   nearest 30 outlines",
+        11, scheme.Muted)
+    diggingInfo.Position = UDim2.fromOffset(17, 200)
+    diggingInfo.Size = UDim2.new(1, -34, 0, 38)
+    self:_bind(diggingInfo, "TextColor3", "Muted")
+    self._maid:Give(diggingRow.MouseButton1Click:Connect(function()
+        local desired = not self._manager:GetFeatureState("DiggingESP")
+        local ok, err = self._manager:SetFeatureState("DiggingESP", desired)
+        if ok then
+            self:Notify("Digging ESP " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Digging ESP error: " .. tostring(err))
+            self:_drawDiggingToggle(self._manager:GetFeatureState("DiggingESP"))
+        end
+    end))
     self:_drawChestToggle(false)
+    self:_drawDiggingToggle(false)
+end
+
+function MainWindow:_drawDiggingToggle(enabled)
+    if not self._diggingSwitch or not self._diggingSwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._diggingSwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._diggingSwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
 end
 
 function MainWindow:_drawChestToggle(enabled)
@@ -2767,10 +3127,11 @@ function MainWindow:_buildSettings(page)
     end)
     self:_actionButton(p2, 53, "Disable all features", function()
         local chestOk = self._manager:DisableFeature("ChestESP")
+        local diggingOk = self._manager:DisableFeature("DiggingESP")
         local flyOk = self._manager:DisableFeature("Fly")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
         local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
-        if chestOk and flyOk and classicOk and groundedOk then
+        if chestOk and diggingOk and flyOk and classicOk and groundedOk then
             self:Notify("All features disabled")
         end
     end)
@@ -2901,6 +3262,8 @@ local PLACE_FEATURES = {
         -- Only require game-specific features after the PlaceId is validated.
         -- ChestESP provided by bundle
         manager:RegisterFeature("ChestESP", ChestESP.new())
+        -- DiggingESP provided by bundle
+        manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- Fly provided by bundle
         manager:RegisterFeature("Fly", Fly.new())
         -- FlyClassicStudio provided by bundle
