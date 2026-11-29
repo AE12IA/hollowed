@@ -27,6 +27,7 @@ function Fly.new()
         _humanoid = nil,
         _attachment = nil,
         _velocity = nil,
+        _orientation = nil,
         _beforePlatformStand = nil,
         _beforeAutoRotate = nil,
         _smoothedVelocity = Vector3.zero,
@@ -49,6 +50,10 @@ end
 function Fly:_detach()
     self._rigMaid:Clean()
     self._rigMaid = Maid.new()
+    if self._orientation then
+        self._orientation:Destroy()
+        self._orientation = nil
+    end
     if self._velocity then
         self._velocity:Destroy()
         self._velocity = nil
@@ -115,8 +120,22 @@ function Fly:_attach()
     velocity.ForceLimitsEnabled = false
     velocity.Parent = root
 
+    -- LinearVelocity does not constrain pitch/roll/yaw. A dedicated orientation
+    -- controller keeps the rig upright while PlatformStand disables humanoid rotation.
+    local orientation = Instance.new("AlignOrientation")
+    orientation.Name = "HydroxideFlyOrientation"
+    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+    orientation.Attachment0 = attachment
+    orientation.MaxTorque = math.huge
+    orientation.Responsiveness = 20
+    orientation.RigidityEnabled = false
+    orientation.ReactionTorqueEnabled = false
+    orientation.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, -1), UP)
+    orientation.Parent = root
+
     self._attachment = attachment
     self._velocity = velocity
+    self._orientation = orientation
     humanoid.AutoRotate = false
     humanoid.PlatformStand = true
 
@@ -169,6 +188,14 @@ function Fly:_update(dt)
     end
 
     local camera = Workspace.CurrentCamera
+    -- Hold a level upright pose; only horizontal camera heading changes yaw.
+    -- When the camera points straight up/down, retain the previous yaw.
+    if camera and self._orientation then
+        local flatHeading = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+        if flatHeading.Magnitude > EPSILON then
+            self._orientation.CFrame = CFrame.lookAt(Vector3.zero, flatHeading.Unit, UP)
+        end
+    end
     local desired = Vector3.zero
     if camera and not UserInputService:GetFocusedTextBox() then
         local cf = camera.CFrame
