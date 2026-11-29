@@ -88,7 +88,7 @@ function ChestESP:_attach(chest)
     end
 
     local gui = Instance.new("BillboardGui")
-    gui.Name = "HydroxideChestESP"
+    gui.Name = "HollowedChestESP"
     gui.AlwaysOnTop = true
     gui.Adornee = part
     gui.Size = UDim2.fromOffset(112, 42)
@@ -217,7 +217,7 @@ function ChestESP:_update()
         if index <= Config.ChestMaxHighlights then
             if not data.Highlight then
                 local highlight = Instance.new("Highlight")
-                highlight.Name = "HydroxideChestESPOutline"
+                highlight.Name = "HollowedChestESPOutline"
                 highlight.Adornee = entry.Chest
                 highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 highlight.FillTransparency = 1
