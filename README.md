@@ -144,3 +144,20 @@ To set up **your own Roblox experience**:
 **Telemetry:** The existing Diagnostics page still records local Humanoid state, FloorMaterial, velocity and categorized large jumps. With Grounded mode active it additionally shows the difference between a recent server root-position snapshot and the client position at receipt. This **is not a time-synchronized measurement**; latency contributes to the difference. Compare tests at the same speed, place, duration, and approximate latency. Server snapshots are only available from the installed authorized server.
 
 The server-side script is **not part** of `standalone/hydroxide.lua`. Merely executing the GitHub loader in an unrelated live game cannot install, authorize or run server-owned platforms.
+
+## CI/CD: build and publish a dedicated Grounded Fly test place
+
+A manual GitHub Actions workflow lives in [`.github/workflows/publish-grounded-test.yml`](.github/workflows/publish-grounded-test.yml). It builds `default.project.json` using Rojo 7.7.1 into a complete `.rbxlx` place artifact. **The build-only path is the default and needs no Roblox credentials.** No deployment occurs on push.
+
+To publish without opening Studio each time:
+
+1. Create a **dedicated, empty Roblox test place** that your account has permission to publish to. This Rojo project is **not the original game's full world**: publishing it will replace the target place's entire content with the minimal test place. Never point it at production.
+2. In GitHub repository **Settings → Environments**, create an environment named `roblox-test`. Require approval if desired, and restrict it to the main branch. Set environment variables `HOLLOWED_TEST_UNIVERSE_ID` and `HOLLOWED_TEST_PLACE_ID` to the numeric IDs of your **dedicated test experience**. The test PlaceId must **not** be `77356854247251`; the workflow explicitly refuses that ID.
+3. Create an authorized Roblox Open Cloud API key for the destination experience, with Place Management write access (`universe-places:write` for the chosen v1 publishing endpoint). Store it as the `ROBLOX_OPEN_CLOUD_API_KEY` **environment secret** in the `roblox-test` environment. Do **not** commit the credential.
+4. Configure `ALLOWED_USER_IDS` in `Studio/ServerScriptService/HollowedGroundedFly.server.lua` with the numeric UserId of authorized live testers. It is intentionally empty by default; automatic authorization is Studio-only.
+5. For a different test PlaceId, add it to `AdditionalTestPlaceIds` in `Studio/ReplicatedStorage/HYDROXIDE/Config.lua` before building. Use the embedded `StarterPlayerScripts` bootstrap in the test place, rather than expecting the standalone loader to install server code.
+6. In GitHub **Actions → Build and publish authorized Grounded Fly test place → Run workflow**, first leave `publish` unchecked to verify and download the build artifact. Once the artifact is verified, rerun with `publish` checked and enter the exact confirmation `PUBLISH_MINIMAL_TEST_PLACE`.
+
+This workflow publishes using Roblox's `POST /universes/v1/{universeId}/places/{placeId}/versions?versionType=Published` endpoint. A valid API key **does not** grant extra Roblox ownership or developer permissions. Errors and missing permission stop deployment. The GitHub workflow does not modify any existing Regular Fly or Classic Fly controller.
+
+**Important:** This repository has no production map/terrain/assets source. Do not use this minimal Rojo build to publish over an existing production place or a populated testing place you need to preserve. To preserve an existing place, source-control the complete place before building/publishing it.
