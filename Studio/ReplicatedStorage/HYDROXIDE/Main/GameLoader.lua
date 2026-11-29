@@ -12,6 +12,8 @@ local PLACE_FEATURES = {
         -- Only require game-specific features after the PlaceId is validated.
         local ChestESP = require(script.Parent.Parent.Features.ChestESP)
         manager:RegisterFeature("ChestESP", ChestESP.new())
+        local DiggingESP = require(script.Parent.Parent.Features.DiggingESP)
+        manager:RegisterFeature("DiggingESP", DiggingESP.new())
         local Fly = require(script.Parent.Parent.Features.Fly)
         manager:RegisterFeature("Fly", Fly.new())
         local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
