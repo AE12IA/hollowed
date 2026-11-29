@@ -2,7 +2,26 @@
 
 A new, connected **Roblox Studio-compatible** HYDROXIDE-style client UI for **PlaceId `77356854247251`**.
 
-This repository contains **new application code**, not a working copy of the old executor-oriented HYDROXIDE client. It borrows the original visual patterns (dark panel, Code typography, sidebar tabs, accent palette, 32x18 animated switch), without loading the old exploit/remote loader or requiring `getgenv`, `game:HttpGet`, or `loadstring`.
+This repository contains **new application code**, not a working copy of the old executor-oriented HYDROXIDE client. It borrows the original visual patterns (dark panel, Code typography, sidebar tabs, accent palette, 32x18 animated switch), without loading the old exploit code. The Studio version uses ordinary ModuleScripts; the optional standalone loader uses `game:HttpGet` and `loadstring`.
+
+## Quick start: standalone loadstring loader
+
+For a compatible client-side Luau execution environment that provides `loadstring` and `game:HttpGet`, launch the entire integrated application with:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
+```
+
+This loads `standalone/hydroxide.lua`, which bundles **the same FeatureManager, GameLoader, GUI and ChestESP source modules** from this repository into one executable chunk. The bundled modules do **not** call `require(script.Parent...)`. The Visuals → Chest ESP switch is connected to the single authoritative feature manager.
+
+- Runs **only when `game.PlaceId == 77356854247251`**. Check PlaceId, not GameId/universe ID.
+- Displays HYDROXIDE's Home, Visuals and Settings UI, with Chest ESP **OFF** initially.
+- **RightControl** toggles the interface by default; the Settings tab can change this key.
+- Re-running the loader cleans up the prior standalone session before opening another.
+- Requires a client environment supporting remote Luau execution. Roblox Studio's normal LocalScripts do **not** allow `loadstring` as a standard client workflow; use the **Studio installation instructions** below for Studio.
+- **Not runtime tested:** the loader, GUI and ESP are source-verified but still require a test in the target experience. Only use in environments you have permission to modify or run client code in.
+
+Files: [loader.lua](loader.lua) and [standalone/hydroxide.lua](standalone/hydroxide.lua).
 
 ## Getting started
 
@@ -22,7 +41,7 @@ This repository contains **new application code**, not a working copy of the old
 
 **Important:** `game.PlaceId` is *not* `game.GameId` (which identifies a universe). The loader checks **PlaceId** exactly, as requested. For a test place that you own, temporarily change `Config.TargetPlaceId` to that place ID and restore it for production.
 
-A GitHub `/blob/` URL returns HTML, not code. Even a raw `.lua` URL is **not** a valid substitute for this package's Roblox `ModuleScript` instances: the relative `require(script.Parent...)` references depend on the Explorer hierarchy.
+A GitHub `/blob/` URL returns HTML, not code. Studio ModuleScripts depend on the Explorer hierarchy, but the separate `standalone/hydroxide.lua` bundle has those modules compiled together so the `loader.lua` entry point can run without the Studio hierarchy.
 
 ## Runtime architecture
 
