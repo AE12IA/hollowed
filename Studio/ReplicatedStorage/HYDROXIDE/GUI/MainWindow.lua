@@ -608,7 +608,7 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
-    -- Requires an actual server-created authorization endpoint.
+    -- Local-only support contact experiment; no server authorization claimed.
     local groundedAvailable = self._manager:HasFeature("GroundedFlyExperimental")
     local groundedRow = new("TextButton", {
         Name = "GroundedFlyExperimental_Toggle",
@@ -619,7 +619,7 @@ function MainWindow:_buildMovement(page)
         AutoButtonColor = false,
     }, panel)
     local groundedLabel = text(groundedRow,
-        groundedAvailable and "Grounded Fly Experimental" or "Grounded Fly (server required)",
+        groundedAvailable and "Grounded Fly Experimental (Client)" or "Grounded Fly (unavailable)",
         14, groundedAvailable and scheme.Text or scheme.Muted, "bold")
     groundedLabel.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(groundedLabel, "TextColor3", groundedAvailable and "Text" or "Muted")
@@ -637,7 +637,7 @@ function MainWindow:_buildMovement(page)
     self._groundedFlySwitchDot = gd
     self._maid:Give(groundedRow.MouseButton1Click:Connect(function()
         if not groundedAvailable then
-            self:Notify("Install/authorize the Grounded Fly server component")
+            self:Notify("Local support controller unavailable")
             return
         end
         local desired = not self._manager:GetFeatureState("GroundedFlyExperimental")
@@ -649,7 +649,7 @@ function MainWindow:_buildMovement(page)
         end
         local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", desired)
         if ok then
-            self:Notify("Grounded Fly " .. (desired and "authorized" or "disabled"))
+            self:Notify("Local support " .. (desired and "active (client only)" or "disabled"))
         else
             self:Notify("Grounded Fly error: " .. tostring(err))
             self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
@@ -657,6 +657,7 @@ function MainWindow:_buildMovement(page)
     end))
 
     local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
+    self._flySpeedTitle = speedTitle
     speedTitle.Position = UDim2.fromOffset(17, 169)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
@@ -732,7 +733,7 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: move  •  Space: up  •  Shift: Classic/Grounded down", 11, scheme.Muted)
+    local controls = text(panel, "WASD: normal walk  •  Local support does not grant server flight", 11, scheme.Muted)
     controls.Position = UDim2.fromOffset(17, 225)
     controls.Size = UDim2.new(1, -34, 0, 30)
     self:_bind(controls, "TextColor3", "Muted")
@@ -743,7 +744,7 @@ function MainWindow:_buildMovement(page)
     self._groundedOffsetLabel = offsetLabel
     local function offsetBy(delta)
         if not groundedAvailable then
-            self:Notify("Grounded server required")
+            self:Notify("Local support controller unavailable")
             return
         end
         local value = math.clamp((self._manager:GetFeatureOffset("GroundedFlyExperimental") or 0) + delta, -1.5, 1.5)
@@ -809,6 +810,10 @@ function MainWindow:_drawFlySpeed()
     local speed = (self._manager:GetFeatureState("GroundedFlyExperimental")
         and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
         or self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+    if self._flySpeedTitle then
+        self._flySpeedTitle.Text = self._manager:GetFeatureState("GroundedFlyExperimental")
+            and "Support follow speed" or "Fly Speed"
+    end
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
     end
@@ -857,7 +862,7 @@ function MainWindow:_buildDiagnostics(page)
         { "Time in air", "air" },
         { "Large position jumps", "jumps" },
         { "Fly safety", "safety" },
-        { "Server snapshot delta", "serverGap" },
+        { "Grounded support test", "serverGap" },
     }
     for i, row in ipairs(rows) do
         local y = 9 + (i - 1) * 19
@@ -949,7 +954,7 @@ function MainWindow:_sampleDiagnostics(dt)
                     displacement, elapsed, floor, state, tostring(root.Anchored),
                     self._manager:GetFeatureState("Fly") and "Regular"
                         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
-            or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))))
+            or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Local" or "OFF"))))
                 local flying = self._manager:GetFeatureState("Fly")
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
@@ -1015,11 +1020,10 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticJumpCount, self._diagnosticGroundJumps, self._diagnosticAirJumps)
     values.safety.Text = self._flySafetyMessage
     if self._manager:GetFeatureState("GroundedFlyExperimental") then
-        local gap, serverState = self._manager:GetFeatureTelemetry("GroundedFlyExperimental")
-        values.serverGap.Text = gap and string.format("%.1f studs (unsynced)", gap)
-            or (serverState or "Waiting for server")
+        local _, localState = self._manager:GetFeatureTelemetry("GroundedFlyExperimental")
+        values.serverGap.Text = localState or "Local support active"
     else
-        values.serverGap.Text = "N/A (server test only)"
+        values.serverGap.Text = "OFF (client only)"
     end
 end
 
