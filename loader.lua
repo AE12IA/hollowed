@@ -3,7 +3,9 @@
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
 -- The full HOLLOWED GUI and ESP are bundled in standalone/hydroxide.lua.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+local BUILD = "Player-NoFall-20261129-v2"
+local RUNTIME_COMMIT = "2a77c1e394cd616b5132aaac76e66c84157d0870"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/" .. RUNTIME_COMMIT .. "/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -17,9 +19,9 @@ if game.PlaceId ~= EXPECTED_PLACE_ID then
     return
 end
 
-print("[HOLLOWED] Downloading client...")
+print("[HOLLOWED] Downloading client build " .. BUILD)
 local downloadOk, source = pcall(function()
-    return game:HttpGet(RUNTIME_URL .. "?nocache=" .. tostring(os.time()), true)
+    return game:HttpGet(RUNTIME_URL .. "?nocache=" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999)), true)
 end)
 
 if not downloadOk or type(source) ~= "string" or #source < 1000 then
