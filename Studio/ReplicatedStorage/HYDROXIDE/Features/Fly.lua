@@ -1,5 +1,5 @@
 --!strict
--- HYDROXIDE Fly: local, camera-relative client flight.
+-- HOLLOWED Fly: local, camera-relative client flight.
 -- Game creator should implement server validation/permission policy for multiplayer.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -107,11 +107,11 @@ function Fly:_attach()
     self._beforeAutoRotate = humanoid.AutoRotate
 
     local attachment = Instance.new("Attachment")
-    attachment.Name = "HydroxideFlyAttachment"
+    attachment.Name = "HollowedFlyAttachment"
     attachment.Parent = root
 
     local velocity = Instance.new("LinearVelocity")
-    velocity.Name = "HydroxideFlyLinearVelocity"
+    velocity.Name = "HollowedFlyLinearVelocity"
     velocity.Attachment0 = attachment
     velocity.RelativeTo = Enum.ActuatorRelativeTo.World
     velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
@@ -123,7 +123,7 @@ function Fly:_attach()
     -- LinearVelocity does not constrain pitch/roll/yaw. A dedicated orientation
     -- controller keeps the rig upright while PlatformStand disables humanoid rotation.
     local orientation = Instance.new("AlignOrientation")
-    orientation.Name = "HydroxideFlyOrientation"
+    orientation.Name = "HollowedFlyOrientation"
     orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
     orientation.Attachment0 = attachment
     orientation.MaxTorque = math.huge
