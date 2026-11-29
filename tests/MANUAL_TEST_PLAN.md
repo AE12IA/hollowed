@@ -125,3 +125,13 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 89. Trigger an abnormal client position displacement; ensure the current reference's jump count rises and its event includes duration and local floor/state.
 90. Press Copy Diagnostics; verify both completed reference summaries and original diagnostic measurements appear. Manual labels do not imply ability activation or server acceptance.
 91. No live Roblox client test or verified Skywalker-server telemetry has been performed by the assistant.
+
+## Digging Spot ESP (not executed in live Roblox)
+
+92. Under Visuals, confirm the new Digging Spot ESP switch is independent of Chest ESP; both may be enabled simultaneously.
+93. Verify visible `DiggingPoint_...` Model/BasePart objects under Workspace/InterestPoints have mint-green distance labels and up to 30 nearest outlines within 2,000 studs.
+94. Verify non-digging scripts such as `DiggingPointInteraction` are NOT highlighted solely because of their name; missing models/parts are handled without errors.
+95. Walk between areas with streaming enabled; objects entering/leaving the client Workspace appear/disappear without duplicate markers.
+96. Disable Digging Spot ESP, respawn and unload HOLLOWED; confirm all its local BillboardGuis/Highlights and connections are removed.
+97. Confirm Chest ESP's gold labels, its 30-outline cap, and all three flight controllers continue unchanged.
+98. No runtime test has been performed by the assistant; static integration checks only.
