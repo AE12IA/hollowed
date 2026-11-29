@@ -45,6 +45,25 @@ function FeatureManager:SetFeatureSpeed(id, speed)
     return ok, ok and nil or tostring(err)
 end
 
+-- Optional controller parameter for server-authorized experiments.
+function FeatureManager:GetFeatureOffset(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetOffset) == "function" then
+        return feature:GetOffset()
+    end
+    return nil
+end
+
+function FeatureManager:SetFeatureOffset(id, offset)
+    if self._closed then return false, "Feature manager is closed" end
+    local feature = self._features[id]
+    if not feature or type(feature.SetOffset) ~= "function" then
+        return false, "Feature does not support offset: " .. tostring(id)
+    end
+    local ok, err = pcall(function() feature:SetOffset(offset) end)
+    return ok, ok and nil or tostring(err)
+end
+
 function FeatureManager:HasFeature(id)
     return self._features[id] ~= nil
 end
