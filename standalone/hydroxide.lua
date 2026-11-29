@@ -779,6 +779,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local MarketplaceService = game:GetService("MarketplaceService")
+local RunService = game:GetService("RunService")
 
 -- imported from the bundled local module scope
 -- imported from the bundled local module scope
@@ -838,6 +839,12 @@ function MainWindow.new(manager, placeId)
         _minimized = false,
         _closed = false,
         _status = "Initializing",
+        _diagnosticElapsed = 0,
+        _diagnosticAirTime = 0,
+        _diagnosticLastPosition = nil,
+        _diagnosticLastCharacter = nil,
+        _diagnosticLastSample = nil,
+        _diagnosticJumpCount = 0,
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -965,11 +972,11 @@ function MainWindow.new(manager, placeId)
         ClipsDescendants = true,
     }, contentPanel)
 
-    local pages = { "Home", "Visuals", "Movement", "Settings" }
+    local pages = { "Home", "Visuals", "Movement", "Diagnostics", "Settings" }
     for i, name in ipairs(pages) do
         local nav = new("TextButton", {
             Name = "Nav_" .. name,
-            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or name == "Movement" and "➤   " or "⚙   ") .. name,
+            Text = (name == "Home" and "⌂   " or name == "Visuals" and "◇   " or name == "Movement" and "➤   " or name == "Diagnostics" and "◷   " or "⚙   ") .. name,
             Font = Enum.Font.Code,
             TextSize = 16,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -998,6 +1005,7 @@ function MainWindow.new(manager, placeId)
     self:_buildHome(self._pages.Home, placeId)
     self:_buildVisuals(self._pages.Visuals)
     self:_buildMovement(self._pages.Movement)
+    self:_buildDiagnostics(self._pages.Diagnostics)
     self:_buildSettings(self._pages.Settings)
     self:_makeDraggable(window, header)
 
@@ -1011,6 +1019,9 @@ function MainWindow.new(manager, placeId)
         if input.KeyCode == self._keybind then
             self:SetVisible(self._hidden)
         end
+    end))
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        self:_sampleDiagnostics(dt)
     end))
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         if id == "ChestESP" then
@@ -1122,7 +1133,7 @@ function MainWindow:_buildHome(page, placeId)
     local scheme = Config.Themes.Default
     self:_pageTitle(page, "Home", "Your connected HOLLOWED control center")
     local hero = self:_panel(page, 76, 110)
-    local wordmark = text(hero, "H Y D R O X I D E", 24, scheme.Accent, "bold")
+    local wordmark = text(hero, "H O L L O W E D", 24, scheme.Accent, "bold")
     wordmark.Position = UDim2.fromOffset(18, 16)
     wordmark.Size = UDim2.new(1, -36, 0, 33)
     self:_bind(wordmark, "TextColor3", "Accent")
@@ -1388,6 +1399,120 @@ function MainWindow:_actionButton(parent, y, caption, click)
     self:_bind(button, "BackgroundColor3", "Elevated")
     self._maid:Give(button.MouseButton1Click:Connect(click))
     return button
+end
+
+function MainWindow:_buildDiagnostics(page)
+    self:_pageTitle(page, "Diagnostics", "Live Fly telemetry - no F9 required")
+    local scheme = Config.Themes.Default
+    local panel = self:_panel(page, 76, 234)
+    self._diagnosticValues = {}
+    local rows = {
+        { "Fly enabled", "fly" },
+        { "Selected speed", "speed" },
+        { "Character", "character" },
+        { "Root present", "root" },
+        { "Flight objects", "objects" },
+        { "Position (XYZ)", "position" },
+        { "Velocity (XYZ)", "velocity" },
+        { "Rotation (XYZ)", "rotation" },
+        { "Humanoid", "humanoid" },
+        { "Time in air", "air" },
+        { "Large position jumps", "jumps" },
+    }
+    for i, row in ipairs(rows) do
+        local y = 9 + (i - 1) * 20
+        local left = text(panel, row[1], 12, scheme.Muted)
+        left.Position = UDim2.fromOffset(15, y)
+        left.Size = UDim2.new(0.38, -15, 0, 19)
+        self:_bind(left, "TextColor3", "Muted")
+        local right = text(panel, "--", 12, scheme.Text, "bold")
+        right.Position = UDim2.new(0.38, 0, 0, y)
+        right.Size = UDim2.new(0.62, -16, 0, 19)
+        right.TextXAlignment = Enum.TextXAlignment.Right
+        right.TextTruncate = Enum.TextTruncate.AtEnd
+        self:_bind(right, "TextColor3", "Text")
+        self._diagnosticValues[row[2]] = right
+    end
+
+    local note = self:_panel(page, 316, 54)
+    local description = text(note,
+        "Read-only client observations. Jumps do not prove server correction or anti-cheat.",
+        12, scheme.Muted)
+    description.Position = UDim2.fromOffset(15, 5)
+    description.Size = UDim2.new(1, -30, 1, -10)
+    self:_bind(description, "TextColor3", "Muted")
+end
+
+local function diagnosticVector(vector)
+    return string.format("%.1f, %.1f, %.1f", vector.X, vector.Y, vector.Z)
+end
+
+function MainWindow:_sampleDiagnostics(dt)
+    -- Low-overhead, read-only client telemetry; no physics or character writes.
+    if self._closed then return end
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local now = os.clock()
+    if character ~= self._diagnosticLastCharacter then
+        self._diagnosticLastCharacter = character
+        self._diagnosticLastPosition = nil
+        self._diagnosticLastSample = nil
+        self._diagnosticAirTime = 0
+        self._diagnosticJumpCount = 0
+    end
+    if humanoid and humanoid.FloorMaterial == Enum.Material.Air then
+        self._diagnosticAirTime += math.max(0, math.min(dt, 0.5))
+    else
+        self._diagnosticAirTime = 0
+    end
+    self._diagnosticElapsed += dt
+    if self._diagnosticElapsed < 0.25 then return end
+    self._diagnosticElapsed = 0
+
+    if root and root:IsA("BasePart") then
+        if self._diagnosticLastPosition and self._diagnosticLastSample then
+            local elapsed = math.max(now - self._diagnosticLastSample, 0.001)
+            local displacement = (root.Position - self._diagnosticLastPosition).Magnitude
+            local selectedSpeed = self._manager:GetFeatureSpeed("Fly") or 0
+            -- Count anomalously large position changes; cannot identify their cause.
+            if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
+                self._diagnosticJumpCount += 1
+            end
+        end
+        self._diagnosticLastPosition = root.Position
+        self._diagnosticLastSample = now
+    else
+        self._diagnosticLastPosition = nil
+        self._diagnosticLastSample = nil
+    end
+    if not self._diagnosticValues then return end
+
+    local values = self._diagnosticValues
+    values.fly.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
+    values.speed.Text = tostring(self._manager:GetFeatureSpeed("Fly") or "--")
+    values.character.Text = character and character:GetFullName() or "Not found"
+    values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
+    if root and root:IsA("BasePart") then
+        local attachment = root:FindFirstChild("HollowedFlyAttachment")
+        local velocity = root:FindFirstChild("HollowedFlyLinearVelocity")
+        local orientation = root:FindFirstChild("HollowedFlyOrientation")
+        values.objects.Text = string.format("Attachment %s / Velocity %s / Orient %s",
+            attachment and "Y" or "N", velocity and "Y" or "N", orientation and "Y" or "N")
+        values.position.Text = diagnosticVector(root.Position)
+        values.velocity.Text = diagnosticVector(root.AssemblyLinearVelocity)
+        values.rotation.Text = diagnosticVector(root.Orientation)
+    else
+        values.objects.Text = "No HumanoidRootPart"
+        values.position.Text = "--"
+        values.velocity.Text = "--"
+        values.rotation.Text = "--"
+    end
+    values.humanoid.Text = humanoid and
+        (humanoid:GetState().Name .. " / PlatformStand " .. tostring(humanoid.PlatformStand)) or "Not found"
+    values.air.Text = string.format("%.1f seconds (client)", self._diagnosticAirTime)
+    values.jumps.Text = tostring(self._diagnosticJumpCount) .. " (unverified)"
 end
 
 function MainWindow:_buildSettings(page)
