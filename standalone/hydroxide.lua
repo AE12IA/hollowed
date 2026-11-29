@@ -1035,6 +1035,9 @@ function MainWindow.new(manager, placeId)
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
+        elseif id == "FlyClassicStudio" then
+            self:_drawClassicFlyToggle(enabled)
+            self:_refreshStatus()
         elseif id == "Fly" then
             self._recentFlyJumps = {}
             self._diagnosticLastPosition = nil
@@ -1072,6 +1075,7 @@ function MainWindow:_applyTheme()
     self:_refreshNavigation()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
     self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
+    self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
 end
 
 function MainWindow:SetTheme(themeName)
@@ -1251,7 +1255,7 @@ end
 function MainWindow:_buildMovement(page)
     local scheme = Config.Themes.Default
     self:_pageTitle(page, "Movement", "Camera-relative flight controls")
-    local panel = self:_panel(page, 76, 222)
+    local panel = self:_panel(page, 76, 252)
 
     local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 12)
@@ -1290,6 +1294,13 @@ function MainWindow:_buildMovement(page)
 
     self._maid:Give(row.MouseButton1Click:Connect(function()
         local desired = not self._manager:GetFeatureState("Fly")
+        if desired and self._manager:HasFeature("FlyClassicStudio") then
+            local stopped, reason = self._manager:SetFeatureState("FlyClassicStudio", false)
+            if not stopped then
+                self:Notify("Could not stop Classic Fly: " .. tostring(reason))
+                return
+            end
+        end
         local ok, err = self._manager:SetFeatureState("Fly", desired)
         if ok then
             self:Notify("Fly " .. (desired and "enabled" or "disabled"))
@@ -1299,20 +1310,74 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
+    -- Two flight controls share the existing Movement panel.
+    -- The comparison controller is intentionally restricted to Roblox Studio.
+    local studioAvailable = RunService:IsStudio() and self._manager:HasFeature("FlyClassicStudio")
+    local classicRow = new("TextButton", {
+        Name = "FlyClassicStudio_Toggle",
+        Position = UDim2.fromOffset(16, 85),
+        Size = UDim2.new(1, -32, 0, 37),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local classicLabel = text(classicRow,
+        studioAvailable and "Classic Fly (Studio)" or "Classic Fly (Studio only)",
+        15, studioAvailable and scheme.Text or scheme.Muted, "bold")
+    classicLabel.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(classicLabel, "TextColor3", studioAvailable and "Text" or "Muted")
+    local classicSwitch = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4),
+        Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated,
+        BorderSizePixel = 0,
+    }, classicRow)
+    rounded(classicSwitch, 9)
+    self._classicFlySwitch = classicSwitch
+    local classicDot = new("Frame", {
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text,
+        BorderSizePixel = 0,
+    }, classicSwitch)
+    rounded(classicDot, 7)
+    self._classicFlySwitchDot = classicDot
+    self._maid:Give(classicRow.MouseButton1Click:Connect(function()
+        if not studioAvailable then
+            self:Notify("Classic Fly is available in Roblox Studio only")
+            return
+        end
+        local desired = not self._manager:GetFeatureState("FlyClassicStudio")
+        if desired then
+            local stopped, reason = self._manager:SetFeatureState("Fly", false)
+            if not stopped then
+                self:Notify("Could not stop current Fly: " .. tostring(reason))
+                return
+            end
+        end
+        local ok, err = self._manager:SetFeatureState("FlyClassicStudio", desired)
+        if ok then
+            self:Notify("Classic Fly " .. (desired and "enabled" or "disabled"))
+        else
+            self:Notify("Classic Fly error: " .. tostring(err))
+            self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
+        end
+    end))
+
     local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
-    speedTitle.Position = UDim2.fromOffset(17, 91)
+    speedTitle.Position = UDim2.fromOffset(17, 131)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
     local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
     speedLabel.TextXAlignment = Enum.TextXAlignment.Right
-    speedLabel.Position = UDim2.new(1, -78, 0, 91)
+    speedLabel.Position = UDim2.new(1, -78, 0, 131)
     speedLabel.Size = UDim2.fromOffset(60, 26)
     self:_bind(speedLabel, "TextColor3", "Accent")
     self._flySpeedLabel = speedLabel
 
     local track = new("Frame", {
         Name = "FlySpeedSlider",
-        Position = UDim2.fromOffset(19, 129),
+        Position = UDim2.fromOffset(19, 169),
         Size = UDim2.new(1, -38, 0, 7),
         BackgroundColor3 = scheme.Elevated,
         BorderSizePixel = 0,
@@ -1345,6 +1410,9 @@ function MainWindow:_buildMovement(page)
         local fraction = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
         local speed = math.floor(Config.FlyMinSpeed + fraction * (Config.FlyMaxSpeed - Config.FlyMinSpeed) + 0.5)
         local ok, err = self._manager:SetFeatureSpeed("Fly", speed)
+        if ok and studioAvailable then
+            ok, err = self._manager:SetFeatureSpeed("FlyClassicStudio", speed)
+        end
         if ok then
             self:_drawFlySpeed()
         else
@@ -1370,10 +1438,11 @@ function MainWindow:_buildMovement(page)
         end
     end))
     local controls = text(panel, "WASD: Move    Space: Up    Left Ctrl: Down", 12, scheme.Muted)
-    controls.Position = UDim2.fromOffset(17, 158)
+    controls.Position = UDim2.fromOffset(17, 194)
     controls.Size = UDim2.new(1, -34, 0, 42)
     self:_bind(controls, "TextColor3", "Muted")
     self:_drawFlyToggle(false)
+    self:_drawClassicFlyToggle(false)
     self:_drawFlySpeed()
 end
 
@@ -1384,6 +1453,18 @@ function MainWindow:_drawFlyToggle(enabled)
         BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
     }):Play()
     TweenService:Create(self._flySwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
+end
+
+function MainWindow:_drawClassicFlyToggle(enabled)
+    if not self._classicFlySwitch or not self._classicFlySwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._classicFlySwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._classicFlySwitchDot, SWITCH_TWEEN, {
         Position = UDim2.fromOffset(enabled and 16 or 2, 2),
         BackgroundColor3 = enabled and scheme.Background or scheme.Text,
     }):Play()
@@ -1585,7 +1666,8 @@ function MainWindow:_buildSettings(page)
     self:_actionButton(p2, 53, "Disable all features", function()
         local chestOk = self._manager:DisableFeature("ChestESP")
         local flyOk = self._manager:DisableFeature("Fly")
-        if chestOk and flyOk then
+        local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
+        if chestOk and flyOk and classicOk then
             self:Notify("All features disabled")
         end
     end)
