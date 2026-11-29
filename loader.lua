@@ -4,7 +4,7 @@
 -- The full HOLLOWED GUI and ESP are bundled in standalone/hydroxide.lua.
 local EXPECTED_PLACE_ID = 77356854247251
 local BUILD = "IngredientFolders-20261129-v1"
-local RUNTIME_COMMIT = "13494c96be98afe27fb24cb8317678c29889196a"
+local RUNTIME_COMMIT = "900031f0e15003f5b0e0fc5ec1d7afa90a8c6467"
 local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/" .. RUNTIME_COMMIT .. "/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then
