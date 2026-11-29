@@ -145,3 +145,14 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 103. Enable again, respawn, and verify old visuals and connections are removed; check fresh visual attachment once both modes are explicitly enabled again.
 104. Use Disable All and close HOLLOWED; verify no leftover cosmetic BillboardGuis or connections. Chest ESP, Digging Spot ESP, Grounded Fly and the existing diagnostics remain unaffected.
 105. No Roblox runtime or visibility test has been executed by the assistant; static integration checks only.
+
+## WalkSpeed primary Movement replacement (not executed)
+
+106. Reload standalone loader and open Movement. Verify primary row is **WalkSpeed**, not Regular Fly; Classic Fly and Grounded Fly toggles still appear.
+107. Enable WalkSpeed with default target 16, inspect local Humanoid.WalkSpeed; move normally on ground and confirm camera/standard controls work.
+108. Use speed slider to select other values within 0-145. Verify local Humanoid.WalkSpeed updates, diagnostics identify WalkSpeed instead of Regular Fly, and the GUI displays the correct active value.
+109. Disable WalkSpeed and confirm the pre-enable Humanoid.WalkSpeed is restored. Repeat across character respawns and unload; no old Humanoid stays modified.
+110. Enable Classic Fly after WalkSpeed. Verify WalkSpeed switches off first; Classic Fly still uses RenderStepped and direct root velocity and the shared slider updates its speed. Check that Wings Visuals continues to require Classic Fly.
+111. Switch to Grounded Fly Experimental; verify it is separate and no two movement controllers remain enabled simultaneously.
+112. Verify client-side speed changes do not claim server authorization. If the game restores speed or rejects movement, report that behavior instead of forging game-specific buffs.
+113. Verify Chest ESP, Digging Spot ESP, diagnostics, Skywalker comparison tools and settings remain available. No live Roblox or visual run has been performed by the assistant.
