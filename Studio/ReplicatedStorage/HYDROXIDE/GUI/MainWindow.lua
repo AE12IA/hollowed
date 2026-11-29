@@ -1197,6 +1197,103 @@ function MainWindow:_activeControllerName()
     return "OFF"
 end
 
+function MainWindow:_comparisonSummary(sample)
+    if not sample then return "no sample" end
+    return string.format("%.1fs, airborne %.1fs (max %.1fs), jumps %d, anchored %d/%d",
+        sample.Duration, sample.Airborne, sample.MaxAirStreak,
+        sample.Jumps, sample.AnchoredSamples, sample.Samples)
+end
+
+function MainWindow:_drawComparison()
+    if not self._comparisonLabel then return end
+    local active = self._comparisonActive
+    local sky = self._comparisonResults.Skywalker
+    local classic = self._comparisonResults.Classic
+    local status = active and ("Recording " .. active.Label .. " (manual reference)")
+        or "Idle (Skywalker activation not controlled by HOLLOWED)"
+    self._comparisonLabel.Text = status .. "\n" ..
+        "Skywalker: " .. self:_comparisonSummary(sky) .. "\n" ..
+        "Classic: " .. self:_comparisonSummary(classic)
+end
+
+function MainWindow:_startFlightComparison(label)
+    if self._comparisonActive then
+        self:_finishFlightComparison("switched reference")
+    end
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root or not root:IsA("BasePart") then
+        self:Notify("Cannot sample: character components missing")
+        return
+    end
+    self._comparisonActive = {
+        Label = label, Started = os.clock(), Character = character,
+        Duration = 0, Airborne = 0, AirStreak = 0, MaxAirStreak = 0,
+        Jumps = 0, Samples = 0, AnchoredSamples = 0,
+        LastFloor = humanoid.FloorMaterial.Name,
+        LastState = humanoid:GetState().Name,
+        FinalFloor = humanoid.FloorMaterial.Name,
+        FinalState = humanoid:GetState().Name,
+    }
+    self:_appendDebugLog("Started manual " .. label ..
+        " reference (read-only; no ability activation)")
+    self:_drawComparison()
+end
+
+function MainWindow:_finishFlightComparison(reason)
+    local sample = self._comparisonActive
+    if not sample then return end
+    sample.Duration = os.clock() - sample.Started
+    self._comparisonActive = nil
+    self._comparisonResults[sample.Label] = sample
+    self:_appendDebugLog(string.format(
+        "%s reference saved (%s): %.1fs total; %.1fs airborne; longest air %.1fs; jumps %d; anchored samples %d/%d; final %s/%s",
+        sample.Label, tostring(reason), sample.Duration, sample.Airborne,
+        sample.MaxAirStreak, sample.Jumps, sample.AnchoredSamples,
+        sample.Samples, sample.FinalFloor, sample.FinalState))
+    self:_drawComparison()
+end
+
+function MainWindow:_sampleFlightComparison(dt, character, root, humanoid, floor, state)
+    local sample = self._comparisonActive
+    if not sample then return end
+    if character ~= sample.Character or not root or not root:IsA("BasePart")
+        or not humanoid then
+        self:_finishFlightComparison("character changed")
+        return
+    end
+    if sample.Label == "Classic" and not self._manager:GetFeatureState("FlyClassicStudio") then
+        self:_finishFlightComparison("Classic disabled")
+        return
+    end
+    if sample.Label == "Skywalker" and self:_activeControllerName() ~= "OFF" then
+        self:_finishFlightComparison("HOLLOWED controller enabled")
+        return
+    end
+    local elapsed = math.max(0, math.min(dt, 0.5))
+    sample.Duration = os.clock() - sample.Started
+    sample.Samples += 1
+    if root.Anchored then sample.AnchoredSamples += 1 end
+    if floor == "Air" then
+        sample.Airborne += elapsed
+        sample.AirStreak += elapsed
+        sample.MaxAirStreak = math.max(sample.MaxAirStreak, sample.AirStreak)
+    else
+        sample.AirStreak = 0
+    end
+    sample.FinalFloor, sample.FinalState = floor, state
+    if sample.LastFloor ~= floor or sample.LastState ~= state then
+        self:_appendDebugLog(string.format(
+            "%s reference: floor %s > %s, state %s > %s, elapsed %.1fs",
+            sample.Label, sample.LastFloor, floor, sample.LastState, state,
+            sample.Duration))
+        sample.LastFloor, sample.LastState = floor, state
+    end
+    self:_drawComparison()
+end
+
 function MainWindow:_diagnosticsText()
     local lines = {
         "HOLLOWED - LOCAL CLIENT DIAGNOSTICS",
@@ -1228,6 +1325,19 @@ function MainWindow:_diagnosticsText()
         }) do
             local label = self._diagnosticValues[key]
             lines[#lines + 1] = key .. ": " .. (label and label.Text or "--")
+        end
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "FLIGHT COMPARISON (MANUALLY LABELED)"
+    if self._comparisonActive then
+        lines[#lines + 1] = "Currently recording: " .. self._comparisonActive.Label
+    end
+    for _, label in ipairs({ "Skywalker", "Classic" }) do
+        local sample = self._comparisonResults[label]
+        lines[#lines + 1] = label .. ": " .. self:_comparisonSummary(sample)
+        if sample then
+            lines[#lines + 1] = "  final floor/state: " ..
+                sample.FinalFloor .. "/" .. sample.FinalState
         end
     end
     lines[#lines + 1] = ""
