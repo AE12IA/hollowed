@@ -3,6 +3,7 @@
 -- This is intentionally NOT a loadstring/game:HttpGet executor script.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -55,7 +56,7 @@ if not okConfig or not config then
     return
 end
 
-if game.PlaceId ~= config.TargetPlaceId then
+if game.PlaceId ~= config.TargetPlaceId and not RunService:IsStudio() then
     progress(string.format(
         "WRONG PLACE  /  Expected %d, received %d. No features loaded.",
         config.TargetPlaceId, game.PlaceId
@@ -76,7 +77,7 @@ local success, err = pcall(function()
     mainWindow = MainWindow.new(manager, game.PlaceId)
     mainWindow:SetStatus("Ready")
 
-    progress("READY  /  2 features registered, 0 enabled.")
+    progress("READY  /  " .. (RunService:IsStudio() and "3" or "2") .. " features registered, 0 enabled.")
 end)
 if not success then
     if mainWindow then
