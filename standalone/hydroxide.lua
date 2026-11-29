@@ -8952,6 +8952,9 @@ return function(shared, utility)
 end
 end)()
 
+-- Shared ESP distance is captured by the GUI and feature controllers.
+local ESP_STUDS_DISTANCE = 300
+
 local MainWindow = (function()
 --!strict
 -- HOLLOWED feature adapter for the ORIGINAL HYDROXIDE Obsidian UI library.
@@ -9392,7 +9395,6 @@ end)()
 -- Never use ReplicatedStorage templates or a player's Backpack as physical world markers.
 local TrinketESP = {}
 TrinketESP.__index = TrinketESP
-local ESP_STUDS_DISTANCE = 300
 local ESP_MAX_VISIBLE = 30
 local TRINKET_DEFS = {
     LifeEssence = {name="Life Essence", color=Color3.fromRGB(105,245,180)},
