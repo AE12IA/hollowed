@@ -66,5 +66,5 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 45. Enable Classic Fly and verify camera-relative WASD, Space ascend, Left Shift descend, idle hold, and 0-145 speed slider changes. Observe Humanoid states and movement in Diagnostics.
 46. Enable regular Fly while Classic is ON and vice versa. Verify only one controller stays enabled, other toggle synchronizes OFF, and both cleanup mechanisms restore movement.
 47. Respawn during both controllers. Verify the old avatar is cleaned and each controller reattaches to the new character without duplicate loops.
-48. Test the current standalone loader in a live non-Studio client. Classic option must remain visibly Studio-only and must not register or execute its controller; regular Fly and Chest ESP continue to work.
-49. No live-game compatibility or anti-cheat bypass claims can be made from these static checks. Runtime behavior remains untested.
+48. Test the standalone loader in an authorized live non-Studio client in the supported PlaceId. Verify Classic appears as enabled-capable and actually runs RenderStepped/direct AssemblyLinearVelocity rather than simply changing its switch color; regular Fly and Chest ESP continue working.
+49. Verify enabling either Fly disables the other, the shared speed slider affects both, and diagnostics/status show the active controller. No live-game compatibility or server-side acceptance claims can be made from static checks. Runtime behavior remains untested.
