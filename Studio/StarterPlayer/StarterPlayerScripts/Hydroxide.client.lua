@@ -77,7 +77,8 @@ local success, err = pcall(function()
     mainWindow = MainWindow.new(manager, game.PlaceId)
     mainWindow:SetStatus("Ready")
 
-    progress("READY  /  " .. (RunService:IsStudio() and "3" or "2") .. " features registered, 0 enabled.")
+    local featureCount = 3 + (manager:HasFeature("GroundedFlyExperimental") and 1 or 0)
+    progress(string.format("READY  /  %d features registered, 0 enabled.", featureCount))
 end)
 if not success then
     if mainWindow then
