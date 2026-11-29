@@ -46,6 +46,14 @@ function FeatureManager:SetFeatureSpeed(id, speed)
 end
 
 -- Optional controller parameter for server-authorized experiments.
+function FeatureManager:GetFeatureTelemetry(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetTelemetry) == "function" then
+        return feature:GetTelemetry()
+    end
+    return nil, nil
+end
+
 function FeatureManager:GetFeatureOffset(id)
     local feature = self._features[id]
     if feature and type(feature.GetOffset) == "function" then
