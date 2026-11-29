@@ -1,0 +1,43 @@
+--!strict
+-- Central registry for place-specific feature bundles.
+-- Future games can be added here without editing the interface or bootstrap.
+local Config = require(script.Parent.Parent.Config)
+local FeatureManager = require(script.Parent.Parent.FeatureManager)
+
+local GameLoader = {}
+
+local PLACE_FEATURES = {
+    [77356854247251] = function(manager)
+        -- Only require game-specific features after the PlaceId is validated.
+        local ChestESP = require(script.Parent.Parent.Features.ChestESP)
+        manager:RegisterFeature("ChestESP", ChestESP.new())
+    end,
+}
+
+function GameLoader.IsSupported(placeId)
+    return placeId == Config.TargetPlaceId and PLACE_FEATURES[placeId] ~= nil
+end
+
+function GameLoader.Load(placeId, reportProgress)
+    if not GameLoader.IsSupported(placeId) then
+        error(string.format(
+            "Unsupported place: expected %d, received %d",
+            Config.TargetPlaceId, placeId
+        ))
+    end
+
+    local manager = FeatureManager.new()
+    local ok, err = pcall(function()
+        if reportProgress then
+            reportProgress("Registering game features...")
+        end
+        PLACE_FEATURES[placeId](manager)
+    end)
+    if not ok then
+        manager:Cleanup()
+        error("Unable to initialize place features: " .. tostring(err))
+    end
+    return manager
+end
+
+return GameLoader
