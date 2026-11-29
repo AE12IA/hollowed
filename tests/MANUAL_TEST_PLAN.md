@@ -33,3 +33,11 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 24. Enable Chest ESP and Fly simultaneously; ESP distance labels and nearest-30 Highlights continue updating.
 25. Repeat the test using `loader.lua` / `standalone/hydroxide.lua` in a permitted client environment. Compare to the Studio module behavior and check console for errors.
 26. For multiplayer experiences, verify server authorization and physics network ownership policies; client physics alone does not establish a secure feature.
+
+## Orientation-stabilization regression (not executed)
+
+27. With Fly ON, hold W while rotating camera left/right. The character should stay upright while yaw follows the camera heading; no continuous spinning or tilting.
+28. Tilt the camera nearly vertical and release all movement keys. Character orientation should not jump or roll; it should hover stably.
+29. Turn Fly OFF and inspect HumanoidRootPart: no `HydroxideFlyOrientation`, `HydroxideFlyAttachment`, or `HydroxideFlyLinearVelocity` may remain. Restore original Humanoid `PlatformStand` and `AutoRotate` state.
+30. Repeat across respawns, speed changes, and while Chest ESP is enabled. Check Output for runtime errors and competing movement/character controllers.
+31. If spinning persists, capture actual RootPart properties, constraint instances, Humanoid states, and a short video; code inspection alone cannot establish whether the game/server is overriding physics.
