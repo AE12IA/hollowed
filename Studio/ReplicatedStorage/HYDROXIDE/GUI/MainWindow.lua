@@ -17,6 +17,10 @@ local THEME_ORDER = { "Default", "Nord", "Dracula" }
 local KEY_ORDER = { Enum.KeyCode.RightControl, Enum.KeyCode.F4, Enum.KeyCode.F6 }
 local SWITCH_TWEEN = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local PAGE_TWEEN = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+-- Client-only safety cutoff; abrupt position changes may have several causes.
+local FLY_JUMP_WINDOW = 12 -- seconds
+local FLY_JUMP_LIMIT = 2
+local FLY_START_GRACE = 2 -- seconds
 
 local function new(kind, props, parent)
     local object = Instance.new(kind)
@@ -71,6 +75,10 @@ function MainWindow.new(manager, placeId)
         _diagnosticLastCharacter = nil,
         _diagnosticLastSample = nil,
         _diagnosticJumpCount = 0,
+        _recentFlyJumps = {},
+        _flyEnabledAt = nil,
+        _flySafetyMessage = "Inactive",
+        _flySafetyStopPending = false,
     }, MainWindow)
     local palette = Config.Themes.Default
 
@@ -254,6 +262,18 @@ function MainWindow.new(manager, placeId)
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
         elseif id == "Fly" then
+            self._recentFlyJumps = {}
+            self._diagnosticLastPosition = nil
+            self._diagnosticLastSample = nil
+            if enabled then
+                self._flyEnabledAt = os.clock()
+                self._flySafetyMessage = "Monitoring"
+            else
+                self._flyEnabledAt = nil
+                if not self._flySafetyStopPending then
+                    self._flySafetyMessage = "Inactive"
+                end
+            end
             self:_drawFlyToggle(enabled)
             self:_refreshStatus()
         end
@@ -630,7 +650,7 @@ end
 function MainWindow:_buildDiagnostics(page)
     self:_pageTitle(page, "Diagnostics", "Live Fly telemetry - no F9 required")
     local scheme = Config.Themes.Default
-    local panel = self:_panel(page, 76, 234)
+    local panel = self:_panel(page, 76, 252)
     self._diagnosticValues = {}
     local rows = {
         { "Fly enabled", "fly" },
@@ -644,6 +664,7 @@ function MainWindow:_buildDiagnostics(page)
         { "Humanoid", "humanoid" },
         { "Time in air", "air" },
         { "Large position jumps", "jumps" },
+        { "Fly safety", "safety" },
     }
     for i, row in ipairs(rows) do
         local y = 9 + (i - 1) * 20
@@ -660,9 +681,9 @@ function MainWindow:_buildDiagnostics(page)
         self._diagnosticValues[row[2]] = right
     end
 
-    local note = self:_panel(page, 316, 54)
+    local note = self:_panel(page, 336, 35)
     local description = text(note,
-        "Read-only client observations. Jumps do not prove server correction or anti-cheat.",
+        "Client-side warning only. A jump does not prove anti-cheat.",
         12, scheme.Muted)
     description.Position = UDim2.fromOffset(15, 5)
     description.Size = UDim2.new(1, -30, 1, -10)
@@ -687,6 +708,10 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastSample = nil
         self._diagnosticAirTime = 0
         self._diagnosticJumpCount = 0
+        self._recentFlyJumps = {}
+        if self._manager:GetFeatureState("Fly") then
+            self._flyEnabledAt = now
+        end
     end
     if humanoid and humanoid.FloorMaterial == Enum.Material.Air then
         self._diagnosticAirTime += math.max(0, math.min(dt, 0.5))
@@ -702,9 +727,31 @@ function MainWindow:_sampleDiagnostics(dt)
             local elapsed = math.max(now - self._diagnosticLastSample, 0.001)
             local displacement = (root.Position - self._diagnosticLastPosition).Magnitude
             local selectedSpeed = self._manager:GetFeatureSpeed("Fly") or 0
-            -- Count anomalously large position changes; cannot identify their cause.
+            -- Count anomalously large jumps, but never identify them as anti-cheat.
             if displacement > math.max(50, (selectedSpeed + 30) * elapsed * 2.5) then
                 self._diagnosticJumpCount += 1
+                local flying = self._manager:GetFeatureState("Fly")
+                if flying and humanoid and humanoid.Health > 0
+                    and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
+                    local recent = self._recentFlyJumps
+                    table.insert(recent, now)
+                    -- Require repeated suspicious jumps close together, not a single teleport.
+                    while #recent > 0 and now - recent[1] > FLY_JUMP_WINDOW do
+                        table.remove(recent, 1)
+                    end
+                    if #recent >= FLY_JUMP_LIMIT then
+                        self._flySafetyStopPending = true
+                        self._flySafetyMessage = "Stopped: repeated jumps"
+                        local ok, err = self._manager:SetFeatureState("Fly", false)
+                        self._flySafetyStopPending = false
+                        if ok then
+                            self:Notify("Fly stopped: repeated position jumps detected")
+                        else
+                            self._flySafetyMessage = "Stop failed - disable manually"
+                            self:Notify("Fly safety warning: " .. tostring(err))
+                        end
+                    end
+                end
             end
         end
         self._diagnosticLastPosition = root.Position
@@ -739,6 +786,7 @@ function MainWindow:_sampleDiagnostics(dt)
         (humanoid:GetState().Name .. " / PlatformStand " .. tostring(humanoid.PlatformStand)) or "Not found"
     values.air.Text = string.format("%.1f seconds (client)", self._diagnosticAirTime)
     values.jumps.Text = tostring(self._diagnosticJumpCount) .. " (unverified)"
+    values.safety.Text = self._flySafetyMessage
 end
 
 function MainWindow:_buildSettings(page)
