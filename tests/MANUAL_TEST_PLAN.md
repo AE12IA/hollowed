@@ -50,3 +50,12 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 35. Observe velocity, orientation, Humanoid state and airborne timer. Screenshot before and after rubberbanding. Do not equate jump count to server anti-cheat proof.
 36. Respawn; confirm diagnostic tracking resets to the new character and does not create constraints on its own.
 37. Disable Fly; verify the Diagnostics panel does not change player movement or interfere with Chest ESP. Check for no duplicate Heartbeat listeners after rerunning the loader.
+
+## Fly automatic shutdown regression (not executed)
+
+38. Confirm Fly starts OFF and the Diagnostics safety text reads Inactive. Enable Fly; safety reads Monitoring, and speed/controls still work.
+39. Trigger one genuinely large position jump after two seconds; verify Fly remains enabled. Repeat another large jump within 12 seconds; verify FeatureManager disables Fly, the switch returns OFF, and a HOLLOWED notification appears.
+40. Verify disabling Fly destroys HollowedFlyAttachment, HollowedFlyLinearVelocity, and HollowedFlyOrientation and restores original Humanoid properties; Chest ESP remains unchanged.
+41. Verify a second jump after more than 12 seconds does not combine with an old jump; and a jump during the first two seconds after enabling is ignored for shutdown.
+42. Respawn/reload HOLLOWED; verify no stale safety history, no duplicated Heartbeat loops, and the standalone bundle matches Studio code.
+43. Observe legitimate teleports separately to check for false positives. Do not equate any diagnostic jump with proof of anti-cheat or assume the safety cutoff prevents all recoveries/deaths.
