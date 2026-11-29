@@ -76,7 +76,7 @@ local success, err = pcall(function()
     mainWindow = MainWindow.new(manager, game.PlaceId)
     mainWindow:SetStatus("Ready")
 
-    progress("READY  /  1 feature registered, 0 enabled.")
+    progress("READY  /  2 features registered, 0 enabled.")
 end)
 if not success then
     if mainWindow then
