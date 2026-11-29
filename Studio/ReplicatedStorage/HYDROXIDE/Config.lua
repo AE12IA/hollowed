@@ -9,6 +9,9 @@ return {
     ChestUpdateInterval = 0.15,
     ChestColor = Color3.fromRGB(255, 214, 80),
     DefaultKeybind = Enum.KeyCode.RightControl,
+    FlyDefaultSpeed = 100,
+    FlyMinSpeed = 0,
+    FlyMaxSpeed = 145,
     Themes = {
         Default = {
             Background = Color3.fromRGB(21, 21, 21),
