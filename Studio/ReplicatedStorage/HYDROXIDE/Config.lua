@@ -2,6 +2,7 @@
 -- HOLLOWED Studio edition: shared, static configuration.
 return {
     TargetPlaceId = 77356854247251,
+    AdditionalTestPlaceIds = {}, -- add numeric PlaceIds of owned published test experiences
     Brand = "HOLLOWED",
     ChestPrefix = "ChestPreset_",
     ChestMaxDistance = 2000, -- studs
