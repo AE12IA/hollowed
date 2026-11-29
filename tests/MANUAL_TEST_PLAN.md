@@ -89,3 +89,13 @@ For automatic testing, a Roblox-internal test runner with an actual client world
 62. Reset character, die, disconnect, leave the support proximity envelope, disable session or unload server script. Confirm platform cleanup and UI state updates; normal movement/camera resumes.
 63. In a separate live test instance without the server script, confirm Grounded is visibly unavailable and cannot create any local platform. Existing Regular/Classic/ChestESP still run unchanged.
 64. For A/B/C comparison repeat grounded walk, takeoff, hover, airborne movement, landing and normal-jump baseline at fixed speed/conditions, noting local floor/state, large position jumps, approximate latency, and server snapshots. Never present unverified client/server gaps as exact reconciliation or anti-cheat evidence.
+
+## Grounded Fly Experimental (Client) — live-client manual test matrix (not executed)
+
+65. Join supported PlaceId and run standalone loader. Confirm Movement has three toggles and "Grounded Fly Experimental (Client)" is selectable without a server component. Confirm enabling it disables Regular and Classic.
+66. With Grounded Client ON, verify one transparent, CanCollide=true, Anchored=true HOLLOWED_LocalSupport_Experimental Part appears under the character on **the client only**; confirm this is not a server-authenticated instance.
+67. Walk, turn camera, jump and move up/down slopes. Check whether normal WASD and camera remain usable; note any undesirable interference. A local collider may introduce unintended local physics.
+68. Change offset +/- and platform vertical follow speed. Inspect F9 [HOLLOWED local support] lines, Diagnostics FloorMaterial, state and "Grounded support test" row. Compare a non-Air FloorMaterial reading with the approximate contact indicator; do not infer server-side grounded status.
+69. Disable Grounded, switch to Classic and Regular, respawn repeatedly, and destroy the GUI/session. Confirm no local support Part or Heartbeat connection remains.
+70. Run the same 30-second grounded/airborne movement conditions with all three modes separately; record time until observed local correction, state, FloorMaterial, root position/velocity, and local jump counts. Do not equate any lack of rubberbanding with a validated server-side bypass.
+71. If the experiment produces movement correction, clipping, stalled jumping, or controller conflicts, stop the test and report the behavior without attempting to defeat the server's validation.
