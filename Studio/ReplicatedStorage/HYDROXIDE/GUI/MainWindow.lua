@@ -295,6 +295,7 @@ function MainWindow.new(manager, placeId)
             self:_refreshStatus()
         elseif id == "FlyClassicStudio" then
             self:_drawClassicFlyToggle(enabled)
+            self:_drawFlySpeed()
             self:_refreshStatus()
         elseif id == "WalkSpeed" then
             self._recentFlyJumps = {}
@@ -310,6 +311,7 @@ function MainWindow.new(manager, placeId)
                 end
             end
             self:_drawWalkSpeedToggle(enabled)
+            self:_drawFlySpeed()
             self:_refreshStatus()
         end
     end))
@@ -652,7 +654,7 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
-    -- Two flight controls share the existing Movement panel.
+    -- WalkSpeed and the original Classic Fly remain separate features.
     -- Only show as usable when the actual controller is registered.
     local studioAvailable = self._manager:HasFeature("FlyClassicStudio")
     local classicRow = new("TextButton", {
@@ -697,7 +699,7 @@ function MainWindow:_buildMovement(page)
         if desired then
             local stopped, reason = self._manager:SetFeatureState("WalkSpeed", false)
             if not stopped then
-                self:Notify("Could not stop current Fly: " .. tostring(reason))
+                self:Notify("Could not stop WalkSpeed: " .. tostring(reason))
                 return
             end
         end
@@ -814,7 +816,7 @@ function MainWindow:_buildMovement(page)
         if ok then
             self:_drawFlySpeed()
         else
-            self:Notify("Fly speed error: " .. tostring(err))
+            self:Notify("Movement speed error: " .. tostring(err))
         end
     end
     self._maid:Give(hitbox.InputBegan:Connect(function(input)
@@ -973,7 +975,8 @@ function MainWindow:_drawFlySpeed()
         or self._manager:GetFeatureSpeed("WalkSpeed") or Config.WalkSpeedDefault
     if self._flySpeedTitle then
         self._flySpeedTitle.Text = self._manager:GetFeatureState("GroundedFlyExperimental")
-            and "Support follow speed" or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic Fly Speed" or "WalkSpeed")
+            and "Support follow speed"
+            or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic Fly Speed" or "WalkSpeed")
     end
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
@@ -1569,9 +1572,7 @@ function MainWindow:_sampleDiagnostics(dt)
         self._diagnosticLastSurface = nil
         self._diagnosticLastState = nil
         self._recentFlyJumps = {}
-        if self._manager:GetFeatureState("WalkSpeed") then
-            self._flyEnabledAt = now
-        end
+        -- Movement diagnostics remain active; WalkSpeed needs no flight-safety timer.
     end
     local floor = humanoid and humanoid.FloorMaterial.Name or "Unknown"
     local state = humanoid and humanoid:GetState().Name or "Unknown"
@@ -1636,28 +1637,8 @@ function MainWindow:_sampleDiagnostics(dt)
                     self._manager:GetFeatureState("WalkSpeed") and "WalkSpeed"
                         or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
             or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Local" or "OFF"))))
-                local flying = false -- WalkSpeed is not flight: no automatic flight shutdown
-                if flying and humanoid and humanoid.Health > 0
-                    and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
-                    local recent = self._recentFlyJumps
-                    table.insert(recent, now)
-                    -- Require repeated suspicious jumps close together, not a single teleport.
-                    while #recent > 0 and now - recent[1] > FLY_JUMP_WINDOW do
-                        table.remove(recent, 1)
-                    end
-                    if #recent >= FLY_JUMP_LIMIT then
-                        self._flySafetyStopPending = true
-                        self._flySafetyMessage = "Stopped: repeated jumps"
-                        local ok, err = self._manager:SetFeatureState("WalkSpeed", false)
-                        self._flySafetyStopPending = false
-                        if ok then
-                            self:Notify("Fly stopped: repeated position jumps detected")
-                        else
-                            self._flySafetyMessage = "Stop failed - disable manually"
-                            self:Notify("Fly safety warning: " .. tostring(err))
-                        end
-                    end
-                end
+                -- WalkSpeed adjusts Humanoid.WalkSpeed only; do not auto-disable
+                -- it due to unrelated airborne teleports or large position changes.
             end
         end
         self._diagnosticLastPosition = root.Position
@@ -1676,6 +1657,8 @@ function MainWindow:_sampleDiagnostics(dt)
     values.speed.Text = tostring(
         (self._manager:GetFeatureState("GroundedFlyExperimental")
             and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
+        or (self._manager:GetFeatureState("FlyClassicStudio")
+            and self._manager:GetFeatureSpeed("FlyClassicStudio"))
         or self._manager:GetFeatureSpeed("WalkSpeed") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
