@@ -15,9 +15,10 @@ This repository contains **new application code**, not a working copy of the old
 3. Create `HYDROXIDE > Shared > Maid` as a ModuleScript.
 4. Create `HYDROXIDE > Features > ChestESP` as a ModuleScript.
 5. Create `HYDROXIDE > GUI > MainWindow` as a ModuleScript.
-6. Create a **LocalScript** at `StarterPlayer > StarterPlayerScripts > Hydroxide`, using `Hydroxide.client.lua`.
-7. Set the target experience's **PlaceId** to the configured value by running it in the target place; the script intentionally declines to initialize elsewhere.
-8. Press Play to test from a client. Use the Visuals tab to switch Chest ESP ON or OFF.
+6. Create `HYDROXIDE > Main > GameLoader` as a ModuleScript.
+7. Create a **LocalScript** at `StarterPlayer > StarterPlayerScripts > Hydroxide`, using `Hydroxide.client.lua`.
+8. Set the target experience's **PlaceId** to the configured value by running it in the target place; the script intentionally declines to initialize elsewhere.
+9. Press Play to test from a client. Use the Visuals tab to switch Chest ESP ON or OFF.
 
 **Important:** `game.PlaceId` is *not* `game.GameId` (which identifies a universe). The loader checks **PlaceId** exactly, as requested. For a test place that you own, temporarily change `Config.TargetPlaceId` to that place ID and restore it for production.
 
@@ -28,8 +29,9 @@ A GitHub `/blob/` URL returns HTML, not code. Even a raw `.lua` URL is **not** a
 ```
 StarterPlayerScripts/Hydroxide.client.lua
   ├─ verify game.PlaceId == Config.TargetPlaceId
-  ├─ require FeatureManager and Features.ChestESP
-  ├─ manager:RegisterFeature("ChestESP", ChestESP.new())
+  ├─ Main.GameLoader.Load(game.PlaceId)
+  │    ├─ FeatureManager.new()
+  │    └─ manager:RegisterFeature("ChestESP", ChestESP.new())
   └─ GUI.MainWindow.new(manager, game.PlaceId)
        ├─ Home (live feature status, PlaceId, game title if API permits)
        ├─ Visuals (animated Chest ESP switch)
@@ -39,6 +41,7 @@ ReplicatedStorage/HYDROXIDE/
   ├─ Config
   ├─ Shared/Maid
   ├─ FeatureManager
+  ├─ Main/GameLoader
   ├─ Features/ChestESP
   └─ GUI/MainWindow
 ```
