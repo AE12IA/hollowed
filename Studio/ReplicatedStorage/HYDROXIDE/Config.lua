@@ -1,8 +1,8 @@
 --!strict
--- HYDROXIDE Studio edition: shared, static configuration.
+-- HOLLOWED Studio edition: shared, static configuration.
 return {
     TargetPlaceId = 77356854247251,
-    Brand = "HYDROXIDE",
+    Brand = "HOLLOWED",
     ChestPrefix = "ChestPreset_",
     ChestMaxDistance = 2000, -- studs
     ChestMaxHighlights = 30,
