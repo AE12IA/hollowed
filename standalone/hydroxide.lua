@@ -9037,7 +9037,7 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: TrinketESP-20261129-v1")
+    configurationBox:AddLabel("Build: TrinketESP-20261129-v2")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9067,7 +9067,25 @@ function Window.new(manager, placeId)
     addToggle(trinketBox, "AmuletESP", "Amulet ESP")
     addToggle(trinketBox, "GoldAmuletESP", "Gold Amulet ESP")
     addToggle(trinketBox, "AbyssEssenceESP", "Abyss Essence ESP")
-    trinketBox:AddLabel("World trinkets only; Backpacks excluded.")
+    trinketBox:AddLabel("Only objects currently streamed into Workspace.")
+    local trinketStatus=trinketBox:AddLabel("Detected: enable a trinket toggle")
+    local trinketStatusClock=0
+    self._maid:Give(game:GetService("RunService").Heartbeat:Connect(function(dt)
+        trinketStatusClock+=dt
+        if trinketStatusClock<1 then return end
+        trinketStatusClock=0
+        local fragments={}
+        for _,info in ipairs({
+            {"LifeEssenceESP","Life"}, {"AmuletESP","Amulet"},
+            {"GoldAmuletESP","Gold"}, {"AbyssEssenceESP","Abyss"},
+        }) do
+            if manager:GetFeatureState(info[1]) then
+                local found,visible=manager:GetFeatureTelemetry(info[1])
+                fragments[#fragments+1]=string.format("%s %d/%d", info[2], found or 0, visible or 0)
+            end
+        end
+        trinketStatus:SetText(#fragments>0 and table.concat(fragments," | ") or "Detected: enable a trinket toggle")
+    end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
@@ -9332,7 +9350,8 @@ return Window
 end)()
 
 
--- Separate client-side world trinket ESP by the observed item names.
+-- Trinket ESP v2: search visible world instances by names and nested trinket assets.
+-- Never use ReplicatedStorage templates or a player's Backpack as physical world markers.
 local TrinketESP = {}
 TrinketESP.__index = TrinketESP
 local TRINKET_DEFS = {
@@ -9341,47 +9360,70 @@ local TRINKET_DEFS = {
     GoldAmulet = {name="Gold Amulet", color=Color3.fromRGB(255,215,95)},
     AbyssEssence = {name="Abyss Essence", color=Color3.fromRGB(185,118,255)},
 }
-local function isWorldTrinket(item, name)
-    if item.Name ~= name or not (item:IsA("BasePart") or item:IsA("Model") or item:IsA("Tool")) then return false end
-    if not item:IsDescendantOf(workspace) then return false end
-    local ancestor = item.Parent
-    while ancestor and ancestor ~= workspace do
-        if ancestor.Name == "Trinkets" and (ancestor:IsA("Model") or ancestor:IsA("Folder")) then return true end
-        ancestor = ancestor.Parent
+local function normalizeTrinketName(name)
+    return string.lower((string.gsub(name, "[^%w]", "")))
+end
+local function underPlayerCharacter(item)
+    local players = game:GetService("Players")
+    local candidate = item
+    while candidate and candidate ~= workspace do
+        if candidate:IsA("Model") and players:GetPlayerFromCharacter(candidate) then
+            return true
+        end
+        candidate=candidate.Parent
     end
     return false
 end
 local function trinketPart(item)
     if item:IsA("BasePart") then return item end
-    return item:FindFirstChildWhichIsA("BasePart", true)
+    if item:IsA("Attachment") and item.Parent and item.Parent:IsA("BasePart") then return item.Parent end
+    if item:IsA("Model") or item:IsA("Tool") or item:IsA("Folder") then
+        return item:FindFirstChildWhichIsA("BasePart",true)
+    end
+    return nil
 end
 function TrinketESP.new(kind)
     assert(TRINKET_DEFS[kind])
-    return setmetatable({_kind=kind, _def=TRINKET_DEFS[kind], _enabled=false, _entries={}, _links={}, _elapsed=0},TrinketESP)
+    return setmetatable({
+        _kind=kind, _def=TRINKET_DEFS[kind], _enabled=false,
+        _entries={}, _links={}, _elapsed=0, _rescan=0, _visible=0,
+    }, TrinketESP)
+end
+function TrinketESP:_matches(item)
+    if not item:IsDescendantOf(workspace) then return false end
+    if underPlayerCharacter(item) then return false end
+    if normalizeTrinketName(item.Name)~=normalizeTrinketName(self._def.name) then return false end
+    -- Count only placeable objects; ignore scripts, templates and UI nodes.
+    return trinketPart(item)~=nil
 end
 function TrinketESP:_remove(item)
-    local data = self._entries[item]
+    local data=self._entries[item]
     if not data then return end
     if data.gui then data.gui:Destroy() end
     if data.outline then data.outline:Destroy() end
-    self._entries[item] = nil
+    self._entries[item]=nil
 end
 function TrinketESP:_add(item)
-    if self._enabled and isWorldTrinket(item,self._def.name) then
-        self._entries[item] = self._entries[item] or {}
+    if not self._enabled then return end
+    if self:_matches(item) then self._entries[item]=self._entries[item] or {} end
+end
+function TrinketESP:_rescanWorld()
+    for _,instance in ipairs(workspace:GetDescendants()) do
+        self:_add(instance)
     end
 end
 function TrinketESP:_update()
-    local player = game:GetService("Players").LocalPlayer
-    local pg = player and player:FindFirstChildOfClass("PlayerGui")
-    local camera = workspace.CurrentCamera
-    if not pg or not camera then return end
-    local eligible = {}
+    local player=game:GetService("Players").LocalPlayer
+    local playerGui=player and player:FindFirstChildOfClass("PlayerGui")
+    local camera=workspace.CurrentCamera
+    if not playerGui or not camera then return end
+    local eligible={}
+    local cameraPosition=camera.CFrame.Position
     for item,data in pairs(self._entries) do
-        if not isWorldTrinket(item,self._def.name) then
+        if not self:_matches(item) then
             self:_remove(item)
         else
-            local part = trinketPart(item)
+            local part=trinketPart(item)
             if not part or not part:IsDescendantOf(workspace) then
                 if data.gui then data.gui:Destroy(); data.gui=nil end
                 if data.outline then data.outline:Destroy(); data.outline=nil end
@@ -9395,73 +9437,90 @@ function TrinketESP:_update()
                     gui.Adornee=part
                     gui.AlwaysOnTop=true
                     gui.ResetOnSpawn=false
-                    gui.Size=UDim2.fromOffset(160,42)
-                    gui.StudsOffsetWorldSpace=Vector3.new(0,2.5,0)
-                    gui.MaxDistance=2000
+                    gui.Size=UDim2.fromOffset(168,44)
+                    gui.StudsOffsetWorldSpace=Vector3.new(0,2.7,0)
+                    gui.MaxDistance=4000
                     local label=Instance.new("TextLabel")
                     label.BackgroundTransparency=1
                     label.Size=UDim2.fromScale(1,1)
                     label.Font=Enum.Font.GothamBold
                     label.TextSize=13
                     label.TextColor3=self._def.color
-                    label.TextStrokeTransparency=0.3
+                    label.TextStrokeTransparency=0.25
                     label.Parent=gui
-                    gui.Parent=pg
+                    gui.Parent=playerGui
                     data.part,data.gui,data.label=part,gui,label
                 end
-                local d=(part.Position-camera.CFrame.Position).Magnitude
-                local show=d<=2000
-                data.gui.Enabled=show
-                if show then
-                    data.label.Text=string.format("%s [%dm]",self._def.name,math.floor(d+0.5))
-                    eligible[#eligible+1]={item=item,data=data,distance=d}
+                local distance=(part.Position-cameraPosition).Magnitude
+                local inRange=distance<=4000
+                data.gui.Enabled=inRange
+                if inRange then
+                    data.label.Text=string.format("%s [%dm]",self._def.name,math.floor(distance+0.5))
+                    eligible[#eligible+1]={item=item,data=data,distance=distance}
                 elseif data.outline then
-                    data.outline:Destroy(); data.outline=nil
+                    data.outline:Destroy()
+                    data.outline=nil
                 end
             end
         end
     end
-    table.sort(eligible,function(a,b)return a.distance<b.distance end)
-    for i,entry in ipairs(eligible) do
+    table.sort(eligible,function(x,y)return x.distance<y.distance end)
+    self._visible=#eligible
+    for index,entry in ipairs(eligible) do
         local data=entry.data
-        if i<=30 and not data.outline then
-            local h=Instance.new("Highlight")
-            h.Name="HOLLOWED_TrinketOutline_"..self._kind
-            h.Adornee=entry.item
-            h.FillTransparency=1
-            h.OutlineTransparency=0.15
-            h.OutlineColor=self._def.color
-            h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
-            h.Parent=entry.item
-            data.outline=h
-        elseif i>30 and data.outline then
-            data.outline:Destroy();data.outline=nil
+        if index<=30 and not data.outline then
+            local outline=Instance.new("Highlight")
+            outline.Name="HOLLOWED_TrinketOutline_"..self._kind
+            outline.Adornee=entry.item:IsA("BasePart") and entry.item or data.part
+            outline.FillTransparency=1
+            outline.OutlineTransparency=0.1
+            outline.OutlineColor=self._def.color
+            outline.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+            outline.Parent=data.part
+            data.outline=outline
+        elseif index>30 and data.outline then
+            data.outline:Destroy()
+            data.outline=nil
         end
     end
+end
+function TrinketESP:GetTelemetry()
+    local count=0
+    for _ in pairs(self._entries) do count+=1 end
+    return count,self._visible
 end
 function TrinketESP:Enable()
     if self._enabled then return end
     self._enabled=true
     self._links[#self._links+1]=workspace.DescendantAdded:Connect(function(instance)
         self:_add(instance)
+        -- A child may supply the BasePart for a previously seen model.
+        local parent=instance.Parent
+        while parent and parent~=workspace do
+            self:_add(parent)
+            parent=parent.Parent
+        end
     end)
     self._links[#self._links+1]=workspace.DescendantRemoving:Connect(function(instance)
         for item in pairs(self._entries) do
             if item==instance or item:IsDescendantOf(instance) then self:_remove(item) end
         end
     end)
-    for _,instance in ipairs(workspace:GetDescendants()) do self:_add(instance) end
+    self:_rescanWorld()
     self._links[#self._links+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
-        if self._elapsed>=0.25 then self._elapsed=0;self:_update() end
+        self._rescan+=dt
+        if self._rescan>=3 then self._rescan=0; self:_rescanWorld() end
+        if self._elapsed>=0.25 then self._elapsed=0; self:_update() end
     end)
     self:_update()
 end
 function TrinketESP:Disable()
     self._enabled=false
-    for _,conn in ipairs(self._links) do conn:Disconnect() end
+    for _,connection in ipairs(self._links) do connection:Disconnect() end
     table.clear(self._links)
     for item in pairs(self._entries) do self:_remove(item) end
+    self._elapsed,self._rescan,self._visible=0,0,0
 end
 function TrinketESP:Cleanup() self:Disable() end
 
