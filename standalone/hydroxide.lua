@@ -9038,7 +9038,7 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = playerTab:AddLeftGroupbox("Player Safety")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: Player-NoFall-20261129-v2")
+    configurationBox:AddLabel("Build: Player-NoFall-HYDROXIDE-v3")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9064,8 +9064,9 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
-    addToggle(playerBox, "NoFall", "No Fall Damage", "Client-side soft landing attempt; server damage may still apply")
-    playerBox:AddLabel("Client-side only; server fall damage may still apply.")
+    addToggle(playerBox, "NoFall", "No Fall Damage", "Original HYDROXIDE remote-hook method; may block unrelated actions")
+    playerBox:AddLabel("HYDROXIDE method: requires hookfunction.")
+    playerBox:AddLabel("May affect other actions; server damage may persist.")
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP", "NoFall",
@@ -9328,45 +9329,58 @@ end
 return Window
 end)()
 
--- No Fall: client-side landing-speed mitigation (not server-authoritative).
+-- HYDROXIDE-style No Fall: selectively suppress outgoing character remote
+-- calls matching the original Rogue Lineage shape. This is executor-only and
+-- may not apply to other games' damage models.
 local NoFall = {}
 NoFall.__index = NoFall
+local NO_FALL_HOOK_KEY = "HOLLOWED_HydroxideNoFallHook_v1"
+
 function NoFall.new()
-    return setmetatable({ _enabled = false, _connection = nil }, NoFall)
+    return setmetatable({ _enabled = false, _sharedHook = nil }, NoFall)
 end
+
 function NoFall:Enable()
     if self._enabled then return end
+    if type(hookfunction) ~= "function" then
+        error("Original HYDROXIDE No Fall requires hookfunction; executor does not expose it")
+    end
+
+    local env = type(getgenv) == "function" and getgenv() or _G
+    local hook = env[NO_FALL_HOOK_KEY]
+    if not hook then
+        hook = { enabled = false }
+        local original
+        original = hookfunction(Instance.new("RemoteEvent").FireServer, function(event, ...)
+            if hook.enabled and typeof(event) == "Instance" and event:IsA("RemoteEvent") then
+                local player = game:GetService("Players").LocalPlayer
+                local character = player and player.Character
+                local handler = character and character:FindFirstChild("CharacterHandler")
+                local remotes = handler and handler:FindFirstChild("Remotes")
+                if remotes and event.Parent == remotes then
+                    local args = { ... }
+                    if #args == 2 and typeof(args[2]) == "table" then
+                        return
+                    end
+                end
+            end
+            return original(event, ...)
+        end)
+        hook.original = original
+        env[NO_FALL_HOOK_KEY] = hook
+    end
+    self._sharedHook = hook
+    hook.enabled = true
     self._enabled = true
-    local RunService = game:GetService("RunService")
-    local Players = game:GetService("Players")
-    self._connection = RunService.Heartbeat:Connect(function()
-        local player = Players.LocalPlayer
-        local character = player and player.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        if not humanoid or not root or humanoid.Health <= 0 then return end
-        if not root:IsA("BasePart") or root.Anchored then return end
-        if humanoid.FloorMaterial ~= Enum.Material.Air then return end
-        local v = root.AssemblyLinearVelocity
-        if v.Y >= -18 then return end
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {character}
-        params.IgnoreWater = false
-        local hit = workspace:Raycast(root.Position, Vector3.new(0, -7, 0), params)
-        if not hit or not hit.Instance or not hit.Instance.CanCollide then return end
-        -- Attempt to soften impact before contact. Custom server damage can
-        -- still apply; this never edits health or claims server protection.
-        root.AssemblyLinearVelocity = Vector3.new(v.X, -16, v.Z)
-    end)
 end
+
 function NoFall:Disable()
     self._enabled = false
-    if self._connection then
-        self._connection:Disconnect()
-        self._connection = nil
+    if self._sharedHook then
+        self._sharedHook.enabled = false
     end
 end
+
 function NoFall:Cleanup()
     self:Disable()
 end
