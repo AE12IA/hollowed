@@ -14,6 +14,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ChestESP", ChestESP.new())
         local DiggingESP = require(script.Parent.Parent.Features.DiggingESP)
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
+        local ShipwreckESP = require(script.Parent.Parent.Features.ShipwreckESP)
+        manager:RegisterFeature("ShipwreckESP", ShipwreckESP.new())
         local WalkSpeed = require(script.Parent.Parent.Features.WalkSpeed)
         manager:RegisterFeature("WalkSpeed", WalkSpeed.new())
         local FlyClassicStudio = require(script.Parent.Parent.Features.FlyClassicStudio)
