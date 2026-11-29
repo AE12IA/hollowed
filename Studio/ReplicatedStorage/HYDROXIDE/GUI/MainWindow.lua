@@ -87,6 +87,7 @@ function MainWindow.new(manager, placeId)
         _debugPaused = false,
         _debugElapsed = 0,
         _debugLastTransition = "None",
+        _debugSawCharacter = false,
         _debugLastPlatform = false,
         _debugLastContact = false,
         _debugLastController = "OFF",
@@ -1259,12 +1260,18 @@ function MainWindow:_sampleDiagnostics(dt)
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     local now = os.clock()
     if character ~= self._diagnosticLastCharacter then
-        if self._diagnosticLastCharacter ~= nil then
-            self:_appendDebugLog(character and "Character respawned" or "Character removed")
-            if character then self:_debugToast("respawn", "Character respawn detected", 5) end
-        elseif character then
-            self:_appendDebugLog("Character loaded")
+        if character then
+            if self._debugSawCharacter then
+                self:_appendDebugLog("Character respawned")
+                self:_debugToast("respawn", "Character respawn detected", 5)
+            else
+                self:_appendDebugLog("Character loaded")
+                self._debugSawCharacter = true
+            end
+        elseif self._diagnosticLastCharacter ~= nil then
+            self:_appendDebugLog("Character removed")
         end
+        self._debugLastTransition = "None"
         self._diagnosticLastCharacter = character
         self._diagnosticLastPosition = nil
         self._diagnosticLastSample = nil
