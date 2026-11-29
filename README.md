@@ -185,3 +185,13 @@ The **LIVE DEBUG / LOCAL CLIENT** section refreshes approximately every **0.2 se
 Controls: **Clear Logs**, **Copy Diagnostics**, **Pause Updates/Resume Updates**. Clipboard is attempted only when `setclipboard` or `toclipboard` exists; otherwise a focusable/selectable multiline text box displays the complete snapshot for manual copying. Pausing freezes *displayed numerical fields* but allows collection of event logs and the original movement safety monitor to continue. Connections are owned by the window's Maid and disconnected on destruction.
 
 This feature does not alter Regular Fly or Classic Fly physics, does not move the character, and cannot determine the server's accepted ground contact or root position. The local platform is an experimental client-only part.
+
+## Skywalker vs Classic Fly — read-only comparison
+
+The existing **Movement → Diagnostics** page now includes **FLIGHT COMPARISON / OBSERVATION ONLY** with three buttons: **Record Skywalker**, **Record Classic**, and **Stop / Save**. This mode does **not** activate Skywalker, change a class, forge ability state, modify Humanoid properties, or alter either Fly implementation.
+
+For a real Skywalker test, use a character who legitimately has that ability, keep all HOLLOWED Fly controllers **OFF**, activate the Skywalker ability normally through the game, and then choose **Record Skywalker**. For Classic, enable HOLLOWED Classic Fly normally and choose **Record Classic**. Stop/save each run to see side-by-side totals and include them in the **Copy Diagnostics** export.
+
+Each manually labelled run collects elapsed duration, approximate client-observed cumulative airborne time, longest continuous observed Air interval, number of large client position changes, root Anchored count versus samples, and final Humanoid state / FloorMaterial. Events are logged with the chosen reference label. Sampling uses the existing ~0.25-second diagnostics cadence. A run stops automatically if the character changes, Classic Fly is switched off during a Classic run, or a HOLLOWED Fly controller is enabled during a Skywalker reference. **The tool cannot verify Skywalker ability activation; the label is manually selected.** Neither run measures server authority or proves why movement is accepted/rejected.
+
+The comparison appears above the existing bounded event log in the scrollable diagnostics page. Existing diagnostics, client-only grounded test, and both Fly controllers remain unchanged.
