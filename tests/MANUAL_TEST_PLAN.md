@@ -20,3 +20,16 @@
 16. Confirm the full game still works and Studio Output has no Luau errors.
 
 For automatic testing, a Roblox-internal test runner with an actual client world is needed. A text-only code check cannot prove any of these live behaviors.
+
+## Fly regression tests (not executed)
+
+17. Verify Fly starts OFF in Movement and Home, default speed 100, range 0–145, Chest ESP unaffected.
+18. Enable Fly in an owned test place, confirm WASD camera-relative flight and Space/LeftControl vertical flight.
+19. Turn camera while holding W; direction follows the camera. Release keys; hover without drift.
+20. Adjust speed 0/50/100/145 while flying; no re-toggle required and the speed text must match actual movement speed.
+21. Disable Fly; `HydroxideFlyLinearVelocity` and `HydroxideFlyAttachment` must be removed, humanoid state restored, and the per-frame Heartbeat listener disconnected.
+22. Enable Fly 10 times with OFF between toggles; ensure only one LinearVelocity and one Attachment at a time.
+23. Respawn while Fly is ON; old character constraints must disappear, new character should acquire controls. Replace HumanoidRootPart or Humanoid during testing and observe safe reattachment.
+24. Enable Chest ESP and Fly simultaneously; ESP distance labels and nearest-30 Highlights continue updating.
+25. Repeat the test using `loader.lua` / `standalone/hydroxide.lua` in a permitted client environment. Compare to the Studio module behavior and check console for errors.
+26. For multiplayer experiences, verify server authorization and physics network ownership policies; client physics alone does not establish a secure feature.
