@@ -6,6 +6,7 @@ local Config = (function()
 -- HOLLOWED Studio edition: shared, static configuration.
 return {
     TargetPlaceId = 77356854247251,
+    AdditionalTestPlaceIds = {}, -- add numeric PlaceIds of owned published test experiences
     Brand = "HOLLOWED",
     ChestPrefix = "ChestPreset_",
     ChestMaxDistance = 2000, -- studs
@@ -2281,6 +2282,7 @@ local PLACE_FEATURES = {
 
 function GameLoader.IsSupported(placeId)
     return placeId == Config.TargetPlaceId or RunService:IsStudio()
+        or table.find(Config.AdditionalTestPlaceIds or {}, placeId) ~= nil
 end
 
 function GameLoader.Load(placeId, reportProgress)
