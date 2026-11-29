@@ -129,6 +129,25 @@ function FeatureManager:SetFeatureSpeed(id, speed)
     return ok, ok and nil or tostring(err)
 end
 
+-- Optional controller parameter for server-authorized experiments.
+function FeatureManager:GetFeatureOffset(id)
+    local feature = self._features[id]
+    if feature and type(feature.GetOffset) == "function" then
+        return feature:GetOffset()
+    end
+    return nil
+end
+
+function FeatureManager:SetFeatureOffset(id, offset)
+    if self._closed then return false, "Feature manager is closed" end
+    local feature = self._features[id]
+    if not feature or type(feature.SetOffset) ~= "function" then
+        return false, "Feature does not support offset: " .. tostring(id)
+    end
+    local ok, err = pcall(function() feature:SetOffset(offset) end)
+    return ok, ok and nil or tostring(err)
+end
+
 function FeatureManager:HasFeature(id)
     return self._features[id] ~= nil
 end
@@ -921,6 +940,124 @@ end
 return Classic
 end)()
 
+local GroundedFlyExperimental = (function()
+--!strict
+-- Experimental client controller. A server-owned support platform is mandatory.
+-- This module NEVER creates a local platform or modifies normal character physics.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+-- Config provided by bundle
+-- Maid provided by bundle
+
+local Grounded = {}
+Grounded.__index = Grounded
+local REMOTE_NAME = "HOLLOWED_GroundedFlyAuthorization"
+local MIN_OFFSET, MAX_OFFSET = -1.5, 1.5
+local MAX_SERVER_SPEED = 60
+
+function Grounded.IsAvailable()
+    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
+    return folder ~= nil and folder:GetAttribute("ServerAuthorized") == true
+        and folder:FindFirstChild("Request") ~= nil
+        and folder:FindFirstChild("Input") ~= nil
+        and folder:FindFirstChild("Status") ~= nil
+end
+
+function Grounded.new()
+    return setmetatable({
+        _active = false,
+        _maid = Maid.new(),
+        _speed = math.min(Config.FlyDefaultSpeed, MAX_SERVER_SPEED),
+        _offset = 0,
+        _statusCallback = nil,
+    }, Grounded)
+end
+
+function Grounded:Init() end
+
+function Grounded:SetOnServerStopped(callback)
+    self._statusCallback = callback
+end
+
+function Grounded:GetSpeed()
+    return self._speed
+end
+
+function Grounded:SetSpeed(speed)
+    assert(type(speed) == "number" and speed == speed, "Invalid speed")
+    self._speed = math.clamp(speed, Config.FlyMinSpeed, MAX_SERVER_SPEED)
+end
+
+function Grounded:GetOffset()
+    return self._offset
+end
+
+function Grounded:SetOffset(offset)
+    assert(type(offset) == "number" and offset == offset, "Invalid offset")
+    self._offset = math.clamp(offset, MIN_OFFSET, MAX_OFFSET)
+end
+
+function Grounded:Enable()
+    if self._active then return end
+    assert(Grounded.IsAvailable(), "Server-authorized support system not installed")
+    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
+    local request = folder:FindFirstChild("Request")
+    local input = folder:FindFirstChild("Input")
+    local status = folder:FindFirstChild("Status")
+    local ok, accepted, reason = pcall(function()
+        return request:InvokeServer("Start", self._offset, self._speed)
+    end)
+    assert(ok and accepted == true, tostring(reason or accepted or "Server declined support"))
+    self._active = true
+
+    self._maid:Give(status.OnClientEvent:Connect(function(state, message)
+        if state == "Stopped" and self._active then
+            warn("[HOLLOWED grounded experiment] Server ended support:", message)
+            if self._statusCallback then self._statusCallback() else self:Disable() end
+        end
+    end))
+    local sendElapsed = 0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if not self._active then return end
+        sendElapsed += dt
+        if sendElapsed < 0.11 then return end
+        sendElapsed = 0
+        local vertical = 0
+        if not UserInputService:GetFocusedTextBox() then
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then vertical -= 1 end
+        end
+        input:FireServer(vertical, self._offset, self._speed)
+    end))
+    local player = Players.LocalPlayer
+    self._maid:Give(player.CharacterRemoving:Connect(function()
+        if self._statusCallback then self._statusCallback() else self:Disable() end
+    end))
+end
+
+function Grounded:Disable()
+    if not self._active then return end
+    self._active = false
+    self._maid:Clean()
+    local folder = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
+    local request = folder and folder:FindFirstChild("Request")
+    if request then
+        local ok, err = pcall(function()
+            request:InvokeServer("Stop")
+        end)
+        if not ok then warn("[HOLLOWED grounded experiment] Stop failed:", err) end
+    end
+end
+
+function Grounded:Cleanup()
+    self:Disable()
+end
+
+return Grounded
+end)()
+
 local MainWindow = (function()
 --!strict
 -- HOLLOWED-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
@@ -1189,6 +1326,10 @@ function MainWindow.new(manager, placeId)
         if id == "ChestESP" then
             self:_drawChestToggle(enabled)
             self:_refreshStatus()
+        elseif id == "GroundedFlyExperimental" then
+            self:_drawGroundedFlyToggle(enabled)
+            self:_drawFlySpeed()
+            self:_refreshStatus()
         elseif id == "FlyClassicStudio" then
             self:_drawClassicFlyToggle(enabled)
             self:_refreshStatus()
@@ -1230,6 +1371,8 @@ function MainWindow:_applyTheme()
     self:_drawChestToggle(self._manager:GetFeatureState("ChestESP"))
     self:_drawFlyToggle(self._manager:GetFeatureState("Fly"))
     self:_drawClassicFlyToggle(self._manager:GetFeatureState("FlyClassicStudio"))
+    self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
+    self:_drawGroundedOffset()
 end
 
 function MainWindow:SetTheme(themeName)
@@ -1409,7 +1552,7 @@ end
 function MainWindow:_buildMovement(page)
     local scheme = Config.Themes.Default
     self:_pageTitle(page, "Movement", "Camera-relative flight controls")
-    local panel = self:_panel(page, 76, 252)
+    local panel = self:_panel(page, 70, 295)
 
     local section = text(panel, "FLIGHT", 13, scheme.Accent, "bold")
     section.Position = UDim2.fromOffset(18, 12)
@@ -1448,6 +1591,10 @@ function MainWindow:_buildMovement(page)
 
     self._maid:Give(row.MouseButton1Click:Connect(function()
         local desired = not self._manager:GetFeatureState("Fly")
+        if desired and self._manager:HasFeature("GroundedFlyExperimental") then
+            local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", false)
+            if not ok then self:Notify(tostring(err)); return end
+        end
         if desired and self._manager:HasFeature("FlyClassicStudio") then
             local stopped, reason = self._manager:SetFeatureState("FlyClassicStudio", false)
             if not stopped then
@@ -1502,6 +1649,10 @@ function MainWindow:_buildMovement(page)
             return
         end
         local desired = not self._manager:GetFeatureState("FlyClassicStudio")
+        if desired and self._manager:HasFeature("GroundedFlyExperimental") then
+            local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", false)
+            if not ok then self:Notify(tostring(err)); return end
+        end
         if desired then
             local stopped, reason = self._manager:SetFeatureState("Fly", false)
             if not stopped then
@@ -1518,20 +1669,68 @@ function MainWindow:_buildMovement(page)
         end
     end))
 
+    -- Requires an actual server-created authorization endpoint.
+    local groundedAvailable = self._manager:HasFeature("GroundedFlyExperimental")
+    local groundedRow = new("TextButton", {
+        Name = "GroundedFlyExperimental_Toggle",
+        Position = UDim2.fromOffset(16, 127),
+        Size = UDim2.new(1, -32, 0, 37),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, panel)
+    local groundedLabel = text(groundedRow,
+        groundedAvailable and "Grounded Fly Experimental" or "Grounded Fly (server required)",
+        14, groundedAvailable and scheme.Text or scheme.Muted, "bold")
+    groundedLabel.Size = UDim2.new(1, -80, 0, 29)
+    self:_bind(groundedLabel, "TextColor3", groundedAvailable and "Text" or "Muted")
+    local gs = new("Frame", {
+        Position = UDim2.new(1, -34, 0, 4), Size = UDim2.fromOffset(32, 18),
+        BackgroundColor3 = scheme.Elevated, BorderSizePixel = 0,
+    }, groundedRow)
+    rounded(gs, 9)
+    self._groundedFlySwitch = gs
+    local gd = new("Frame", {
+        Position = UDim2.fromOffset(2, 2), Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = scheme.Text, BorderSizePixel = 0,
+    }, gs)
+    rounded(gd, 7)
+    self._groundedFlySwitchDot = gd
+    self._maid:Give(groundedRow.MouseButton1Click:Connect(function()
+        if not groundedAvailable then
+            self:Notify("Install/authorize the Grounded Fly server component")
+            return
+        end
+        local desired = not self._manager:GetFeatureState("GroundedFlyExperimental")
+        if desired then
+            for _, featureId in ipairs({ "Fly", "FlyClassicStudio" }) do
+                local ok, err = self._manager:SetFeatureState(featureId, false)
+                if not ok then self:Notify(tostring(err)); return end
+            end
+        end
+        local ok, err = self._manager:SetFeatureState("GroundedFlyExperimental", desired)
+        if ok then
+            self:Notify("Grounded Fly " .. (desired and "authorized" or "disabled"))
+        else
+            self:Notify("Grounded Fly error: " .. tostring(err))
+            self:_drawGroundedFlyToggle(self._manager:GetFeatureState("GroundedFlyExperimental"))
+        end
+    end))
+
     local speedTitle = text(panel, "Fly Speed", 14, scheme.Muted, "bold")
-    speedTitle.Position = UDim2.fromOffset(17, 131)
+    speedTitle.Position = UDim2.fromOffset(17, 169)
     speedTitle.Size = UDim2.fromOffset(200, 26)
     self:_bind(speedTitle, "TextColor3", "Muted")
     local speedLabel = text(panel, "100", 14, scheme.Accent, "bold")
     speedLabel.TextXAlignment = Enum.TextXAlignment.Right
-    speedLabel.Position = UDim2.new(1, -78, 0, 131)
+    speedLabel.Position = UDim2.new(1, -78, 0, 169)
     speedLabel.Size = UDim2.fromOffset(60, 26)
     self:_bind(speedLabel, "TextColor3", "Accent")
     self._flySpeedLabel = speedLabel
 
     local track = new("Frame", {
         Name = "FlySpeedSlider",
-        Position = UDim2.fromOffset(19, 169),
+        Position = UDim2.fromOffset(19, 207),
         Size = UDim2.new(1, -38, 0, 7),
         BackgroundColor3 = scheme.Elevated,
         BorderSizePixel = 0,
@@ -1567,6 +1766,9 @@ function MainWindow:_buildMovement(page)
         if ok and studioAvailable then
             ok, err = self._manager:SetFeatureSpeed("FlyClassicStudio", speed)
         end
+        if ok and groundedAvailable then
+            ok, err = self._manager:SetFeatureSpeed("GroundedFlyExperimental", speed)
+        end
         if ok then
             self:_drawFlySpeed()
         else
@@ -1591,12 +1793,34 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD  •  Space: Up  •  Ctrl: Regular down  •  Shift: Classic down", 11, scheme.Muted)
-    controls.Position = UDim2.fromOffset(17, 209)
-    controls.Size = UDim2.new(1, -34, 0, 42)
+    local controls = text(panel, "WASD: move  •  Space: up  •  Shift: Classic/Grounded down", 11, scheme.Muted)
+    controls.Position = UDim2.fromOffset(17, 225)
+    controls.Size = UDim2.new(1, -34, 0, 30)
     self:_bind(controls, "TextColor3", "Muted")
+    local offsetLabel = text(panel, "Support offset: +0.00 studs", 12, scheme.Muted)
+    offsetLabel.Position = UDim2.fromOffset(17, 261)
+    offsetLabel.Size = UDim2.new(1, -145, 0, 23)
+    self:_bind(offsetLabel, "TextColor3", "Muted")
+    self._groundedOffsetLabel = offsetLabel
+    local function offsetBy(delta)
+        if not groundedAvailable then
+            self:Notify("Grounded server required")
+            return
+        end
+        local value = math.clamp((self._manager:GetFeatureOffset("GroundedFlyExperimental") or 0) + delta, -1.5, 1.5)
+        local ok, err = self._manager:SetFeatureOffset("GroundedFlyExperimental", value)
+        if ok then self:_drawGroundedOffset() else self:Notify(tostring(err)) end
+    end
+    local minus = self:_actionButton(panel, 256, "−", function() offsetBy(-0.25) end)
+    minus.Position = UDim2.new(1, -126, 0, 256)
+    minus.Size = UDim2.fromOffset(44, 30)
+    local plus = self:_actionButton(panel, 256, "+", function() offsetBy(0.25) end)
+    plus.Position = UDim2.new(1, -72, 0, 256)
+    plus.Size = UDim2.fromOffset(44, 30)
     self:_drawFlyToggle(false)
     self:_drawClassicFlyToggle(false)
+    self:_drawGroundedFlyToggle(false)
+    self:_drawGroundedOffset()
     self:_drawFlySpeed()
 end
 
@@ -1624,8 +1848,28 @@ function MainWindow:_drawClassicFlyToggle(enabled)
     }):Play()
 end
 
+function MainWindow:_drawGroundedFlyToggle(enabled)
+    if not self._groundedFlySwitch or not self._groundedFlySwitchDot then return end
+    local scheme = Config.Themes[self._themeName]
+    TweenService:Create(self._groundedFlySwitch, SWITCH_TWEEN, {
+        BackgroundColor3 = enabled and scheme.Accent or scheme.Elevated,
+    }):Play()
+    TweenService:Create(self._groundedFlySwitchDot, SWITCH_TWEEN, {
+        Position = UDim2.fromOffset(enabled and 16 or 2, 2),
+        BackgroundColor3 = enabled and scheme.Background or scheme.Text,
+    }):Play()
+end
+
+function MainWindow:_drawGroundedOffset()
+    if not self._groundedOffsetLabel then return end
+    local offset = self._manager:GetFeatureOffset("GroundedFlyExperimental") or 0
+    self._groundedOffsetLabel.Text = string.format("Support offset: %+.2f studs", offset)
+end
+
 function MainWindow:_drawFlySpeed()
-    local speed = self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
+    local speed = (self._manager:GetFeatureState("GroundedFlyExperimental")
+        and self._manager:GetFeatureSpeed("GroundedFlyExperimental"))
+        or self._manager:GetFeatureSpeed("Fly") or Config.FlyDefaultSpeed
     if self._flySpeedLabel then
         self._flySpeedLabel.Text = tostring(math.floor(speed + 0.5))
     end
@@ -1764,7 +2008,8 @@ function MainWindow:_sampleDiagnostics(dt)
                 print(string.format("[HOLLOWED telemetry] anomalous displacement %.1f studs / %.3f sec; floor=%s; state=%s; anchored=%s; controller=%s",
                     displacement, elapsed, floor, state, tostring(root.Anchored),
                     self._manager:GetFeatureState("Fly") and "Regular"
-                        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")))
+                        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
+            or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))))
                 local flying = self._manager:GetFeatureState("Fly")
                 if flying and humanoid and humanoid.Health > 0
                     and self._flyEnabledAt and now - self._flyEnabledAt > FLY_START_GRACE then
@@ -1799,7 +2044,8 @@ function MainWindow:_sampleDiagnostics(dt)
 
     local values = self._diagnosticValues
     values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
-        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
+        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
+                or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     values.speed.Text = tostring(self._manager:GetFeatureSpeed("Fly") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
@@ -1850,7 +2096,8 @@ function MainWindow:_buildSettings(page)
         local chestOk = self._manager:DisableFeature("ChestESP")
         local flyOk = self._manager:DisableFeature("Fly")
         local classicOk = not self._manager:HasFeature("FlyClassicStudio") or self._manager:DisableFeature("FlyClassicStudio")
-        if chestOk and flyOk and classicOk then
+        local groundedOk = not self._manager:HasFeature("GroundedFlyExperimental") or self._manager:DisableFeature("GroundedFlyExperimental")
+        if chestOk and flyOk and classicOk and groundedOk then
             self:Notify("All features disabled")
         end
     end)
@@ -1979,6 +2226,16 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("Fly", Fly.new())
         -- FlyClassicStudio provided by bundle
         manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
+        -- Only expose the experimental mode if an actual server-side authorization
+        -- service has been installed in this experience.
+        -- GroundedFlyExperimental provided by bundle
+        if GroundedFlyExperimental.IsAvailable() then
+            local grounded = GroundedFlyExperimental.new()
+            grounded:SetOnServerStopped(function()
+                manager:SetFeatureState("GroundedFlyExperimental", false)
+            end)
+            manager:RegisterFeature("GroundedFlyExperimental", grounded)
+        end
     end,
 }
 
