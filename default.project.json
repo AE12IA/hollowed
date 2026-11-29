@@ -4,7 +4,7 @@
     "$className": "DataModel",
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
-      "HYDROXIDE": {
+      "HOLLOWED": {
         "$path": "Studio/ReplicatedStorage/HYDROXIDE"
       }
     },
@@ -12,7 +12,7 @@
       "$className": "StarterPlayer",
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
-        "Hydroxide": {
+        "Hollowed": {
           "$path": "Studio/StarterPlayer/StarterPlayerScripts/Hydroxide.client.lua"
         }
       }
