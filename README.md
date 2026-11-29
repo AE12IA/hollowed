@@ -12,10 +12,10 @@ For a compatible client-side Luau execution environment that provides `loadstrin
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
 ```
 
-This loads `standalone/hydroxide.lua`, which bundles **the same FeatureManager, GameLoader, GUI and ChestESP source modules** from this repository into one executable chunk. The bundled modules do **not** call `require(script.Parent...)`. The Visuals → Chest ESP switch is connected to the single authoritative feature manager.
+This loads `standalone/hydroxide.lua`, which bundles **the same FeatureManager, GameLoader, GUI and ChestESP source modules** from this repository into one executable chunk. The bundled modules do **not** call `require(script.Parent...)`. The Visuals → Chest ESP and Movement → Fly switches are connected to the single authoritative feature manager. The Fly speed slider updates the controller immediately.
 
 - Runs **only when `game.PlaceId == 77356854247251`**. Check PlaceId, not GameId/universe ID.
-- Displays HYDROXIDE's Home, Visuals and Settings UI, with Chest ESP **OFF** initially.
+- Displays HYDROXIDE's Home, Visuals and Settings UI, with Chest ESP and Fly **OFF** initially.
 - **RightControl** toggles the interface by default; the Settings tab can change this key.
 - Re-running the loader cleans up the prior standalone session before opening another.
 - Requires a client environment supporting remote Luau execution. Roblox Studio's normal LocalScripts do **not** allow `loadstring` as a standard client workflow; use the **Studio installation instructions** below for Studio.
@@ -50,10 +50,12 @@ StarterPlayerScripts/Hydroxide.client.lua
   ├─ verify game.PlaceId == Config.TargetPlaceId
   ├─ Main.GameLoader.Load(game.PlaceId)
   │    ├─ FeatureManager.new()
-  │    └─ manager:RegisterFeature("ChestESP", ChestESP.new())
+  │    ├─ manager:RegisterFeature("ChestESP", ChestESP.new())
+  │    └─ manager:RegisterFeature("Fly", Fly.new())
   └─ GUI.MainWindow.new(manager, game.PlaceId)
        ├─ Home (live feature status, PlaceId, game title if API permits)
        ├─ Visuals (animated Chest ESP switch)
+       ├─ Movement (animated Fly switch and speed slider)
        └─ Settings (theme cycle, hotkey cycle, hide, disable features)
 
 ReplicatedStorage/HYDROXIDE/
@@ -62,6 +64,7 @@ ReplicatedStorage/HYDROXIDE/
   ├─ FeatureManager
   ├─ Main/GameLoader
   ├─ Features/ChestESP
+  ├─ Features/Fly
   └─ GUI/MainWindow
 ```
 
@@ -79,11 +82,19 @@ The GUI **never manipulates ChestESP directly**. It calls `FeatureManager:SetFea
 - Feature manager cleanup and LocalScript destruction attempt to disable everything.
 - Client can only see replicated/streamed-in chests; it cannot detect objects not available on the client. Roblox engine-level Highlight rendering limits or other scripts' Highlights can reduce the visible count.
 
+## Fly movement
+
+The **Movement → Fly** toggle is OFF by default and uses the existing rounded animated switch. Its speed slider ranges from **0–145** (default **100**), consistent with the original HYDROXIDE Rogue flight settings. Controls: **WASD** camera-relative horizontal direction, **Space** ascend, **Left Ctrl** descend. The feature uses `LinearVelocity` on an attachment to the current `HumanoidRootPart`, with frame-rate-independent velocity smoothing, zero drift when idle, and `CharacterAdded`/`CharacterRemoving`/humanoid replacement cleanup. Changing slider speed calls `FeatureManager:SetFeatureSpeed("Fly", speed)` rather than touching the feature directly.
+
+This is a **client-side controller**. In a legitimate multiplayer experience, the game creator must establish appropriate server-side permissions and movement validation. No server-authoritative bypass or unrestricted flight for arbitrary players is provided. If the server controls physics/network ownership, movement may be limited.
+
+Reference: original upstream `ROGUE/rogue_ui.lua` flight switch/slider around lines 8578–8641 and `start_flight_rendering` around lines 21800–21944. The upstream implementation writes `AssemblyLinearVelocity` and sometimes anchors the root; the Studio module instead owns/destroys `LinearVelocity`/`Attachment` for cleaner lifecycle management. No original noclip/auto-fall behavior has been ported.
+
 ## Interface & settings
 
 Visual references inspected from original `themike-fart/HYDROXIDE`: `DEPENDENCIES/Library.lua` `Funcs:AddToggle`, `Window:AddTab`, `Library:Notify`, `Library:MakeDraggable`, and `DEPENDENCIES/ThemeManager.lua` built-in palettes. New code reproduces the appearance and callback semantics with normal Studio APIs rather than copying the executor-only library wholesale.
 
-- Home, Visuals, Settings sidebar sections.
+- Home, Visuals, Movement, Settings sidebar sections.
 - Dark UI; Default, Nord, Dracula theme cycling.
 - Animated rounded Chest ESP switch (0.1-second Quad Out transitions).
 - Mouse/touch draggable window, minimize, hide, reopen via H button or keybind.
@@ -93,7 +104,7 @@ Visual references inspected from original `themike-fart/HYDROXIDE`: `DEPENDENCIE
 
 ## Verification
 
-A source-level API/architecture review and GitHub integrity checks can be performed outside Roblox. **No live Roblox Studio or target game runtime testing has been performed.** Use [tests/MANUAL_TEST_PLAN.md](tests/MANUAL_TEST_PLAN.md) for reproduction steps.
+A source-level API/architecture review and GitHub integrity checks can be performed outside Roblox. The Fly controls, cleanup, respawn handling, and Chest ESP interaction have not been tested in an actual Roblox client. **No live Roblox Studio or target game runtime testing has been performed.** Use [tests/MANUAL_TEST_PLAN.md](tests/MANUAL_TEST_PLAN.md) for reproduction steps.
 
 ## Licensing and provenance
 
