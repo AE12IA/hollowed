@@ -53,6 +53,10 @@ function Fly:_detach()
         self._velocity:Destroy()
         self._velocity = nil
     end
+    if self._root and self._root.Parent then
+        -- Do not carry controlled flight momentum into normal character movement.
+        self._root.AssemblyLinearVelocity = Vector3.zero
+    end
     if self._attachment then
         self._attachment:Destroy()
         self._attachment = nil
