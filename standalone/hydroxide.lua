@@ -771,6 +771,156 @@ end
 return Fly
 end)()
 
+local FlyClassicStudio = (function()
+--!strict
+-- Classic RenderStepped comparison controller. Client-side movement only.
+-- Reproduces original HYDROXIDE's RenderStepped/direct-velocity approach for
+-- controlled comparison. Server-side movement validation is not modified.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+-- Config provided by bundle
+-- Maid provided by bundle
+
+local Classic = {}
+Classic.__index = Classic
+
+function Classic.new()
+    return setmetatable({
+        _active = false,
+        _speed = Config.FlyDefaultSpeed,
+        _maid = Maid.new(),
+        _root = nil,
+        _character = nil,
+        _priorAnchored = false,
+        _priorAutoRotate = true,
+    }, Classic)
+end
+
+function Classic:Init()
+    -- Uses only standard client-side Roblox APIs.
+end
+
+function Classic:GetSpeed()
+    return self._speed
+end
+
+function Classic:SetSpeed(speed)
+    assert(type(speed) == "number" and speed == speed, "Invalid speed")
+    self._speed = math.clamp(speed, Config.FlyMinSpeed, Config.FlyMaxSpeed)
+end
+
+function Classic:_releaseRoot()
+    local root = self._root
+    if root and root.Parent then
+        root.Anchored = self._priorAnchored
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+    local character = self._character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        humanoid.AutoRotate = self._priorAutoRotate
+    end
+    self._root = nil
+    self._character = nil
+end
+
+function Classic:_adoptCharacter(character)
+    self:_releaseRoot()
+    if not character then return end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if root and root:IsA("BasePart") and humanoid and humanoid.Health > 0 then
+        self._character = character
+        self._root = root
+        self._priorAnchored = root.Anchored
+        self._priorAutoRotate = humanoid.AutoRotate
+        humanoid.AutoRotate = false
+    end
+end
+
+function Classic:_frame()
+    local player = Players.LocalPlayer
+    local character = player and player.Character
+    local root = self._root
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if character ~= self._character or not root or not root.Parent
+        or (not self._character and character and humanoid) then
+        self:_adoptCharacter(character)
+        root = self._root
+    end
+    if not root then return end
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    if UserInputService:GetFocusedTextBox() then
+        root.AssemblyLinearVelocity = Vector3.zero
+        return
+    end
+    local cf = camera.CFrame
+    local forward = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+    if forward.Magnitude < 0.01 then
+        forward = Vector3.new(0, 0, -1)
+    else
+        forward = forward.Unit
+    end
+    local right = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+    if right.Magnitude < 0.01 then
+        right = Vector3.new(-forward.Z, 0, forward.X)
+    else
+        right = right.Unit
+    end
+    local direction = Vector3.zero
+    local function held(key)
+        return UserInputService:IsKeyDown(key)
+    end
+    if held(Enum.KeyCode.W) then direction += forward end
+    if held(Enum.KeyCode.S) then direction -= forward end
+    if held(Enum.KeyCode.D) then direction += right end
+    if held(Enum.KeyCode.A) then direction -= right end
+    if held(Enum.KeyCode.Space) then direction += cf.UpVector end
+    if held(Enum.KeyCode.LeftShift) then direction -= cf.UpVector end
+
+    if direction.Magnitude > 0.001 and self._speed > 0 then
+        root.Anchored = false
+        root.AssemblyLinearVelocity = direction.Unit * self._speed
+    else
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.Anchored = true
+    end
+end
+
+function Classic:Enable()
+    if self._active then return end
+    local player = Players.LocalPlayer
+    assert(player, "Classic Fly requires a local player")
+    self._active = true
+    self._maid:Give(player.CharacterAdded:Connect(function(character)
+        self:_adoptCharacter(character)
+    end))
+    self._maid:Give(player.CharacterRemoving:Connect(function(character)
+        if self._character == character then self:_releaseRoot() end
+    end))
+    self:_adoptCharacter(player.Character)
+    self._maid:Give(RunService.RenderStepped:Connect(function()
+        self:_frame()
+    end))
+end
+
+function Classic:Disable()
+    if not self._active then return end
+    self._active = false
+    self._maid:Clean()
+    self:_releaseRoot()
+end
+
+function Classic:Cleanup()
+    self:Disable()
+end
+
+return Classic
+end)()
+
 local MainWindow = (function()
 --!strict
 -- HOLLOWED-inspired window: original dark scheme, sidebar tabs and 0.1s switch tweens.
@@ -781,8 +931,8 @@ local TweenService = game:GetService("TweenService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local RunService = game:GetService("RunService")
 
--- imported from the bundled local module scope
--- imported from the bundled local module scope
+-- Config provided by bundle
+-- Maid provided by bundle
 
 local MainWindow = {}
 MainWindow.__index = MainWindow
@@ -1311,8 +1461,8 @@ function MainWindow:_buildMovement(page)
     end))
 
     -- Two flight controls share the existing Movement panel.
-    -- The comparison controller is intentionally restricted to Roblox Studio.
-    local studioAvailable = RunService:IsStudio() and self._manager:HasFeature("FlyClassicStudio")
+    -- Only show as usable when the actual controller is registered.
+    local studioAvailable = self._manager:HasFeature("FlyClassicStudio")
     local classicRow = new("TextButton", {
         Name = "FlyClassicStudio_Toggle",
         Position = UDim2.fromOffset(16, 85),
@@ -1322,7 +1472,7 @@ function MainWindow:_buildMovement(page)
         AutoButtonColor = false,
     }, panel)
     local classicLabel = text(classicRow,
-        studioAvailable and "Classic Fly (Studio)" or "Classic Fly (Studio only)",
+        studioAvailable and "Classic Fly" or "Classic Fly (unavailable)",
         15, studioAvailable and scheme.Text or scheme.Muted, "bold")
     classicLabel.Size = UDim2.new(1, -80, 0, 29)
     self:_bind(classicLabel, "TextColor3", studioAvailable and "Text" or "Muted")
@@ -1344,7 +1494,7 @@ function MainWindow:_buildMovement(page)
     self._classicFlySwitchDot = classicDot
     self._maid:Give(classicRow.MouseButton1Click:Connect(function()
         if not studioAvailable then
-            self:Notify("Classic Fly is available in Roblox Studio only")
+            self:Notify("Classic Fly controller is not registered")
             return
         end
         local desired = not self._manager:GetFeatureState("FlyClassicStudio")
@@ -1437,8 +1587,8 @@ function MainWindow:_buildMovement(page)
             dragging = false
         end
     end))
-    local controls = text(panel, "WASD: Move    Space: Up    Left Ctrl: Down", 12, scheme.Muted)
-    controls.Position = UDim2.fromOffset(17, 194)
+    local controls = text(panel, "WASD  •  Space: Up  •  Ctrl: Regular down  •  Shift: Classic down", 11, scheme.Muted)
+    controls.Position = UDim2.fromOffset(17, 209)
     controls.Size = UDim2.new(1, -34, 0, 42)
     self:_bind(controls, "TextColor3", "Muted")
     self:_drawFlyToggle(false)
@@ -1618,7 +1768,8 @@ function MainWindow:_sampleDiagnostics(dt)
     if not self._diagnosticValues then return end
 
     local values = self._diagnosticValues
-    values.fly.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
+    values.fly.Text = self._manager:GetFeatureState("Fly") and "Regular"
+        or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
     values.speed.Text = tostring(self._manager:GetFeatureSpeed("Fly") or "--")
     values.character.Text = character and character:GetFullName() or "Not found"
     values.root.Text = (root and root:IsA("BasePart")) and "YES" or "NO"
@@ -1681,7 +1832,8 @@ function MainWindow:_refreshStatus()
         self._featureLabel.Text = self._manager:GetFeatureState("ChestESP") and "ON" or "OFF"
     end
     if self._flyStatusLabel then
-        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "ON" or "OFF"
+        self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "Regular"
+            or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
     end
 end
 
@@ -1780,23 +1932,26 @@ local GameLoader = (function()
 --!strict
 -- Central registry for place-specific feature bundles.
 -- Future games can be added here without editing the interface or bootstrap.
--- imported from the bundled local module scope
--- imported from the bundled local module scope
+-- Config provided by bundle
+-- FeatureManager provided by bundle
+local RunService = game:GetService("RunService")
 
 local GameLoader = {}
 
 local PLACE_FEATURES = {
     [77356854247251] = function(manager)
         -- Only require game-specific features after the PlaceId is validated.
--- imported from the bundled local module scope
+        -- ChestESP provided by bundle
         manager:RegisterFeature("ChestESP", ChestESP.new())
--- imported from the bundled local module scope
+        -- Fly provided by bundle
         manager:RegisterFeature("Fly", Fly.new())
+        -- FlyClassicStudio provided by bundle
+        manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
     end,
 }
 
 function GameLoader.IsSupported(placeId)
-    return placeId == Config.TargetPlaceId and PLACE_FEATURES[placeId] ~= nil
+    return placeId == Config.TargetPlaceId or RunService:IsStudio()
 end
 
 function GameLoader.Load(placeId, reportProgress)
@@ -1812,7 +1967,7 @@ function GameLoader.Load(placeId, reportProgress)
         if reportProgress then
             reportProgress("Registering game features...")
         end
-        PLACE_FEATURES[placeId](manager)
+        PLACE_FEATURES[Config.TargetPlaceId](manager)
     end)
     if not ok then
         manager:Cleanup()
