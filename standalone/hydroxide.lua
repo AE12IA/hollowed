@@ -9036,8 +9036,9 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
+    local ingredientBox = visualTab:AddLeftGroupbox("Ingredient ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: TrinketESP-20261129-v4")
+    configurationBox:AddLabel("Build: Ingredients-20261129-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9068,6 +9069,10 @@ function Window.new(manager, placeId)
     addToggle(trinketBox, "GoldAmuletESP", "Gold Amulet ESP")
     addToggle(trinketBox, "AbyssEssenceESP", "Abyss Essence ESP")
     trinketBox:AddLabel("Only objects currently streamed into Workspace.")
+    addToggle(ingredientBox, "FoiralESP", "Foiral ESP", "TrinketSpot ingredient markers")
+    addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "TrinketSpot ingredient markers")
+    ingredientBox:AddLabel("Ingredient markers are OFF by default.")
+    local ingredientStatus=ingredientBox:AddLabel("Detected: enable an ingredient toggle")
     local trinketStatus=trinketBox:AddLabel("Detected: enable a trinket toggle")
     local trinketStatusClock=0
     self._maid:Give(game:GetService("RunService").Heartbeat:Connect(function(dt)
@@ -9085,11 +9090,20 @@ function Window.new(manager, placeId)
             end
         end
         trinketStatus:SetText(#fragments>0 and table.concat(fragments," | ") or "Detected: enable a trinket toggle")
+        local ingredients={}
+        for _,info in ipairs({{"FoiralESP","Foiral"},{"VantaBlackESP","Vanta"}}) do
+            if manager:GetFeatureState(info[1]) then
+                local found,visible=manager:GetFeatureTelemetry(info[1])
+                ingredients[#ingredients+1]=string.format("%s %d/%d", info[2], found or 0, visible or 0)
+            end
+        end
+        ingredientStatus:SetText(#ingredients>0 and table.concat(ingredients," | ") or "Detected: enable an ingredient toggle")
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
+            "FoiralESP", "VantaBlackESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9359,6 +9373,8 @@ local TRINKET_DEFS = {
     Amulet = {name="Amulet", color=Color3.fromRGB(207,183,255)},
     GoldAmulet = {name="Gold Amulet", color=Color3.fromRGB(255,215,95)},
     AbyssEssence = {name="Abyss Essence", color=Color3.fromRGB(185,118,255)},
+    Foiral = {name="Foiral", color=Color3.fromRGB(115,235,142)},
+    VantaBlack = {name="Vanta Black", color=Color3.fromRGB(205,205,225)},
 }
 local function normalizeTrinketName(name)
     return string.lower((string.gsub(name, "[^%w]", "")))
@@ -9601,6 +9617,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("AmuletESP", TrinketESP.new("Amulet"))
         manager:RegisterFeature("GoldAmuletESP", TrinketESP.new("GoldAmulet"))
         manager:RegisterFeature("AbyssEssenceESP", TrinketESP.new("AbyssEssence"))
+        manager:RegisterFeature("FoiralESP", TrinketESP.new("Foiral"))
+        manager:RegisterFeature("VantaBlackESP", TrinketESP.new("VantaBlack"))
     end,
 }
 
