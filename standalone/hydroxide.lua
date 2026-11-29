@@ -1553,9 +1553,6 @@ function GroundedClient:Enable()
         self:_removePlatform()
     end))
     self:_attach()
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        self:_sample(dt)
-    end))
 end
 
 function GroundedClient:Disable()
@@ -9035,21 +9032,9 @@ function Window.new(manager, placeId)
     self._gui.Name = "HOLLOWED_MainWindow"
 
     local visualTab = main:AddTab("Visuals", "eye")
-    local worldTab = main:AddTab("World", "globe")
-    local movementTab = main:AddTab("Movement", "wind")
-    local diagnosticTab = main:AddTab("Diagnostics", "activity")
-    local interfaceTab = main:AddTab("Interface", "monitor")
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
-    local worldInfo = worldTab:AddLeftGroupbox("Interest Points")
-    local movementBox = movementTab:AddLeftGroupbox("Movement")
-    local movementOptions = movementTab:AddRightGroupbox("Experimental")
-    local characterBox = diagnosticTab:AddLeftGroupbox("Character / Movement")
-    local supportBox = diagnosticTab:AddRightGroupbox("Grounded Fly (Local)")
-    local logBox = diagnosticTab:AddLeftGroupbox("Event Log")
-    local comparisonBox = diagnosticTab:AddRightGroupbox("Flight Comparison")
-    local interfaceBox = interfaceTab:AddLeftGroupbox("HOLLOWED")
     local configurationBox = configTab:AddLeftGroupbox("Session")
 
     local function addToggle(box, featureId, label, tooltip)
@@ -9097,128 +9082,9 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
-    worldInfo:AddLabel("InterestPoints • locally streamed locations")
-    worldInfo:AddLabel("Chest / Digging / Shipwreck: each up to 30 outlines")
-    worldInfo:AddLabel("Markers reflect client-visible objects only.")
-
-    addToggle(movementBox, "WalkSpeed", "WalkSpeed", "Local Humanoid.WalkSpeed")
-    addToggle(movementBox, "FlyClassicStudio", "Classic Fly", "Original RenderStepped flight")
-    addToggle(movementBox, "GroundedFlyExperimental", "Grounded Fly (Client)", "Local support only")
-    addToggle(movementOptions, "ClassicWingsVisuals", "Classic Wings Visuals", "Cosmetic only; no Skywalker authority")
-
-    movementBox:AddSlider("HOLLOWED_MovementSpeed", {
-        Text = "Movement Speed",
-        Default = Config.WalkSpeedDefault or 16,
-        Min = 0,
-        Max = Config.FlyMaxSpeed,
-        Rounding = 0,
-        Suffix = " studs/s",
-        Callback = function(speed)
-            if self._closed then return end
-            for _, featureId in ipairs({ "WalkSpeed", "FlyClassicStudio", "GroundedFlyExperimental" }) do
-                if manager:HasFeature(featureId) then
-                    manager:SetFeatureSpeed(featureId, speed)
-                end
-            end
-        end,
-    })
-    movementOptions:AddSlider("HOLLOWED_SupportOffset", {
-        Text = "Local Support Offset",
-        Default = 0, Min = -1.5, Max = 1.5, Rounding = 2,
-        Suffix = " studs",
-        Callback = function(offset)
-            if manager:HasFeature("GroundedFlyExperimental") then
-                manager:SetFeatureOffset("GroundedFlyExperimental", offset)
-            end
-        end,
-    })
-    movementOptions:AddLabel("Local support does NOT establish server ground.")
-    movementOptions:AddLabel("Wings are cosmetic and cannot authorize flight.")
-
-    for _, entry in ipairs({
-        { "Character", "character" }, { "Humanoid", "humanoid" },
-        { "FloorMaterial", "floor" }, { "Root Position", "position" },
-        { "Root Velocity", "velocity" }, { "Anchored", "anchored" },
-        { "Active Controller", "controller" }, { "Speed", "speed" },
-        { "Airborne", "air" }, { "State Transition", "transition" },
-        { "Position Jumps", "jumps" },
-    }) do
-        self._labels[entry[2]] = characterBox:AddLabel(entry[1] .. ": --")
-    end
-    for _, entry in ipairs({
-        { "Controller", "groundedEnabled" }, { "Platform", "platformExists" },
-        { "Platform Position", "platformPos" }, { "Offset", "offset" },
-        { "Contact", "contact" }, { "Feet Distance", "distance" },
-        { "Server Authority", "server" },
-    }) do
-        self._labels[entry[2]] = supportBox:AddLabel(entry[1] .. ": --")
-    end
-    self._labels.server:SetText("Server Authority: NOT AVAILABLE")
-
-    self._labels.log = logBox:AddLabel("No events recorded.", true)
-    self._labels.summary = comparisonBox:AddLabel("Skywalker: no sample\nClassic: no sample", true)
-
-    logBox:AddButton("Clear Logs", function()
-        table.clear(self._log)
-        self:_drawLog()
-    end)
-    logBox:AddButton("Copy Diagnostics", function()
-        local snapshot = self:_diagnosticsText()
-        local clipboard = (type(setclipboard) == "function" and setclipboard)
-            or (type(toclipboard) == "function" and toclipboard)
-        if clipboard then
-            local ok = pcall(clipboard, snapshot)
-            if ok then
-                self:Notify("Diagnostics copied")
-                return
-            end
-        end
-        -- Upstream library supports a TextBox via AddInput; expose a selectable
-        -- fallback in the original style rather than depending on F9.
-        if self._copyInput and self._copyInput.SetValue then
-            self._copyInput:SetValue(snapshot)
-        end
-        self:Notify("Clipboard unavailable: select export text below")
-    end)
-    self._copyInput = logBox:AddInput("HOLLOWED_Export", {
-        Text = "Selectable Export",
-        Default = "Press Copy Diagnostics",
-        Finished = false,
-        ClearTextOnFocus = false,
-    })
-    logBox:AddButton("Pause / Resume Live Values", function()
-        self._paused = not self._paused
-        self:Notify(self._paused and "Live display paused" or "Live display resumed")
-    end)
-    comparisonBox:AddLabel("Activate genuine Skywalker yourself, then record.")
-    comparisonBox:AddButton("Record Skywalker", function()
-        if self:_activeController() ~= "OFF" then
-            self:Notify("Disable HOLLOWED movement controllers first")
-            return
-        end
-        self:_startComparison("Skywalker")
-    end)
-    comparisonBox:AddButton("Record Classic", function()
-        if not manager:GetFeatureState("FlyClassicStudio") then
-            self:Notify("Enable Classic Fly before recording")
-            return
-        end
-        self:_startComparison("Classic")
-    end)
-    comparisonBox:AddButton("Stop / Save", function()
-        self:_stopComparison()
-    end)
-
-    interfaceBox:AddLabel("Original HYDROXIDE Obsidian UI library")
-    interfaceBox:AddLabel("HOLLOWED functionality / original visual components")
-    interfaceBox:AddLabel("RightControl: show or hide")
-    interfaceBox:AddButton("Hide Window", function()
-        library:Toggle(false)
-    end)
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ClassicWingsVisuals", "ChestESP", "DiggingESP", "ShipwreckESP",
-            "WalkSpeed", "FlyClassicStudio", "GroundedFlyExperimental",
+            "ChestESP", "DiggingESP", "ShipwreckESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9500,16 +9366,6 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
         manager:RegisterFeature("ShipwreckESP", ShipwreckESP.new())
-        -- WalkSpeed provided by bundle
-        manager:RegisterFeature("WalkSpeed", WalkSpeed.new())
-        -- FlyClassicStudio provided by bundle
-        manager:RegisterFeature("FlyClassicStudio", FlyClassicStudio.new())
-        -- ClassicWingsVisuals provided by bundle
-        manager:RegisterFeature("ClassicWingsVisuals", ClassicWingsVisuals.new(manager))
-        -- Local-only support contact diagnostic: never asks the server for authority.
-        -- The separate server-backed module remains available for owned test places.
-        -- GroundedFlyClient provided by bundle
-        manager:RegisterFeature("GroundedFlyExperimental", GroundedFlyClient.new())
     end,
 }
 
@@ -9609,7 +9465,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. Original HYDROXIDE UI: Visuals / Movement / Diagnostics. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: Visuals / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
