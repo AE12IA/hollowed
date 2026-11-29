@@ -9038,7 +9038,7 @@ function Window.new(manager, placeId)
     local trinketBox = visualTab:AddRightGroupbox("Trinket ESP")
     local ingredientBox = visualTab:AddLeftGroupbox("Ingredient ESP")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: Ingredients-20261129-v1")
+    configurationBox:AddLabel("Build: Ingredients-20261129-v2")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9071,6 +9071,8 @@ function Window.new(manager, placeId)
     trinketBox:AddLabel("Only objects currently streamed into Workspace.")
     addToggle(ingredientBox, "FoiralESP", "Foiral ESP", "TrinketSpot ingredient markers")
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "TrinketSpot ingredient markers")
+    addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "TrinketSpot ingredient markers")
+    addToggle(ingredientBox, "GreyMushroomESP", "Grey Mushroom ESP", "TrinketSpot ingredient markers")
     ingredientBox:AddLabel("Ingredient markers are OFF by default.")
     local ingredientStatus=ingredientBox:AddLabel("Detected: enable an ingredient toggle")
     local trinketStatus=trinketBox:AddLabel("Detected: enable a trinket toggle")
@@ -9091,7 +9093,8 @@ function Window.new(manager, placeId)
         end
         trinketStatus:SetText(#fragments>0 and table.concat(fragments," | ") or "Detected: enable a trinket toggle")
         local ingredients={}
-        for _,info in ipairs({{"FoiralESP","Foiral"},{"VantaBlackESP","Vanta"}}) do
+        for _,info in ipairs({{"FoiralESP","Foiral"},{"VantaBlackESP","Vanta"},
+            {"HealPlantESP","Heal Plant"},{"GreyMushroomESP","Grey Mushroom"}}) do
             if manager:GetFeatureState(info[1]) then
                 local found,visible=manager:GetFeatureTelemetry(info[1])
                 ingredients[#ingredients+1]=string.format("%s %d/%d", info[2], found or 0, visible or 0)
@@ -9103,7 +9106,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LifeEssenceESP", "AmuletESP", "GoldAmuletESP", "AbyssEssenceESP",
-            "FoiralESP", "VantaBlackESP",
+            "FoiralESP", "VantaBlackESP", "HealPlantESP", "GreyMushroomESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9375,6 +9378,8 @@ local TRINKET_DEFS = {
     AbyssEssence = {name="Abyss Essence", color=Color3.fromRGB(185,118,255)},
     Foiral = {name="Foiral", color=Color3.fromRGB(115,235,142)},
     VantaBlack = {name="Vanta Black", color=Color3.fromRGB(205,205,225)},
+    HealPlant = {name="Heal Plant", color=Color3.fromRGB(95,230,130)},
+    GreyMushroom = {name="Grey Mushroom", color=Color3.fromRGB(175,185,196)},
 }
 local function normalizeTrinketName(name)
     return string.lower((string.gsub(name, "[^%w]", "")))
@@ -9619,6 +9624,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("AbyssEssenceESP", TrinketESP.new("AbyssEssence"))
         manager:RegisterFeature("FoiralESP", TrinketESP.new("Foiral"))
         manager:RegisterFeature("VantaBlackESP", TrinketESP.new("VantaBlack"))
+        manager:RegisterFeature("HealPlantESP", TrinketESP.new("HealPlant"))
+        manager:RegisterFeature("GreyMushroomESP", TrinketESP.new("GreyMushroom"))
     end,
 }
 
