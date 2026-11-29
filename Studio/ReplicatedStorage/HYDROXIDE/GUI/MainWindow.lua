@@ -1062,7 +1062,8 @@ function MainWindow:_refreshStatus()
     end
     if self._flyStatusLabel then
         self._flyStatusLabel.Text = self._manager:GetFeatureState("Fly") and "Regular"
-            or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic" or "OFF")
+            or (self._manager:GetFeatureState("FlyClassicStudio") and "Classic"
+                or (self._manager:GetFeatureState("GroundedFlyExperimental") and "Grounded Exp" or "OFF"))
     end
 end
 
