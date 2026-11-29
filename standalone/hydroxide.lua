@@ -9048,28 +9048,7 @@ function Window.new(manager, placeId)
             Tooltip = tooltip or "",
             Callback = function(enabled)
                 if self._closed or self._syncing then return end
-                -- Only one movement/flight physics controller at a time.
-                if enabled then
-                    if featureId == "FlyClassicStudio" or featureId == "GroundedFlyExperimental" then
-                        for _, other in ipairs({ "WalkSpeed", "FlyClassicStudio", "GroundedFlyExperimental" }) do
-                            if other ~= featureId and manager:HasFeature(other) then
-                                manager:SetFeatureState(other, false)
-                            end
-                        end
-                    elseif featureId == "WalkSpeed" then
-                        for _, other in ipairs({ "FlyClassicStudio", "GroundedFlyExperimental" }) do
-                            if manager:HasFeature(other) then
-                                manager:SetFeatureState(other, false)
-                            end
-                        end
-                    elseif featureId == "ClassicWingsVisuals"
-                        and not manager:GetFeatureState("FlyClassicStudio") then
-                        self:Notify("Enable Classic Fly first; wings are cosmetic only")
-                        self:_syncToggle(featureId)
-                        return
-                    end
-                end
-                local ok, err = manager:SetFeatureState(featureId, enabled)
+                        local ok, err = manager:SetFeatureState(featureId, enabled)
                 if not ok then
                     self:Notify(label .. ": " .. tostring(err))
                 end
@@ -9100,9 +9079,6 @@ function Window.new(manager, placeId)
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         self:_syncToggle(id)
         self:_appendLog(id .. (enabled and " enabled" or " disabled"))
-    end))
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        self:_sample(dt)
     end))
     self._maid:Give(self._gui.Destroying:Connect(function()
         if not self._closed then self:Destroy() end
