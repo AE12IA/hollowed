@@ -57,6 +57,30 @@ function GroundedClient:GetTelemetry()
         self._localContact and "Y" or "N")
 end
 
+-- Read-only inspection for the in-GUI debug panel. All readings are LOCAL.
+function GroundedClient:GetDebugInfo()
+    local part = self._platform
+    local root = self._root
+    local humanoid = self._humanoid
+    local exists = part ~= nil and part.Parent ~= nil
+    local feetDistance = nil
+    if exists and root and root.Parent and humanoid then
+        local feetY = root.Position.Y - humanoid.HipHeight - root.Size.Y / 2
+        feetDistance = feetY - (part.Position.Y + part.Size.Y / 2)
+    end
+    return {
+        Enabled = self._active,
+        PlatformExists = exists,
+        PlatformPosition = exists and part.Position or nil,
+        VerticalOffset = self._offset,
+        LocalContactCandidate = self._localContact,
+        FeetToPlatform = feetDistance,
+        FloorMaterial = humanoid and humanoid.FloorMaterial.Name or "Unknown",
+        HumanoidState = humanoid and humanoid:GetState().Name or "Unknown",
+        Authority = "Client only - server contact unknown",
+    }
+end
+
 function GroundedClient:_removePlatform()
     if self._platform then
         self._platform:Destroy()
