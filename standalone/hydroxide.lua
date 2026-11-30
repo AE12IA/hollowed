@@ -10356,4 +10356,28 @@ end)
 if not ok then
     warn("[HOLLOWED] Startup failed: " .. tostring(failure))
     session:Cleanup()
+    -- This runtime handles startup errors internally, so the loader's
+    -- xpcall does not detect them. Display the reason in-game.
+    pcall(function()
+        local pg=player:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local previous=pg:FindFirstChild("HOLLOWED_StartupError")
+        if previous then previous:Destroy() end
+        local gui=Instance.new("ScreenGui")
+        gui.Name="HOLLOWED_StartupError"
+        gui.ResetOnSpawn=false
+        gui.DisplayOrder=10000
+        local label=Instance.new("TextLabel")
+        label.Size=UDim2.fromOffset(850,90)
+        label.AnchorPoint=Vector2.new(0.5,0)
+        label.Position=UDim2.new(0.5,0,0,65)
+        label.BackgroundColor3=Color3.fromRGB(34,12,12)
+        label.TextColor3=Color3.fromRGB(255,230,230)
+        label.TextWrapped=true
+        label.Font=Enum.Font.Code
+        label.TextSize=15
+        label.Text="HOLLOWED runtime startup error: "..tostring(failure):sub(1,370)
+        label.Parent=gui
+        gui.Parent=pg
+    end)
 end
