@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: lighting-safe-07
+-- Revision: lighting-stable-08
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9882,18 +9882,11 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
-    -- Keep lighting independent from GUI creation failures: if the library
-    -- refuses a second left groupbox, place toggles in the existing ESP panel.
+    -- Use the existing World ESP panel, avoiding a second left-column groupbox.
     local lightingBox=espBox
-    local lightingGroupOK,lightingGroup=pcall(function()
-        return visualTab:AddLeftGroupbox("Lighting")
-    end)
-    if lightingGroupOK and lightingGroup then
-        lightingBox=lightingGroup
-    end
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / SAFE-07")
+    configurationBox:AddLabel("color-v1 / LIGHT-08")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10499,7 +10492,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: lighting-safe-07 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: lighting-stable-08 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
