@@ -9866,7 +9866,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v7")
+    configurationBox:AddLabel("Build: color-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
