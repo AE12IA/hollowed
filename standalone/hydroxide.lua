@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-detection-roster-23
--- ReleaseNumber: 23
+-- Revision: native-playerlist-mana-24
+-- ReleaseNumber: 24
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 23)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-23")
+    self._gui:SetAttribute("HOLLOWED_Release", 24)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-24")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10186,7 +10186,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-23")
+    configurationBox:AddLabel("color-v1 / JOIN-24")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10688,89 +10688,177 @@ function Window.new(manager, placeId)
     end))
     for _,p in ipairs(Players:GetPlayers()) do detectStaff(p) end
 
-    -- Independent roster: works without player characters (menu/gacha in same place).
-    local rosterEnabled=true
-    local rosterGui=Instance.new("ScreenGui")
-    rosterGui.Name="HOLLOWED_PersistentPlayerList"
-    rosterGui.ResetOnSpawn=false
-    rosterGui.IgnoreGuiInset=false
-    rosterGui.DisplayOrder=125
-    local rosterFrame=Instance.new("Frame")
-    rosterFrame.Name="Panel"
-    rosterFrame.AnchorPoint=Vector2.new(1,0)
-    rosterFrame.Position=UDim2.new(1,-14,0,125)
-    rosterFrame.Size=UDim2.fromOffset(235,275)
-    rosterFrame.BackgroundColor3=Color3.fromRGB(17,17,20)
-    rosterFrame.BackgroundTransparency=0.1
-    rosterFrame.BorderColor3=Color3.fromRGB(45,45,48)
-    rosterFrame.Parent=rosterGui
-    local rosterTitle=Instance.new("TextLabel")
-    rosterTitle.Size=UDim2.new(1,-12,0,28)
-    rosterTitle.Position=UDim2.fromOffset(6,0)
-    rosterTitle.BackgroundTransparency=1
-    rosterTitle.Text="Players in server"
-    rosterTitle.TextColor3=Color3.new(1,1,1)
-    rosterTitle.TextSize=14
-    rosterTitle.Font=Enum.Font.Code
-    rosterTitle.TextXAlignment=Enum.TextXAlignment.Left
-    rosterTitle.Parent=rosterFrame
-    local rosterScroll=Instance.new("ScrollingFrame")
-    rosterScroll.Position=UDim2.fromOffset(6,30)
-    rosterScroll.Size=UDim2.new(1,-12,1,-36)
-    rosterScroll.BackgroundTransparency=1
-    rosterScroll.BorderSizePixel=0
-    rosterScroll.ScrollBarThickness=4
-    rosterScroll.CanvasSize=UDim2.fromOffset(0,0)
-    rosterScroll.Parent=rosterFrame
-    local rosterLayout=Instance.new("UIListLayout")
-    rosterLayout.SortOrder=Enum.SortOrder.LayoutOrder
-    rosterLayout.Padding=UDim.new(0,3)
-    rosterLayout.Parent=rosterScroll
-    rosterGui.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
-    self._maid:Give(rosterGui)
-    local function refreshRoster()
-        if self._closed or not rosterEnabled then return end
-        for _,child in ipairs(rosterScroll:GetChildren()) do
-            if child:IsA("TextLabel") then child:Destroy() end
+    -- Keep the game's ORIGINAL PlayerList instance visible across in-place menus.
+    -- No cloned HUD, no duplicated names; restores original ancestry when disabled.
+    local nativeListEnabled=true
+    local nativeList=nil
+    local nativeParent=nil
+    local nativePosition=nil
+    local nativeSize=nil
+    local nativeAnchor=nil
+    local nativeVisible=nil
+    local nativeHolder=Instance.new("ScreenGui")
+    nativeHolder.Name="HOLLOWED_NativePlayerListHost"
+    nativeHolder.ResetOnSpawn=false
+    nativeHolder.IgnoreGuiInset=true
+    nativeHolder.DisplayOrder=120
+    nativeHolder.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+    self._maid:Give(nativeHolder)
+    -- Clean up the old custom roster if an older build remains loaded.
+    for _,root in ipairs({Players.LocalPlayer.PlayerGui,game:GetService("CoreGui")}) do
+        if root then
+            local old=root:FindFirstChild("HOLLOWED_PersistentPlayerList")
+            if old then pcall(function() old:Destroy() end) end
         end
-        local people=Players:GetPlayers()
-        table.sort(people,function(x,y) return x.Name:lower()<y.Name:lower() end)
-        rosterTitle.Text="Players in server ("..#people..")"
-        for index,p in ipairs(people) do
-            local row=Instance.new("TextLabel")
-            row.Name="User_"..p.UserId
-            row.Size=UDim2.new(1,-8,0,27)
-            row.BackgroundColor3=Color3.fromRGB(29,29,33)
-            row.BackgroundTransparency=0.15
-            row.TextColor3=p==Players.LocalPlayer and Color3.fromRGB(140,210,255) or Color3.fromRGB(240,240,240)
-            row.Font=Enum.Font.Code
-            row.TextSize=12
-            row.TextXAlignment=Enum.TextXAlignment.Left
-            row.TextTruncate=Enum.TextTruncate.AtEnd
-            row.Text="  "..p.DisplayName.." (@"..p.Name..")"
-            row.LayoutOrder=index
-            row.Parent=rosterScroll
-        end
-        rosterScroll.CanvasSize=UDim2.fromOffset(0,#people*30+6)
     end
-    rosterBox:AddToggle("HOLLOWED_AlwaysShowPlayers",{
-        Text="Always Show Player List",
+    local function restoreNative()
+        if nativeList and nativeList.Parent==nativeHolder and nativeParent then
+            pcall(function()
+                nativeList.Parent=nativeParent
+                nativeList.Position=nativePosition
+                nativeList.Size=nativeSize
+                nativeList.AnchorPoint=nativeAnchor
+                nativeList.Visible=nativeVisible
+            end)
+        end
+        nativeList=nil
+        nativeParent=nil
+    end
+    local function findNative()
+        for _,root in ipairs({Players.LocalPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
+            if root then
+                for _,obj in ipairs(root:GetDescendants()) do
+                    if obj.Name=="PlayerList" and obj:IsA("GuiObject")
+                        and obj~=nativeHolder and not obj:IsDescendantOf(nativeHolder)
+                        and obj:FindFirstChild("Row",true) then
+                        return obj
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    local nativeStatus=rosterBox:AddLabel("Uses the game's own player list")
+    local function adoptNative()
+        if not nativeListEnabled or self._closed then return end
+        if nativeList and nativeList.Parent==nativeHolder then
+            if not nativeList.Visible then nativeList.Visible=true end
+            return
+        end
+        local list=findNative()
+        if not list then
+            nativeStatus:SetText("Game PlayerList not found yet")
+            return
+        end
+        local absolute=list.AbsolutePosition
+        local size=list.AbsoluteSize
+        local camera=workspace.CurrentCamera
+        local viewport=camera and camera.ViewportSize or Vector2.new(1920,1080)
+        local right=math.max(0,viewport.X-(absolute.X+size.X))
+        nativeList=list
+        nativeParent=list.Parent
+        nativePosition=list.Position
+        nativeSize=list.Size
+        nativeAnchor=list.AnchorPoint
+        nativeVisible=list.Visible
+        local ok,err=pcall(function()
+            list.Parent=nativeHolder
+            list.AnchorPoint=Vector2.new(1,0)
+            list.Position=UDim2.new(1,-right,0,absolute.Y)
+            list.Size=UDim2.fromOffset(math.max(1,size.X),math.max(1,size.Y))
+            list.Visible=true
+        end)
+        if ok then
+            nativeStatus:SetText("Original game PlayerList active")
+        else
+            nativeStatus:SetText("Unable to keep game PlayerList visible")
+            warn("[HOLLOWED] Native PlayerList: "..tostring(err))
+            restoreNative()
+        end
+    end
+    rosterBox:AddToggle("HOLLOWED_NativePlayerList",{
+        Text="Show Original Player List in Menus",
         Default=true,
-        Tooltip="Keep a separate roster visible in menus in the same Roblox server",
+        Tooltip="Keeps the game's actual PlayerList element, not a separate list",
         Callback=function(enabled)
-            rosterEnabled=enabled==true
-            rosterGui.Enabled=rosterEnabled
-            if rosterEnabled then refreshRoster() end
+            nativeListEnabled=enabled==true
+            if nativeListEnabled then adoptNative() else
+                restoreNative()
+                nativeStatus:SetText("Original list behavior restored")
+            end
         end,
     })
-    rosterBox:AddLabel("Current server only (including menu/gacha).")
-    self._maid:Give(Players.PlayerAdded:Connect(function()
-        task.defer(refreshRoster)
+    local nativeTimer=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if not nativeListEnabled or self._closed then return end
+        nativeTimer+=dt
+        if nativeTimer<0.5 then return end
+        nativeTimer=0
+        adoptNative()
     end))
-    self._maid:Give(Players.PlayerRemoving:Connect(function()
-        task.defer(refreshRoster)
+    self._nativeListCleanup=restoreNative
+    task.defer(adoptNative)
+
+    -- Better Mana Charge from HYDROXIDE: G starts/retries Charge while held,
+    -- and StopCharge on release. Game-specific RemoteEvent is required.
+    local betterManaEnabled=false
+    local chargeToken=0
+    local manaControls=utilityTab:AddLeftGroupbox("Mana")
+    local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
+    local function manaRemote()
+        local char=Players.LocalPlayer.Character
+        local network=char and char:FindFirstChild("Network")
+        return network and network:IsA("RemoteEvent") and network or nil
+    end
+    local function manaSend(command)
+        local remote=manaRemote()
+        if not remote then return false end
+        return pcall(function() remote:FireServer(command) end)
+    end
+    local function stopMana()
+        chargeToken+=1
+        manaSend("StopCharge")
+    end
+    manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
+        Text="Better Mana Charge",
+        Default=false,
+        Tooltip="Hold G to retry Charge; releases StopCharge. Requires game Network RemoteEvent.",
+        Callback=function(value)
+            betterManaEnabled=value==true
+            if not betterManaEnabled then
+                stopMana()
+                manaStatus:SetText("Better Mana Charge: off (G)")
+            else
+                manaStatus:SetText("Hold G to charge mana")
+            end
+        end,
+    })
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
+        if self._closed or not betterManaEnabled or processed or input.KeyCode~=Enum.KeyCode.G then return end
+        if not manaRemote() then
+            manaStatus:SetText("Game Network RemoteEvent not found")
+            return
+        end
+        chargeToken+=1
+        local token=chargeToken
+        local character=Players.LocalPlayer.Character
+        task.spawn(function()
+            while not self._closed and betterManaEnabled and token==chargeToken
+                and UserInputService:IsKeyDown(Enum.KeyCode.G)
+                and Players.LocalPlayer.Character==character do
+                local ch=Players.LocalPlayer.Character
+                if ch and not ch:FindFirstChild("Charge") then
+                    manaSend("Charge")
+                end
+                task.wait(0.15)
+            end
+            if token==chargeToken then stopMana() end
+        end)
     end))
-    refreshRoster()
+    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
+        if input.KeyCode==Enum.KeyCode.G and betterManaEnabled then stopMana() end
+    end))
+    self._betterManaCleanup=stopMana
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
@@ -11156,6 +11244,8 @@ function Window:Destroy()
     self._closed = true
     self._lightingControls:Cleanup()
     if self._proximityCleanup then self._proximityCleanup() end
+    if self._nativeListCleanup then self._nativeListCleanup() end
+    if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
