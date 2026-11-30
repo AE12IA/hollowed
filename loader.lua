@@ -1,9 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Primary release: color-v1 / SAFE-07 (short visible Session label; safe lighting).
--- Backup is the last release known to open during live user testing.
+-- Current release: color-v1 / LIGHT-08 with lighting controls in visible World ESP panel.
+-- No silent fallback: show a visible error instead of loading an older version.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/03f1b280cb01bfe1876136ebd8fd911a17dab547/standalone/hydroxide.lua"
-local BACKUP="https://raw.githubusercontent.com/AE12IA/hollowed/f7da0e882a15e037439d2c246c7d059068c135df/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/80479206c30e0e38ed190d090f50e02a300bf7aa/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -86,20 +85,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading color-v1 / SAFE-07...")
+message("Loading color-v1 / LIGHT-08...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
-    print("[HOLLOWED] Current build started.")
-    return
+    print("[HOLLOWED] Loaded color-v1 / LIGHT-08")
+else
+    message("LIGHT-08 startup failed; no older build will be loaded. "..tostring(err))
 end
-message("Current build failed: "..tostring(err).." | Trying last working build...")
-local backupOk,backupError=runVersion(BACKUP)
-if backupOk then
-    clearErrors()
-    -- Do not hide the problem behind a silently loaded older version.
-    message("Loaded previous revision (without Lighting). New lighting-safe-07 failed: "..tostring(err))
-    warn("[HOLLOWED] Fallback activated: "..tostring(err))
-    return
-end
-message("Current: "..tostring(err).." | Backup: "..tostring(backupError))
