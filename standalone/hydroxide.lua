@@ -1474,6 +1474,15 @@ function PlayerESP:_update()
                     highlight.Parent=pg
                     data.gui,data.label,data.box,data.highlight=gui,label,box,highlight
                 end
+                -- Known group staff use purple for their ESP decorations.
+                local staff=player:GetAttribute("HOLLOWED_StaffRole")~=nil
+                local accent=staff and Color3.fromRGB(180,90,255) or Color3.fromRGB(255,255,255)
+                if data.label then data.label.TextColor3=accent end
+                if data.box then data.box.Color3=accent end
+                if data.highlight then
+                    data.highlight.FillColor=staff and Color3.fromRGB(125,40,210) or Color3.fromRGB(120,165,255)
+                    data.highlight.OutlineColor=accent
+                end
                 local distance=(root.Position-cameraPos).Magnitude
                 local fragments={}
                 if PLAYER_ESP_OPTIONS.Name then
@@ -10980,7 +10989,8 @@ function Window.new(manager, placeId)
         Tooltip="Overrides menu camera while observing a loaded character.",
         Callback=function(enabled) forceMenuSpectate=enabled==true end,
     })
-    local menuCamConnection=RunService.RenderStepped:Connect(function()
+    local menuCameraBinding="HOLLOWED_MenuSpectateCamera"
+    RunService:BindToRenderStep(menuCameraBinding,Enum.RenderPriority.Camera.Value+50,function()
         if self._closed or not forceMenuSpectate then return end
         local observed=observeController and observeController:GetObservedPlayer()
         if not observed then return end
@@ -10997,7 +11007,9 @@ function Window.new(manager, placeId)
         camera.CFrame=CFrame.lookAt(focus+behind,focus)
         camera.Focus=CFrame.new(focus)
     end)
-    self._maid:Give(menuCamConnection)
+    self._menuCameraCleanup=function()
+        pcall(function() RunService:UnbindFromRenderStep(menuCameraBinding) end)
+    end
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
@@ -11355,6 +11367,7 @@ function Window:Destroy()
     self._lightingControls:Cleanup()
     if self._proximityCleanup then self._proximityCleanup() end
     if self._staffColorsCleanup then self._staffColorsCleanup() end
+    if self._menuCameraCleanup then self._menuCameraCleanup() end
     if self._nativeListCleanup then self._nativeListCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
