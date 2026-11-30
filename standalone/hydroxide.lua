@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: server-hop-autoexec-17
--- ReleaseNumber: 17
+-- Revision: directional-mana-18
+-- ReleaseNumber: 18
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9965,6 +9965,148 @@ local function startServerHop(mode,notify)
     end
 end
 
+-- Directional Mana Run: adapted from the user's Backwards.ahk:
+-- double-tap within 200ms, tap W and Up, then hold W + directional arrow.
+-- A / D extend the original S-only behavior for lateral movement.
+-- This uses executor-provided synthetic input only when supported.
+local DirectionalManaRun={}
+DirectionalManaRun.__index=DirectionalManaRun
+function DirectionalManaRun.new(notify)
+    return setmetatable({
+        enabled=false,active=nil,pressed={},lastTap={},sequence=0,
+        connections={},held={},notify=notify,
+    },DirectionalManaRun)
+end
+local manaCodes={
+    [Enum.KeyCode.W]=0x57,
+    [Enum.KeyCode.Up]=0x26,
+    [Enum.KeyCode.Down]=0x28,
+    [Enum.KeyCode.Left]=0x25,
+    [Enum.KeyCode.Right]=0x27,
+}
+local manaDirections={
+    [Enum.KeyCode.S]=Enum.KeyCode.Down,
+    [Enum.KeyCode.A]=Enum.KeyCode.Left,
+    [Enum.KeyCode.D]=Enum.KeyCode.Right,
+}
+function DirectionalManaRun:_virtual()
+    if self.virtual~=nil then return self.virtual or nil end
+    local ok,service=pcall(function()
+        return game:GetService("VirtualInputManager")
+    end)
+    self.virtual=ok and service or false
+    return self.virtual or nil
+end
+function DirectionalManaRun:_send(key,isDown)
+    local vim=self:_virtual()
+    if vim then
+        local ok=pcall(function()
+            vim:SendKeyEvent(isDown,key,false,game)
+        end)
+        if ok then return true end
+    end
+    local env=type(getgenv)=="function" and getgenv() or _G
+    local fn=isDown and (env.keypress or keypress) or (env.keyrelease or keyrelease)
+    if type(fn)=="function" then
+        local ok=pcall(fn,manaCodes[key])
+        if ok then return true end
+    end
+    return false
+end
+function DirectionalManaRun:CanSend()
+    -- Service visibility is not proof of permission, so the first simulated
+    -- key still has error handling and all later failures stop the feature.
+    if self:_virtual() then return true end
+    local env=type(getgenv)=="function" and getgenv() or _G
+    return (type(env.keypress or keypress)=="function"
+        and type(env.keyrelease or keyrelease)=="function")
+end
+function DirectionalManaRun:_key(key,down)
+    if not self:_send(key,down) then
+        self:Stop()
+        if self.notify then self.notify("Directional Mana Run: synthetic input unavailable") end
+        return false
+    end
+    if down then self.held[key]=true else self.held[key]=nil end
+    return true
+end
+function DirectionalManaRun:Stop()
+    self.sequence+=1
+    self.active=nil
+    for key in pairs(self.held) do
+        self:_send(key,false)
+        self.held[key]=nil
+    end
+end
+function DirectionalManaRun:_start(key)
+    self:Stop()
+    self.active=key
+    local seq=self.sequence
+    task.spawn(function()
+        if not self.enabled or self.sequence~=seq or not self.pressed[key] then return end
+        -- Original AHK does: tap W, hold W, tap Up, tap direction, hold direction.
+        if not self:_key(Enum.KeyCode.W,true) then return end
+        task.wait(0.01)
+        if self.sequence~=seq then return end
+        if not self:_key(Enum.KeyCode.W,false) then return end
+        task.wait(0.01)
+        if self.sequence~=seq then return end
+        if not self:_key(Enum.KeyCode.W,true) then return end
+        if not self:_key(Enum.KeyCode.Up,true) then return end
+        if not self:_key(Enum.KeyCode.Up,false) then return end
+        local arrow=manaDirections[key]
+        if not self:_key(arrow,true) then return end
+        if not self:_key(arrow,false) then return end
+        self:_key(arrow,true)
+    end)
+end
+function DirectionalManaRun:Enable()
+    if self.enabled then return end
+    if not self:CanSend() then
+        if self.notify then self.notify("Directional Mana Run requires executor key input support") end
+        return false
+    end
+    self.enabled=true
+    local input=game:GetService("UserInputService")
+    self.connections[1]=input.InputBegan:Connect(function(event,processed)
+        if processed or not self.enabled then return end
+        local key=event.KeyCode
+        if not manaDirections[key] then return end
+        if self.pressed[key] then return end
+        self.pressed[key]=true
+        local now=os.clock()
+        local previous=self.lastTap[key]
+        self.lastTap[key]=now
+        if self.active and self.active~=key then
+            -- Left/right while mana-running: change direction immediately.
+            self:_start(key)
+        elseif previous and now-previous<=0.20 then
+            self.lastTap[key]=nil
+            self:_start(key)
+        end
+    end)
+    self.connections[2]=input.InputEnded:Connect(function(event)
+        local key=event.KeyCode
+        if not manaDirections[key] then return end
+        self.pressed[key]=nil
+        if self.active==key then self:Stop() end
+    end)
+    self.connections[3]=input.WindowFocusReleased:Connect(function()
+        self:Stop()
+        self.pressed={}
+        self.lastTap={}
+    end)
+    return true
+end
+function DirectionalManaRun:Disable()
+    self.enabled=false
+    self:Stop()
+    for _,connection in ipairs(self.connections) do connection:Disconnect() end
+    self.connections={}
+    self.pressed={}
+    self.lastTap={}
+end
+
 local MAX_EVENTS = 100
 local REFRESH_INTERVAL = 0.20
 
@@ -10004,6 +10146,7 @@ function Window.new(manager, placeId)
         _comparison = nil,
         _results = {},
         _lightingControls = LightingToggles.new(),
+        _manaRun = nil,
     }, Window)
 
     -- Library is the same dependency used by HYDROXIDE, not a visual imitation.
@@ -10032,20 +10175,21 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 17)
-    self._gui:SetAttribute("HOLLOWED_Revision", "HOP-17")
+    self._gui:SetAttribute("HOLLOWED_Release", 18)
+    self._gui:SetAttribute("HOLLOWED_Revision", "MANA-18")
 
     local visualTab = main:AddTab("Visuals", "eye")
-    local configTab = main:AddTab("Config", "save")
     local utilityTab = main:AddTab("Utilities", "wrench")
+    local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local lightingBox=utilityTab:AddLeftGroupbox("Environment")
+    local movementBox=utilityTab:AddLeftGroupbox("Movement")
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / HOP-17")
+    configurationBox:AddLabel("color-v1 / MANA-18")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10077,6 +10221,25 @@ function Window.new(manager, placeId)
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
+    self._manaRun=DirectionalManaRun.new(function(msg)
+        if not self._closed then self:Notify(msg) end
+    end)
+    movementBox:AddToggle("HOLLOWED_DirectionalManaRun", {
+        Text="Directional Mana Run",
+        Default=false,
+        Callback=function(enabled)
+            if self._closed then return end
+            if enabled then
+                if not self._manaRun:Enable() then
+                    local t=library.Toggles and library.Toggles.HOLLOWED_DirectionalManaRun
+                    if t then t:SetValue(false) end
+                end
+            else
+                self._manaRun:Disable()
+            end
+        end,
+    })
+    movementBox:AddLabel("Double-tap S / A / D, then hold.")
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
@@ -10284,6 +10447,10 @@ function Window.new(manager, placeId)
             end
         end
         self._lightingControls:Cleanup()
+        if self._manaRun then self._manaRun:Disable() end
+        if library.Toggles and library.Toggles.HOLLOWED_DirectionalManaRun then
+            library.Toggles.HOLLOWED_DirectionalManaRun:SetValue(false)
+        end
         if library.Toggles and library.Toggles.HOLLOWED_NoFog then
             library.Toggles.HOLLOWED_NoFog:SetValue(false)
         end
@@ -10535,6 +10702,7 @@ function Window:Destroy()
     if self._closed then return end
     self._closed = true
     self._lightingControls:Cleanup()
+    if self._manaRun then self._manaRun:Disable() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
