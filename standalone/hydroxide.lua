@@ -9747,6 +9747,7 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("M2 on a name in the game player list to observe.")
     playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
     playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
+    local observeController=manager._features.PlayerESP
     playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
         Text="Wider Spectate Terrain (Experimental)",
         Default=false,
@@ -9771,7 +9772,6 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("Server can still remove streamed terrain.")
     local streamStatus=playerBox:AddLabel("Terrain: Idle")
     local wideStatus=playerBox:AddLabel("Outer terrain: Off")
-    local observeController=manager._features.PlayerESP
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
         if not observeController then return end
         if input.UserInputType==Enum.UserInputType.MouseButton2 then
