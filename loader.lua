@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: color-v1; verified player HP pairs (unknown if unavailable), precise spectating, auto streaming.
+-- Current release: color-v1 / hp-check-02, with a unique displayed revision to verify the running build.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/6f6fff7a02e944b324868701746234c0456be09c/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/9ad671329641db8f32d65ebc9f00ea4334e5b87e/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -34,7 +34,8 @@ for attempt=1,3 do
         and string.find(candidate, 'M2 on player list; no exact player row matched', 1, true)
         and not string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and string.find(candidate, 'Build: color-v1', 1, true)
-        and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1")', 1, true)
+        and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1 | Revision: hp-check-02")', 1, true)
+        and string.find(candidate, '-- Revision: hp-check-02', 1, true)
         and not string.find(candidate, 'configurationBox:AddLabel("Build: PlayerListObserve-', 1, true)
         and string.find(candidate, 'local function numericValue(container,key)', 1, true)
         and string.find(candidate, 'gameCurrent,gameMaximum=checkPair(container)', 1, true)
