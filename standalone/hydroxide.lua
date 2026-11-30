@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: native-playerlist-mana-24
--- ReleaseNumber: 24
+-- Revision: staff-purple-menu-camera-25
+-- ReleaseNumber: 25
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 24)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-24")
+    self._gui:SetAttribute("HOLLOWED_Release", 25)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-25")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10186,7 +10186,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-24")
+    configurationBox:AddLabel("color-v1 / JOIN-25")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10597,6 +10597,15 @@ function Window.new(manager, placeId)
     local staffSoundEnabled=true
     local alertedStaff={}
     local staffToken=0
+    local staffBannerToken=0
+    local staffColor=Color3.fromRGB(180,90,255)
+    local staffOriginalColors={}
+    local function clearStaffColors()
+        for label,original in pairs(staffOriginalColors) do
+            if label and label.Parent then pcall(function() label.TextColor3=original end) end
+        end
+        table.clear(staffOriginalColors)
+    end
     local staffNotice=staffBox:AddLabel("Group 8291158 | scanning current server")
     local staffSound=Instance.new("Sound")
     staffSound.Name="HOLLOWED_StaffAlert"
@@ -10619,6 +10628,7 @@ function Window.new(manager, placeId)
             role=tostring(role or ""):gsub("^%s+",""):gsub("%s+$","")
             if not STAFF_ROLES[role:lower()] or alertedStaff[player.UserId] then return end
             alertedStaff[player.UserId]=true
+            pcall(function() player:SetAttribute("HOLLOWED_StaffRole",role) end)
             staffNotice:SetText("DETECTED: "..player.Name.." ("..role..")")
             local notice="STAFF DETECTED: "..player.DisplayName.." (@"..player.Name..") - "..role
             warn("[HOLLOWED] "..notice)
@@ -10629,10 +10639,16 @@ function Window.new(manager, placeId)
                     staffSound:Play()
                 end)
             end
-            -- Long-lived in-game banner rather than the library's short toast.
+            staffBannerToken+=1
+            local bannerToken=staffBannerToken
             if self._staffBannerText then
                 self._staffBannerText.Text=notice
                 self._staffBannerText.Visible=true
+                task.delay(10,function()
+                    if self._staffBannerText and bannerToken==staffBannerToken then
+                        self._staffBannerText.Visible=false
+                    end
+                end)
             end
         end)
     end
@@ -10642,6 +10658,11 @@ function Window.new(manager, placeId)
             staffEnabled=enabled==true
             staffToken+=1
             if not staffEnabled then
+                staffBannerToken+=1
+                clearStaffColors()
+                for _,p in ipairs(Players:GetPlayers()) do
+                    pcall(function() p:SetAttribute("HOLLOWED_StaffRole",nil) end)
+                end
                 staffNotice:SetText("Staff detection disabled")
                 if self._staffBannerText then self._staffBannerText.Visible=false end
                 staffSound:Stop()
@@ -10685,8 +10706,71 @@ function Window.new(manager, placeId)
     self._maid:Give(Players.PlayerAdded:Connect(detectStaff))
     self._maid:Give(Players.PlayerRemoving:Connect(function(player)
         alertedStaff[player.UserId]=nil
+        pcall(function() player:SetAttribute("HOLLOWED_StaffRole",nil) end)
     end))
     for _,p in ipairs(Players:GetPlayers()) do detectStaff(p) end
+
+    -- Recolor the game's existing player-list rows only for identified staff.
+    local function tintStaffNames()
+        if not staffEnabled then return end
+        local keep={}
+        for _,root in ipairs({Players.LocalPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
+            if root then
+                for _,list in ipairs(root:GetDescendants()) do
+                    if list.Name=="PlayerList" and list:IsA("GuiObject") then
+                        for _,row in ipairs(list:GetDescendants()) do
+                            if row.Name=="Row" and row:IsA("GuiObject") then
+                                local username=row:FindFirstChild("Username",true)
+                                local display=row:FindFirstChild("CharacterName",true)
+                                local candidate=nil
+                                if username and username:IsA("TextLabel") then
+                                    candidate=Players:FindFirstChild(username.Text:gsub("^@",""))
+                                end
+                                if not candidate and display and display:IsA("TextLabel") then
+                                    for _,p in ipairs(Players:GetPlayers()) do
+                                        if p.Name==display.Text or p.DisplayName==display.Text then
+                                            candidate=p
+                                            break
+                                        end
+                                    end
+                                end
+                                if candidate and candidate:GetAttribute("HOLLOWED_StaffRole") then
+                                    for _,label in ipairs({username,display}) do
+                                        if label and label:IsA("TextLabel") then
+                                            if staffOriginalColors[label]==nil then
+                                                staffOriginalColors[label]=label.TextColor3
+                                            end
+                                            label.TextColor3=staffColor
+                                            keep[label]=true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for label,original in pairs(staffOriginalColors) do
+            if not keep[label] or not label.Parent then
+                if label.Parent then pcall(function() label.TextColor3=original end) end
+                staffOriginalColors[label]=nil
+            end
+        end
+    end
+    local staffTintElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        staffTintElapsed+=dt
+        if staffTintElapsed<0.5 then return end
+        staffTintElapsed=0
+        tintStaffNames()
+    end))
+    self._staffColorsCleanup=function()
+        clearStaffColors()
+        for _,p in ipairs(Players:GetPlayers()) do
+            pcall(function() p:SetAttribute("HOLLOWED_StaffRole",nil) end)
+        end
+    end
 
     -- Keep the game's ORIGINAL PlayerList instance visible across in-place menus.
     -- No cloned HUD, no duplicated names; restores original ancestry when disabled.
@@ -10764,7 +10848,7 @@ function Window.new(manager, placeId)
         local ok,err=pcall(function()
             list.Parent=nativeHolder
             list.AnchorPoint=Vector2.new(1,0)
-            list.Position=UDim2.new(1,-right,0,absolute.Y)
+            list.Position=UDim2.new(1,-right,0,math.max(145,absolute.Y))
             list.Size=UDim2.fromOffset(math.max(1,size.X),math.max(1,size.Y))
             list.Visible=true
         end)
@@ -10888,6 +10972,32 @@ function Window.new(manager, placeId)
             workspace.CurrentCamera.CameraSubject=hum
         end
     end))
+    -- Override menu cutscene cameras while spectating a loaded player.
+    local forceMenuSpectate=true
+    playerBox:AddToggle("HOLLOWED_MenuSpectate",{
+        Text="Spectate Through Menu Cutscene",
+        Default=true,
+        Tooltip="Overrides menu camera while observing a loaded character.",
+        Callback=function(enabled) forceMenuSpectate=enabled==true end,
+    })
+    local menuCamConnection=RunService.RenderStepped:Connect(function()
+        if self._closed or not forceMenuSpectate then return end
+        local observed=observeController and observeController:GetObservedPlayer()
+        if not observed then return end
+        local character=observed.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local camera=workspace.CurrentCamera
+        if not root or not camera then return end
+        local myChar=Players.LocalPlayer.Character
+        local myHum=myChar and myChar:FindFirstChildOfClass("Humanoid")
+        if myHum and camera.CameraType~=Enum.CameraType.Scriptable then return end
+        local focus=root.Position+Vector3.new(0,2,0)
+        local behind=root.CFrame.LookVector*(-12)+Vector3.new(0,5,0)
+        camera.CameraType=Enum.CameraType.Scriptable
+        camera.CFrame=CFrame.lookAt(focus+behind,focus)
+        camera.Focus=CFrame.new(focus)
+    end)
+    self._maid:Give(menuCamConnection)
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
@@ -11244,6 +11354,7 @@ function Window:Destroy()
     self._closed = true
     self._lightingControls:Cleanup()
     if self._proximityCleanup then self._proximityCleanup() end
+    if self._staffColorsCleanup then self._staffColorsCleanup() end
     if self._nativeListCleanup then self._nativeListCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
