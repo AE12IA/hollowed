@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: color-name-hp-03
+-- Revision: list-click-nohp-04
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1384,7 +1384,7 @@ function InterestPointESP:Cleanup() self:Disable() end
 local PlayerESP = {}
 PlayerESP.__index = PlayerESP
 local PLAYER_ESP_OPTIONS = {
-    Name=true,Box=true,Health=true,Distance=true,Chams=false,
+    Name=true,Box=true,Distance=true,Chams=false,
     Range=2000,
     StreamAssist=true,
     StreamRefreshInterval=1.5,
@@ -1480,77 +1480,6 @@ function PlayerESP:_update()
                         and player.Name or (player.DisplayName.." (@"..player.Name..")")
                 end
                 local stats={}
-                if PLAYER_ESP_OPTIONS.Health then
-                    -- color-v1: do not present Humanoid's 100/100 as the
-                    -- experience's exact combat HP when the game uses its
-                    -- own health system. Only a paired, replicated game value
-                    -- can prove the displayed current/max totals.
-                    local function numericValue(container,key)
-                        if not container then return nil end
-                        local item=container:FindFirstChild(key)
-                        if item and (item:IsA("IntValue") or item:IsA("NumberValue"))
-                            and item.Value==item.Value then
-                            return math.max(0,item.Value)
-                        end
-                        local value=container:GetAttribute(key)
-                        if type(value)=="number" and value==value then
-                            return math.max(0,value)
-                        end
-                        return nil
-                    end
-                    local gameCurrent,gameMaximum=nil,nil
-                    local function checkPair(parent)
-                        local current=numericValue(parent,"Health")
-                        local maximum=numericValue(parent,"MaxHealth")
-                        if current~=nil and maximum~=nil and maximum>0 then
-                            return current,maximum
-                        end
-                        return nil,nil
-                    end
-                    -- Only inspect structures linked to THIS Player; do not
-                    -- borrow similarly named NPC/guard values or Specs.Health.
-                    local candidates={character,player}
-                    local characterFolder=workspace:FindFirstChild("Characters")
-                    local named=characterFolder and characterFolder:FindFirstChild(character.Name)
-                    if named and named:IsA("Model") and named~=character then
-                        candidates[#candidates+1]=named
-                    end
-                    for _,owner in ipairs(candidates) do
-                        local containers={owner}
-                        for _,folderName in ipairs({"Stats","Data","Values","Status","HealthStats"}) do
-                            local child=owner:FindFirstChild(folderName)
-                            if child then containers[#containers+1]=child end
-                        end
-                        for _,container in ipairs(containers) do
-                            gameCurrent,gameMaximum=checkPair(container)
-                            if gameCurrent~=nil then break end
-                        end
-                        if gameCurrent~=nil then break end
-                    end
-                    if gameCurrent~=nil then
-                        stats[#stats+1]=string.format("HP %d/%d",
-                            math.ceil(gameCurrent),math.ceil(gameMaximum))
-                    else
-                        -- Avoid an incorrect 100/100 claim: without a
-                        -- replicated game Health/MaxHealth pair, exact
-                        -- combat HP cannot be determined client-side.
-                        -- This game often exposes no exact player combat HP
-                        -- pair. Display the available Humanoid values as a
-                        -- clearly labeled estimate instead of an empty ?/?.
-                        -- ExtraHP may be a bonus or separate pool, so it is
-                        -- shown separately rather than added unconditionally.
-                        local humNow=math.ceil(math.max(0,humanoid.Health))
-                        local humMax=math.ceil(math.max(0,humanoid.MaxHealth))
-                        local extra=character:FindFirstChild("Stats")
-                        extra=extra and extra:FindFirstChild("ExtraHP")
-                        local bonus=""
-                        if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
-                            bonus=" | ExtraHP "..tostring(math.ceil(extra.Value))
-                        end
-                        stats[#stats+1]=string.format("Humanoid HP %d/%d%s (game HP unknown)",
-                            humNow,humMax,bonus)
-                    end
-                end
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
                 end
@@ -1850,19 +1779,27 @@ function PlayerESP:_customListPlayer(point)
                                 local screen=row:FindFirstAncestorOfClass("ScreenGui")
                                 local p=point
                                 if screen and not screen.IgnoreGuiInset then p=point-inset end
-                                local rect=label and label:IsA("TextLabel") and label or row
-                                local pos,size=rect.AbsolutePosition,rect.AbsoluteSize
-                                local rowPos,rowSize=row.AbsolutePosition,row.AbsoluteSize
-                                local inRow=p.X>=rowPos.X and p.X<=rowPos.X+rowSize.X
-                                    and p.Y>=rowPos.Y and p.Y<=rowPos.Y+rowSize.Y
-                                -- Use a strict vertical hit near the displayed name,
-                                -- so clicking John cannot select Tyler underneath.
-                                local cy=pos.Y+size.Y/2
-                                local verticalTolerance=math.min(12,math.max(7,size.Y*0.5))
-                                local dy=math.abs(p.Y-cy)
-                                if inRow and dy<=verticalTolerance then
-                                    local score=dy
-                                    if score<bestScore then bestPlayer,bestScore=target,score end
+                                -- Only the actual visible text, not the full
+                                -- player-list row extending across the screen.
+                                local rect=label and label:IsA("TextLabel") and label
+                                    or (username and username:IsA("TextLabel") and username.Visible and username)
+                                if rect and rect.Visible and rect.Text~="" then
+                                    local pos,size=rect.AbsolutePosition,rect.AbsoluteSize
+                                    local textWidth=math.min(size.X,rect.TextBounds.X)
+                                    local left=pos.X
+                                    if rect.TextXAlignment==Enum.TextXAlignment.Right then
+                                        left=pos.X+size.X-textWidth
+                                    elseif rect.TextXAlignment==Enum.TextXAlignment.Center then
+                                        left=pos.X+(size.X-textWidth)/2
+                                    end
+                                    local right=left+textWidth
+                                    local padding=4
+                                    local cy=pos.Y+size.Y/2
+                                    local dy=math.abs(p.Y-cy)
+                                    if p.X>=left-padding and p.X<=right+padding
+                                        and dy<=math.min(11,math.max(6,size.Y*0.5)) then
+                                        if dy<bestScore then bestPlayer,bestScore=target,dy end
+                                    end
                                 end
                             end
                         end
@@ -1874,91 +1811,15 @@ function PlayerESP:_customListPlayer(point)
     return bestPlayer
 end
 function PlayerESP:_rightClick(processed)
-    self._lastClick="M2 detected; checking list"
-    local UIS=game:GetService("UserInputService")
-    local camera=workspace.CurrentCamera
-    if not camera then return end
-    local point=UIS:GetMouseLocation()
-    -- The game's PlayerList is custom: its Row has a hidden Username label.
-    local listPlayer=self:_customListPlayer(point)
-    if listPlayer then
-        self._lastClick="Selected "..listPlayer.Name
-        self:Observe(listPlayer)
-        return
-    end
-    -- Do not fall back to another world character if the click was on the
-    -- player-list UI but its row could not be resolved precisely.
-    local inPlayerList=false
-    local mousePos=point
-    local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    for _,container in ipairs({pg,game:GetService("CoreGui")}) do
-        if container then
-            for _,obj in ipairs(container:GetDescendants()) do
-                if obj.Name=="PlayerList" and obj:IsA("GuiObject") and obj.Visible then
-                    local screen=obj:FindFirstAncestorOfClass("ScreenGui")
-                    local inset=Vector2.zero
-                    pcall(function() inset=game:GetService("GuiService"):GetGuiInset() end)
-                    local mouse=(screen and not screen.IgnoreGuiInset) and (mousePos-inset) or mousePos
-                    local pos,size=obj.AbsolutePosition,obj.AbsoluteSize
-                    if mouse.X>=pos.X and mouse.X<=pos.X+size.X
-                        and mouse.Y>=pos.Y and mouse.Y<=pos.Y+size.Y then
-                        inPlayerList=true
-                        break
-                    end
-                end
-            end
-        end
-        if inPlayerList then break end
-    end
-    if inPlayerList then
-        self._lastClick="M2 on player list; no exact player row matched"
-        return
-    end
-    -- Do not accidentally spectate a world player when right-clicking other UI.
-    if processed then
-        self._lastClick="M2 captured by UI; custom row not matched"
-        return
-    end
-    -- Prefer the actual clicked character to avoid targeting an unrelated marker.
-    local localPlayer=game:GetService("Players").LocalPlayer
-    local mouse=localPlayer:GetMouse()
-    local target=mouse and mouse.Target
-    if target then
-        for _,player in ipairs(game:GetService("Players"):GetPlayers()) do
-            local character=player.Character
-            if player~=localPlayer and character and target:IsDescendantOf(character) then
-                self._lastClick="Selected character "..player.Name
-                self:Observe(player)
-                return
-            end
-        end
-    end
-    -- ESP text floats above the character and doesn't always have a physical hitbox.
-    -- Select a player only if the click is near their on-screen head/root marker.
-    local closest=nil
-    local best=55*55
-    for _,player in ipairs(game:GetService("Players"):GetPlayers()) do
-        if player==localPlayer then continue end
-        local char=player.Character
-        local humanoid=char and char:FindFirstChildOfClass("Humanoid")
-        local head=char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
-        if head and head:IsA("BasePart") and humanoid and humanoid.Health>0 then
-            local distance=(head.Position-camera.CFrame.Position).Magnitude
-            if distance<=PLAYER_ESP_OPTIONS.Range then
-                local projected,inView=camera:WorldToViewportPoint(head.Position+Vector3.new(0,1.5,0))
-                if inView and projected.Z>0 then
-                    local dx,dy=point.X-projected.X,point.Y-projected.Y
-                    local square=dx*dx+dy*dy
-                    if square<best then best=square;closest=player end
-                end
-            end
-        end
-    end
-    if closest then
-        self._lastClick="Selected marker "..closest.Name
-        self:Observe(closest)
+    -- Spectate ONLY when right-clicking an exact visible player-list name.
+    -- No mouse.Target, world-character, or nearby-ESP fallback.
+    local point=game:GetService("UserInputService"):GetMouseLocation()
+    local selected=self:_customListPlayer(point)
+    if selected then
+        self._lastClick="Selected player list name "..selected.Name
+        self:Observe(selected)
     else
-        self._lastClick="M2 detected; no matching player row or character"
+        self._lastClick="Ignored M2 outside exact player list name"
     end
 end
 function PlayerESP:Enable()
@@ -9901,7 +9762,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: color-name-hp-03")
+    configurationBox:AddLabel("Build: color-v1 | Revision: list-click-nohp-04")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9934,7 +9795,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
     for _,setting in ipairs({
-        {"Name","Name"},{"Box","Box"},{"Health","Health"},
+        {"Name","Name"},{"Box","Box"},
         {"Distance","Distance"},{"Chams","Player Highlights"},
     }) do
         playerBox:AddToggle("HOLLOWED_Player_"..setting[1], {
@@ -10479,7 +10340,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: color-name-hp-03 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: list-click-nohp-04 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
