@@ -27,8 +27,11 @@ for attempt=1,3 do
     if downloaded and type(candidate)=="string" and #candidate>1000
         and string.find(candidate, 'local Config = (function()', 1, true)
         and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
-        and string.find(candidate, 'Spectating automatically refreshes outer terrain every 1.5s.', 1, true)
-        and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true) then
+        and string.find(candidate, 'WiderStreamDistance=250', 1, true)
+        and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
+        and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
+        and not string.find(candidate, 'HOLLOWED_ObserveWiderDistance', 1, true)
+        and not string.find(candidate, 'playerBox:AddLabel("Names, boxes', 1, true) then
         source=candidate
         break
     end
@@ -38,7 +41,7 @@ if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Spectate auto terrain refresh verified; manual toggle removed.")
+print("[HOLLOWED] Clean Player ESP verified; auto spectate refresh at fixed 250 studs.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
