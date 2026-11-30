@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: iy-nofog-15
--- ReleaseNumber: 15
+-- Revision: server-hop-16
+-- ReleaseNumber: 16
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9765,6 +9765,146 @@ function LightingToggles:Cleanup()
     self:SetNoFog(false)
 end
 
+-- Server Hop: client-only public-server search with ten-minute
+-- in-memory server exclusions. No Roblox user accounts are blocked.
+local TeleportService=game:GetService("TeleportService")
+local HttpService=game:GetService("HttpService")
+local HopMemoryKey="HOLLOWED_ServerHop_Memory_v1"
+local HopTTL=600
+local function hopMemory()
+    local env=type(getgenv)=="function" and getgenv() or _G
+    local memory=env[HopMemoryKey]
+    if type(memory)~="table" then
+        local ok,saved=pcall(function()
+            return TeleportService:GetTeleportSetting(HopMemoryKey)
+        end)
+        memory=ok and type(saved)=="table" and saved or {}
+    end
+    memory.blocked=type(memory.blocked)=="table" and memory.blocked or {}
+    memory.seen=type(memory.seen)=="table" and memory.seen or {}
+    env[HopMemoryKey]=memory
+    return memory
+end
+local function pruneHopMemory(memory)
+    local now=os.time()
+    for id,expires in pairs(memory.blocked) do
+        if type(expires)~="number" or expires<=now then
+            memory.blocked[id]=nil
+        end
+    end
+    for id,seenAt in pairs(memory.seen) do
+        if type(seenAt)~="number" or now-seenAt>3600 then
+            memory.seen[id]=nil
+        end
+    end
+end
+local function saveHopMemory(memory)
+    pruneHopMemory(memory)
+    pcall(function() TeleportService:SetTeleportSetting(HopMemoryKey,memory) end)
+end
+local function getPublicServers(sortOrder)
+    local result={}
+    local cursor=nil
+    local visited={}
+    local pages=0
+    repeat
+        pages+=1
+        local url="https://games.roblox.com/v1/games/"..tostring(game.PlaceId)
+            .."/servers/Public?sortOrder="..sortOrder
+            .."&excludeFullGames=true&limit=50"
+        if cursor and cursor~="" then
+            url=url.."&cursor="..HttpService:UrlEncode(cursor)
+        end
+        local ok,raw=pcall(function() return game:HttpGet(url,true) end)
+        if not ok then
+            -- HttpService may be restricted in ordinary Roblox clients.
+            ok,raw=pcall(function() return HttpService:GetAsync(url) end)
+        end
+        if not ok then return nil,tostring(raw) end
+        local decodedOK,decoded=pcall(function()
+            return HttpService:JSONDecode(raw)
+        end)
+        if not decodedOK or type(decoded)~="table"
+            or type(decoded.data)~="table" then
+            return nil,"Invalid Roblox server-list response"
+        end
+        for _,server in ipairs(decoded.data) do
+            if type(server)=="table" and type(server.id)=="string"
+                and type(server.playing)=="number"
+                and type(server.maxPlayers)=="number"
+                and server.playing<server.maxPlayers
+                and not visited[server.id] then
+                visited[server.id]=true
+                result[#result+1]=server
+            end
+        end
+        cursor=decoded.nextPageCursor
+        -- Limit requests to avoid rate limits and minimize wait time.
+    until not cursor or cursor=="" or pages>=5
+    return result,nil
+end
+local function selectHopServer(mode,memory)
+    pruneHopMemory(memory)
+    local sortOrder=mode=="biggest" and "Desc" or "Asc"
+    local servers,err=getPublicServers(sortOrder)
+    if not servers then return nil,err end
+    local now=os.time()
+    local eligible={}
+    local current=game.JobId
+    for _,server in ipairs(servers) do
+        if memory.seen[server.id]==nil then
+            memory.seen[server.id]=now
+        end
+        if server.id~=current and not memory.blocked[server.id] then
+            eligible[#eligible+1]=server
+        end
+    end
+    saveHopMemory(memory)
+    if #eligible==0 then
+        return nil,"No eligible servers in the returned list"
+    end
+    table.sort(eligible,function(a,b)
+        if mode=="biggest" or mode=="lowest" then
+            if a.playing~=b.playing then
+                if mode=="biggest" then return a.playing>b.playing end
+                return a.playing<b.playing
+            end
+        elseif mode=="newest" or mode=="oldest" then
+            local firstA=memory.seen[a.id] or now
+            local firstB=memory.seen[b.id] or now
+            if firstA~=firstB then
+                if mode=="newest" then return firstA>firstB end
+                return firstA<firstB
+            end
+        end
+        return a.id<b.id
+    end)
+    return eligible[1],nil
+end
+local function startServerHop(mode,notify)
+    local memory=hopMemory()
+    local picked,err=selectHopServer(mode,memory)
+    if not picked then notify("Server Hop: "..tostring(err));return end
+    local untilTime=os.time()+HopTTL
+    -- Block the visited server for 10 minutes, not the player account.
+    if game.JobId and game.JobId~="" then
+        memory.blocked[game.JobId]=untilTime
+    end
+    memory.blocked[picked.id]=untilTime
+    saveHopMemory(memory)
+    notify("Joining "..mode.." server ("..picked.playing.."/"..picked.maxPlayers..")")
+    local ok,teleportError=pcall(function()
+        TeleportService:TeleportToPlaceInstance(
+            game.PlaceId,picked.id,game:GetService("Players").LocalPlayer
+        )
+    end)
+    if not ok then
+        memory.blocked[picked.id]=nil
+        saveHopMemory(memory)
+        notify("Server Hop failed: "..tostring(teleportError))
+    end
+end
+
 local MAX_EVENTS = 100
 local REFRESH_INTERVAL = 0.20
 
@@ -9832,19 +9972,20 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 15)
-    self._gui:SetAttribute("HOLLOWED_Revision", "IYFOG-15")
+    self._gui:SetAttribute("HOLLOWED_Release", 16)
+    self._gui:SetAttribute("HOLLOWED_Revision", "HOP-16")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
+    local utilityTab = main:AddTab("Utilities", "wrench")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
-    -- Use the existing World ESP panel, avoiding a second left-column groupbox.
-    local lightingBox=espBox
+    local lightingBox=utilityTab:AddLeftGroupbox("Environment")
+    local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / IYFOG-15")
+    configurationBox:AddLabel("color-v1 / HOP-16")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9890,6 +10031,38 @@ function Window.new(manager, placeId)
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         self._lightingControls:Step(dt)
     end))
+    serverBox:AddLabel("Exclude visited servers for 10 min (RAM).")
+    serverBox:AddLabel("Newest/Oldest use first-seen estimates.")
+    local hopBusy=false
+    local function hop(mode)
+        if hopBusy then
+            self:Notify("Server Hop: request already running")
+            return
+        end
+        hopBusy=true
+        task.spawn(function()
+            local ok,err=pcall(function()
+                startServerHop(mode,function(message)
+                    if not self._closed then self:Notify(message) end
+                end)
+            end)
+            hopBusy=false
+            if not ok and not self._closed then
+                self:Notify("Server Hop error: "..tostring(err))
+            end
+        end)
+    end
+    serverBox:AddButton("Biggest Server",function() hop("biggest") end)
+    serverBox:AddButton("Lowest Server",function() hop("lowest") end)
+    serverBox:AddButton("Newest Server (estimated)",function() hop("newest") end)
+    serverBox:AddButton("Oldest Server (estimated)",function() hop("oldest") end)
+    serverBox:AddButton("Clear 10-min Exclusions",function()
+        local memory=hopMemory()
+        memory.blocked={}
+        saveHopMemory(memory)
+        self:Notify("Server Hop exclusions cleared")
+    end)
+
     for _,setting in ipairs({
         {"Name","Name"},{"Box","Box"},
         {"Distance","Distance"},{"Chams","Player Highlights"},
