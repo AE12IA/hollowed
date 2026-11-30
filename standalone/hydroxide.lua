@@ -1506,6 +1506,8 @@ function PlayerESP:StopObserve()
     self._streamLast=0
     self._streamPosition=nil
     self._streamCount=0
+    self._streamPending=0
+    self._streamStarted=0
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Idle" or "Off"
     local camera=workspace.CurrentCamera
     self._observed=nil
@@ -1534,6 +1536,8 @@ function PlayerESP:Observe(player)
     self._streamLast=0
     self._streamPosition=nil
     self._streamCount=0
+    self._streamPending=0
+    self._streamStarted=0
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Ready to request" or "Off"
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
@@ -1544,7 +1548,6 @@ function PlayerESP:TryStreamAroundObserved()
         self._streamStatus="Off"
         return
     end
-    if self._streamBusy then return end
     local observed=self._observed
     local root=observed.Character and observed.Character:FindFirstChild("HumanoidRootPart")
     if not root then
@@ -1552,30 +1555,41 @@ function PlayerESP:TryStreamAroundObserved()
         return
     end
     local now=os.clock()
-    -- This is a soft refresh, not a way to pin server-streamed parts.
-    -- The prior 15-second cooldown and 80-stud movement threshold
-    -- let stationary targets' terrain stream out after a few seconds.
-    -- Retry at a configurable interval regardless of target movement, but
-    -- never start overlapping requests. The timeout is not a retention time.
+    -- Refresh requests are only hints: server streaming can still evict terrain.
+    -- A stalled RequestStreamAroundAsync must not block all future refreshes.
+    -- Allow a new request after a 4-second watchdog, without allowing an
+    -- unlimited pile-up of outstanding requests.
+    if self._streamBusy and now-(self._streamStarted or 0)<4 then return end
     if now-self._streamLast<PLAYER_ESP_OPTIONS.StreamRefreshInterval then return end
+    if self._streamBusy and (self._streamPending or 0)>=2 then
+        self._streamStatus="Waiting for streaming requests (server/client may be limiting them)"
+        return
+    end
     self._streamLast=now
+    self._streamStarted=now
     self._streamPosition=root.Position
     self._streamBusy=true
+    self._streamPending=(self._streamPending or 0)+1
     self._streamCount+=1
-    self._streamStatus="Refreshing terrain (request "..self._streamCount..")..."
+    local requestId=self._streamCount
+    self._streamStatus="Refreshing terrain (request "..requestId..")..."
     local token=self._streamToken
     local targetPosition=root.Position
     task.spawn(function()
         local ok,err=pcall(function()
-            -- Experimental client request. Roblox can ignore/reject requests,
-            -- and only the server controls actual terrain replication.
+            -- The duration is a request timeout, NOT terrain retention time.
             game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
         end)
         if token~=self._streamToken or self._observed~=observed then return end
-        self._streamBusy=false
-        self._streamStatus=ok and ("Refresh "..self._streamCount.." completed (not pinned)")
-            or ("Request unavailable: "..tostring(err):sub(1,80))
-        if not ok then self._streamLast=os.clock()+8 end
+        self._streamPending=math.max(0,(self._streamPending or 1)-1)
+        if requestId==self._streamCount then
+            self._streamBusy=false
+            self._streamStatus=ok and ("Refresh "..requestId.." completed (not pinned)")
+                or ("Request rejected: "..tostring(err):sub(1,80))
+        elseif (self._streamPending or 0)==0 then
+            self._streamBusy=false
+        end
+        -- Keep the normal 1.5s schedule after transient failures.
     end)
 end
 function PlayerESP:_customListPlayer(point)
