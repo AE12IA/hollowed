@@ -59,11 +59,11 @@ local function runVersion(url)
         if ok and type(result)=="string" and #result>1000
             and result:find("local Config = (function()",1,true)
             and result:find("HOLLOWED_MainWindow",1,true)
-            and result:find('configurationBox:AddLabel("color-v1 / LIGHT-10")',1,true) then
+            and (tonumber(result:match("%-%- ReleaseNumber: (%d+)")) or 0)>=10 then
             source=result
             break
         end
-        problem=ok and "old/incomplete runtime was returned (expected LIGHT-10)" or tostring(result)
+        problem=ok and "outdated/incomplete runtime returned (requires release 10 or newer)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
     local fn,compileError=loadstring(source)
@@ -86,11 +86,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Fetching latest HOLLOWED runtime from main (expect LIGHT-10)...")
+message("Fetching latest HOLLOWED runtime from main (release 10 or later)...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
-    print("[HOLLOWED] Loaded color-v1 / LIGHT-10")
+    print("[HOLLOWED] Latest main runtime launched (release >= 10).")
 else
-    message("Expected LIGHT-10 (not STEADY-09); latest runtime failed. "..tostring(err))
+    message("Latest HOLLOWED runtime failed; outdated builds will not be loaded. "..tostring(err))
 end
