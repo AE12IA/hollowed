@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: color-v1 / hp-check-02, with a unique displayed revision to verify the running build.
+-- Current release: color-v1 / color-name-hp-03; green name only and qualified health fallback.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/9ad671329641db8f32d65ebc9f00ea4334e5b87e/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/4718f40003a291ef79933dd30a2bfad3fe2174bc/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -34,12 +34,13 @@ for attempt=1,3 do
         and string.find(candidate, 'M2 on player list; no exact player row matched', 1, true)
         and not string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and string.find(candidate, 'Build: color-v1', 1, true)
-        and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1 | Revision: hp-check-02")', 1, true)
-        and string.find(candidate, '-- Revision: hp-check-02', 1, true)
+        and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1 | Revision: color-name-hp-03")', 1, true)
+        and string.find(candidate, '-- Revision: color-name-hp-03', 1, true)
         and not string.find(candidate, 'configurationBox:AddLabel("Build: PlayerListObserve-', 1, true)
         and string.find(candidate, 'local function numericValue(container,key)', 1, true)
         and string.find(candidate, 'gameCurrent,gameMaximum=checkPair(container)', 1, true)
-        and string.find(candidate, 'stats[#stats+1]="HP ?/?"', 1, true)
+        and string.find(candidate, 'Humanoid HP %d/%d%s (game HP unknown)', 1, true)
+        and string.find(candidate, 'function PlayerESP:_refreshObservedNameColor()', 1, true)
         and string.find(candidate, 'verticalTolerance=math.min(12', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderDistance', 1, true)
@@ -53,7 +54,7 @@ if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Verified color-v1: verified player HP pairs, clean spectating, 250-stud terrain.")
+print("[HOLLOWED] Verified color-v1 color-name-hp-03: name-only green indicator and qualified HP fallback.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
