@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: spectated player row highlighted green; clean GUI, auto 1.5s terrain refresh, 250 studs.
+-- Current release: color-v1; green observed-player row overlay, 1.5s refresh, 250 studs.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/d45807f976d97db9eb671e13be563acd40aec2f7/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/543baf34c23a7d5809ee220c52fea4187364c19b/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -31,7 +31,8 @@ for attempt=1,3 do
         and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
         and string.find(candidate, 'WiderStreamDistance=250', 1, true)
         and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
-        and string.find(candidate, 'HOLLOWED_ObservedPlayerStroke', 1, true)
+        and string.find(candidate, 'HOLLOWED_ObservedPlayer_color_v1', 1, true)
+        and string.find(candidate, 'Build: color-v1', 1, true)
         and string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderDistance', 1, true)
@@ -45,7 +46,7 @@ if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Verified green observed-player highlight; auto spectate terrain at fixed 250 studs.")
+print("[HOLLOWED] Verified color-v1 green row overlay and 250-stud automatic spectate terrain.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
