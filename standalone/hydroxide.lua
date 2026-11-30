@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: steady-light-09
+-- Revision: steady-light-10
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9696,7 +9696,7 @@ LightingToggles.__index=LightingToggles
 function LightingToggles.new()
     return setmetatable({
         noFog=false,fullbright=false,originals={},atmospheres={},
-        hiddenFog={},elapsed=0,
+        hiddenFog={},elapsed=0,fogScanToken=0,fogConnection=nil,
     },LightingToggles)
 end
 function LightingToggles:_setOnce(property,value)
@@ -9714,35 +9714,43 @@ function LightingToggles:_restoreGroup(properties)
         end
     end
 end
-function LightingToggles:_scanFogMeshes()
-    -- This game's fog is often rendered by FogMesh assets / effects, not by
-    -- Lighting.FogEnd. Hide only objects inside explicitly fog-named groups.
-    -- No lighting-time/brightness writes occur in this scan.
-    for _,instance in ipairs(workspace:GetDescendants()) do
-        local node=instance
-        local isFog=false
-        while node and node~=workspace do
-            local name=string.lower(node.Name)
-            if name=="fogmesh" or name=="fog" then
-                isFog=true
-                break
-            end
-            node=node.Parent
+function LightingToggles:_applyFogObject(instance)
+    if not self.noFog or self.hiddenFog[instance]~=nil then return end
+    local node=instance
+    local isFog=false
+    while node and node~=workspace do
+        local name=string.lower(node.Name)
+        if name=="fogmesh" or name=="fog" then
+            isFog=true
+            break
         end
-        if isFog and self.hiddenFog[instance]==nil then
-            if instance:IsA("BasePart") then
-                self.hiddenFog[instance]={kind="part",value=instance.LocalTransparencyModifier}
-                instance.LocalTransparencyModifier=1
-            elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam")
-                or instance:IsA("Trail") then
-                self.hiddenFog[instance]={kind="effect",value=instance.Enabled}
-                instance.Enabled=false
-            elseif instance:IsA("Decal") or instance:IsA("Texture") then
-                self.hiddenFog[instance]={kind="texture",value=instance.Transparency}
-                instance.Transparency=1
-            end
-        end
+        node=node.Parent
     end
+    if not isFog then return end
+    if instance:IsA("BasePart") then
+        self.hiddenFog[instance]={kind="part",value=instance.LocalTransparencyModifier}
+        instance.LocalTransparencyModifier=1
+    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam")
+        or instance:IsA("Trail") then
+        self.hiddenFog[instance]={kind="effect",value=instance.Enabled}
+        instance.Enabled=false
+    elseif instance:IsA("Decal") or instance:IsA("Texture") then
+        self.hiddenFog[instance]={kind="texture",value=instance.Transparency}
+        instance.Transparency=1
+    end
+end
+function LightingToggles:_scanFogMeshes()
+    -- One initial async scan, never repeated on Heartbeat.
+    -- Yield in small batches to avoid blocking gameplay.
+    local sequence=self.fogScanToken
+    task.spawn(function()
+        local items=workspace:GetDescendants()
+        for index,instance in ipairs(items) do
+            if not self.noFog or self.fogScanToken~=sequence then return end
+            pcall(function() self:_applyFogObject(instance) end)
+            if index%60==0 then task.wait() end
+        end
+    end)
 end
 function LightingToggles:SetNoFog(value)
     value=value==true
@@ -9761,8 +9769,22 @@ function LightingToggles:SetNoFog(value)
                 effect.Glare=0
             end
         end
-        pcall(function() self:_scanFogMeshes() end)
+        -- Apply newly streamed fog without repeatedly traversing the map.
+        self.fogConnection=workspace.DescendantAdded:Connect(function(instance)
+            if not self.noFog then return end
+            task.defer(function()
+                if self.noFog then
+                    pcall(function() self:_applyFogObject(instance) end)
+                end
+            end)
+        end)
+        self:_scanFogMeshes()
     else
+        self.fogScanToken=(self.fogScanToken or 0)+1
+        if self.fogConnection then
+            self.fogConnection:Disconnect()
+            self.fogConnection=nil
+        end
         self:_restoreGroup({"FogStart","FogEnd"})
         for atmosphere,old in pairs(self.atmospheres) do
             if atmosphere.Parent then
@@ -9806,9 +9828,11 @@ function LightingToggles:SetFullbright(value)
             effect.Name="HOLLOWED_SteadyBrightness"
             effect.Parent=Lighting
         end
-        effect.Brightness=0.16
-        effect.Contrast=-0.08
-        effect.Saturation=0
+        -- Brighter than the previous grey, low-contrast filter while
+        -- maintaining contrast and avoiding contested Lighting property writes.
+        effect.Brightness=0.28
+        effect.Contrast=0.12
+        effect.Saturation=0.04
         effect.Enabled=true
         self.brightnessEffect=effect
     else
@@ -9822,14 +9846,7 @@ function LightingToggles:SetFullbright(value)
     end
 end
 function LightingToggles:Step(dt)
-    -- Only discover newly replicated custom fog meshes; NEVER reapply
-    -- lighting properties each heartbeat because the game's lighting
-    -- controller may fight those writes and cause flashing.
-    if not self.noFog then return end
-    self.elapsed+=dt
-    if self.elapsed<2 then return end
-    self.elapsed=0
-    pcall(function() self:_scanFogMeshes() end)
+    -- No periodic world scans or Lighting writes.
 end
 function LightingToggles:Cleanup()
     self:SetNoFog(false)
@@ -9913,7 +9930,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / STEADY-09")
+    configurationBox:AddLabel("color-v1 / LIGHT-10")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9953,7 +9970,7 @@ function Window.new(manager, placeId)
             end,
         })
         lightingBox:AddToggle("HOLLOWED_Fullbright", {
-            Text="Steady Fullbright",Default=false,
+            Text="Fullbright (Steady)",Default=false,
             Callback=function(enabled)
                 if not self._closed then self._lightingControls:SetFullbright(enabled) end
             end,
@@ -10519,7 +10536,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: steady-light-09 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: steady-light-10 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
