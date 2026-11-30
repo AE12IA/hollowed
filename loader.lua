@@ -1,7 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
 -- Stable loader: retrieves latest standalone/hydroxide.lua from main.
 -- Verify the version attached to the *actual* GUI, not merely a pre-existing window.
--- No fallback to old releases; optional backup is the same verified release 16.
+-- No fallback to old releases; optional backup is verified HOP-16.
+-- Download/GUI versions are checked; stale client-side cached loaders are outside GitHub control.
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 -- Known-good current release if the main branch is cached by the CDN.
@@ -51,8 +52,9 @@ local function windowExists()
         if root then
             local ok,found=pcall(function() return root:FindFirstChild("HOLLOWED_MainWindow",true) end)
             if ok and found and found:IsA("ScreenGui")
-                and found:GetAttribute("HOLLOWED_Release") == MIN_RELEASE then
-                return true
+                and type(found:GetAttribute("HOLLOWED_Release"))=="number"
+                and found:GetAttribute("HOLLOWED_Release") >= MIN_RELEASE then
+                return found:GetAttribute("HOLLOWED_Release")
             end
         end
     end
@@ -73,11 +75,14 @@ local function runVersion(url)
         problem=ok and "outdated/incomplete runtime returned (requires release 16 or newer)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
+    local downloadedRelease=tonumber(source:match("%-%- ReleaseNumber: (%d+)")) or 0
+    message("loader.lua ACTIVE: Downloaded release "..tostring(downloadedRelease).."; starting GUI...")
     local fn,compileError=loadstring(source)
     if not fn then return false,"Compile: "..tostring(compileError) end
     local ok,execError=pcall(fn)
     if not ok then return false,"Execution: "..tostring(execError) end
-    if not windowExists() then
+    local actualRelease=windowExists()
+    if not actualRelease then
         local detailedError="Script completed but did not create HOLLOWED_MainWindow"
         pcall(function()
             local pg=player and player:FindFirstChildOfClass("PlayerGui")
@@ -87,29 +92,30 @@ local function runVersion(url)
         end)
         return false,detailedError
     end
-    return true
+    return true,nil,actualRelease
 end
 if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
 message("loader.lua ACTIVE: fetching HOP-16 or newer...")
-local success,err=runVersion(MAIN)
+local success,err,actualRelease=runVersion(MAIN)
 if not success then
     -- Never downgrade. Try only the explicitly verified release 16 source
     -- when the branch CDN gives an outdated or incomplete response.
     message("main did not load release 16: "..tostring(err):sub(1,140)..". Trying verified HOP-16...")
-    local backupSuccess,backupError=runVersion(CURRENT_RELEASE)
+    local backupSuccess,backupError,backupRelease=runVersion(CURRENT_RELEASE)
     if backupSuccess then
         success=true
+        actualRelease=backupRelease
     else
         err=tostring(err).." | Verified release: "..tostring(backupError)
     end
 end
 if success then
-    message("loader.lua ACTIVE - Verified HOLLOWED HOP-16.")
+    message("loader.lua ACTIVE - GUI verified: release "..tostring(actualRelease)..".")
     print("[HOLLOWED] loader.lua started verified release 16 or newer.")
-    task.delay(8,clearErrors)
+    task.delay(15,clearErrors)
 else
     message("loader.lua ACTIVE but HOP-16 could not start: "..tostring(err))
 end
