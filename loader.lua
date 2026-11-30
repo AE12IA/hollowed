@@ -1,8 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Primary release: color-v1 / lighting-05 (No Fog and Fullbright).
+-- Primary release: color-v1 / lighting-06 (No Fog and Fullbright).
 -- Backup is the last release known to open during live user testing.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/4157a984558854a00a778d9f7354c8e1af4ae23f/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/2d42cd4b6eccbb2e00ede86d3d397f578f98ec61/standalone/hydroxide.lua"
 local BACKUP="https://raw.githubusercontent.com/AE12IA/hollowed/f7da0e882a15e037439d2c246c7d059068c135df/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -71,7 +71,14 @@ local function runVersion(url)
     local ok,execError=pcall(fn)
     if not ok then return false,"Execution: "..tostring(execError) end
     if not windowExists() then
-        return false,"Script completed but did not create HOLLOWED_MainWindow (runtime may have failed internally)"
+        local detailedError="Script completed but did not create HOLLOWED_MainWindow"
+        pcall(function()
+            local pg=player and player:FindFirstChildOfClass("PlayerGui")
+            local notice=pg and pg:FindFirstChild("HOLLOWED_StartupError")
+            local label=notice and notice:FindFirstChild("TextLabel")
+            if label and label:IsA("TextLabel") then detailedError=label.Text end
+        end)
+        return false,detailedError
     end
     return true
 end
@@ -79,7 +86,7 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading color-v1 lighting-05...")
+message("Loading color-v1 lighting-06...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
@@ -90,7 +97,9 @@ message("Current build failed: "..tostring(err).." | Trying last working build..
 local backupOk,backupError=runVersion(BACKUP)
 if backupOk then
     clearErrors()
-    warn("[HOLLOWED] Started backup build because the current runtime failed: "..tostring(err))
+    -- Do not hide the problem behind a silently loaded older version.
+    message("Loaded previous revision (without Lighting). New lighting-06 failed: "..tostring(err))
+    warn("[HOLLOWED] Fallback activated: "..tostring(err))
     return
 end
 message("Current: "..tostring(err).." | Backup: "..tostring(backupError))
