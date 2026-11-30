@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: directional-mana-18
--- ReleaseNumber: 18
+-- Revision: backwards-joinplayer-19
+-- ReleaseNumber: 19
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9981,13 +9981,9 @@ local manaCodes={
     [Enum.KeyCode.W]=0x57,
     [Enum.KeyCode.Up]=0x26,
     [Enum.KeyCode.Down]=0x28,
-    [Enum.KeyCode.Left]=0x25,
-    [Enum.KeyCode.Right]=0x27,
 }
 local manaDirections={
     [Enum.KeyCode.S]=Enum.KeyCode.Down,
-    [Enum.KeyCode.A]=Enum.KeyCode.Left,
-    [Enum.KeyCode.D]=Enum.KeyCode.Right,
 }
 function DirectionalManaRun:_virtual()
     if self.virtual~=nil then return self.virtual or nil end
@@ -10044,7 +10040,8 @@ function DirectionalManaRun:_start(key)
     local seq=self.sequence
     task.spawn(function()
         if not self.enabled or self.sequence~=seq or not self.pressed[key] then return end
-        -- Original AHK does: tap W, hold W, tap Up, tap direction, hold direction.
+        -- S only: original backward combination. A and D are ignored by
+        -- this controller, so strafing cannot cancel the held backwards run.
         if not self:_key(Enum.KeyCode.W,true) then return end
         task.wait(0.01)
         if self.sequence~=seq then return end
@@ -10077,10 +10074,7 @@ function DirectionalManaRun:Enable()
         local now=os.clock()
         local previous=self.lastTap[key]
         self.lastTap[key]=now
-        if self.active and self.active~=key then
-            -- Left/right while mana-running: change direction immediately.
-            self:_start(key)
-        elseif previous and now-previous<=0.20 then
+        if previous and now-previous<=0.20 then
             self.lastTap[key]=nil
             self:_start(key)
         end
@@ -10175,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 18)
-    self._gui:SetAttribute("HOLLOWED_Revision", "MANA-18")
+    self._gui:SetAttribute("HOLLOWED_Release", 19)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-19")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10189,7 +10183,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / MANA-18")
+    configurationBox:AddLabel("color-v1 / JOIN-19")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10239,7 +10233,8 @@ function Window.new(manager, placeId)
             end
         end,
     })
-    movementBox:AddLabel("Double-tap S / A / D, then hold.")
+    movementBox:AddLabel("Double-tap S; hold S to run backwards.")
+    movementBox:AddLabel("A / D strafe without cancelling backwards run.")
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
@@ -10254,6 +10249,82 @@ function Window.new(manager, placeId)
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         self._lightingControls:Step(dt)
     end))
+    -- Join Player searches actual Roblox usernames (not display names).
+    -- Roblox only exposes another player's instance within the same game
+    -- and subject to their privacy/join restrictions.
+    local joinBox=utilityTab:AddRightGroupbox("Join Player")
+    local joinName=""
+    local joinInput=joinBox:AddInput("HOLLOWED_JoinUsername", {
+        Text="Player username",
+        Default="",
+        Placeholder="Exact Roblox username",
+        Finished=true,
+        MaxLength=20,
+        Callback=function(value)
+            joinName=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
+        end,
+    })
+    local joinStatus=joinBox:AddLabel("Enter an exact username.")
+    local joinBusy=false
+    joinBox:AddButton("Join Player Server",function()
+        if joinBusy or self._closed then return end
+        local username=tostring(joinInput.Value or "")
+            :gsub("^%s+",""):gsub("%s+$","")
+        if username:sub(1,1)=="@" then username=username:sub(2) end
+        if not username:match("^[%w_]+$") or #username<3 or #username>20 then
+            self:Notify("Join Player: enter a valid Roblox username")
+            joinStatus:SetText("Invalid username")
+            return
+        end
+        joinBusy=true
+        joinStatus:SetText("Searching for "..username.."...")
+        task.spawn(function()
+            local players=game:GetService("Players")
+            local lookupOK,userId=pcall(function()
+                return players:GetUserIdFromNameAsync(username)
+            end)
+            if self._closed then joinBusy=false;return end
+            if not lookupOK then
+                joinStatus:SetText("Username not found")
+                self:Notify("Join Player: "..tostring(userId))
+                joinBusy=false
+                return
+            end
+            if userId==players.LocalPlayer.UserId then
+                joinStatus:SetText("You are already here")
+                joinBusy=false
+                return
+            end
+            local ok,current,errorMsg,placeId,instanceId=pcall(function()
+                return TeleportService:GetPlayerPlaceInstanceAsync(userId)
+            end)
+            if self._closed then joinBusy=false;return end
+            if not ok or not placeId or not instanceId or instanceId=="" then
+                joinStatus:SetText("Server unavailable or not joinable")
+                self:Notify("Join Player: target may be offline, private, or in another game")
+                joinBusy=false
+                return
+            end
+            if current or (placeId==game.PlaceId and instanceId==game.JobId) then
+                joinStatus:SetText(username.." is already in this server")
+                joinBusy=false
+                return
+            end
+            joinStatus:SetText("Joining "..username.."...")
+            -- Honour the optional re-execute toggle when joining a player.
+            queueHopReload(function(msg) self:Notify(msg) end)
+            local success,joinErr=pcall(function()
+                TeleportService:TeleportToPlaceInstance(
+                    placeId,instanceId,players.LocalPlayer
+                )
+            end)
+            if not success then
+                joinStatus:SetText("Could not join this player")
+                self:Notify("Join Player: "..tostring(joinErr))
+            end
+            joinBusy=false
+        end)
+    end)
     serverBox:AddLabel("Exclude visited servers for 10 min (RAM).")
     serverBox:AddLabel("Newest/Oldest use first-seen estimates.")
     serverBox:AddToggle("HOLLOWED_HopAutoExecute", {
