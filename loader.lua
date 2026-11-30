@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: clean spectate GUI, automatic terrain refresh every 1.5s, 250 studs.
+-- Current release: spectated player row highlighted green; clean GUI, auto 1.5s terrain refresh, 250 studs.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/8c6f51d2adeeb257e3a6bbae57dceb048648cc5c/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/d45807f976d97db9eb671e13be563acd40aec2f7/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -31,6 +31,8 @@ for attempt=1,3 do
         and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
         and string.find(candidate, 'WiderStreamDistance=250', 1, true)
         and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
+        and string.find(candidate, 'HOLLOWED_ObservedPlayerStroke', 1, true)
+        and string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderDistance', 1, true)
         and not string.find(candidate, 'playerBox:AddLabel("Names, boxes', 1, true) then
@@ -43,7 +45,7 @@ if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Clean Player ESP verified; auto spectate refresh at fixed 250 studs.")
+print("[HOLLOWED] Verified green observed-player highlight; auto spectate terrain at fixed 250 studs.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
