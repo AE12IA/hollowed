@@ -1,8 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Primary release: color-v1 / lighting-06 (No Fog and Fullbright).
+-- Primary release: color-v1 / lighting-safe-07 (custom FogMesh and non-flickering Fullbright).
 -- Backup is the last release known to open during live user testing.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/2d42cd4b6eccbb2e00ede86d3d397f578f98ec61/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/282fdc527787e698843fb617620fbf28bcffcbde/standalone/hydroxide.lua"
 local BACKUP="https://raw.githubusercontent.com/AE12IA/hollowed/f7da0e882a15e037439d2c246c7d059068c135df/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -86,7 +86,7 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading color-v1 lighting-06...")
+message("Loading color-v1 lighting-safe-07...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
@@ -98,7 +98,7 @@ local backupOk,backupError=runVersion(BACKUP)
 if backupOk then
     clearErrors()
     -- Do not hide the problem behind a silently loaded older version.
-    message("Loaded previous revision (without Lighting). New lighting-06 failed: "..tostring(err))
+    message("Loaded previous revision (without Lighting). New lighting-safe-07 failed: "..tostring(err))
     warn("[HOLLOWED] Fallback activated: "..tostring(err))
     return
 end
