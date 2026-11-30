@@ -1386,7 +1386,7 @@ local PLAYER_ESP_OPTIONS = {
     Range=2000,
     StreamAssist=true,
     StreamRefreshInterval=1.5,
-    WiderStream=false,
+    WiderStream=true, -- automatic whenever observing another player
     WiderStreamDistance=180,
 }
 function PlayerESP.new()
@@ -1541,6 +1541,8 @@ function PlayerESP:Observe(player)
     local camera=workspace.CurrentCamera
     if not camera or not humanoid or humanoid.Health<=0 then return end
     self._observed=player
+    -- Automatically enable wide-area refresh for every new spectate session.
+    PLAYER_ESP_OPTIONS.WiderStream=true
     self._streamToken+=1
     self._streamBusy=false
     self._streamLast=0
@@ -9798,7 +9800,7 @@ function Window.new(manager, placeId)
     local observeController=manager._features.PlayerESP
     playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
         Text="Wider Spectate Terrain (Auto 1.5s)",
-        Default=false,
+        Default=true,
         Callback=function(enabled)
             PLAYER_ESP_OPTIONS.WiderStream=enabled
             if observeController then
