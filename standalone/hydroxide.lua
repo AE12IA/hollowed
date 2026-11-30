@@ -1,4 +1,5 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
+-- Build: color-v1
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1677,8 +1678,9 @@ function PlayerESP:TryWiderStreamAroundObserved()
     end
 end
 function PlayerESP:_refreshObservedRowHighlight()
-    -- Mark only the exact observed player's custom PlayerList row.
-    -- The list may rebuild its rows, so re-check while observing.
+    -- color-v1: overlay a visible green selection on the exact player list
+    -- row. Changing the row's BackgroundColor3 alone isn't reliable because
+    -- this game's custom player list draws opaque children above that surface.
     local players=game:GetService("Players")
     local localPlayer=players.LocalPlayer
     local observed=self._observed
@@ -1698,28 +1700,30 @@ function PlayerESP:_refreshObservedRowHighlight()
                             end
                             if list and list.Name=="PlayerList" then
                                 local username=row:FindFirstChild("Username",true)
-                                local rowPlayer=nil
+                                local matchedPlayer=nil
                                 if username and username:IsA("TextLabel") then
                                     local value=username.Text:gsub("^@","")
-                                    rowPlayer=players:FindFirstChild(value)
+                                    matchedPlayer=players:FindFirstChild(value)
                                 end
-                                if not rowPlayer then
+                                if not matchedPlayer then
                                     local charName=row:FindFirstChild("CharacterName",true)
                                     if charName and charName:IsA("TextLabel") then
-                                        -- Names shared by several players are ambiguous:
-                                        -- never mark a different person's row green.
+                                        -- Fallback only if a character name identifies one
+                                        -- and only one player, avoiding duplicate-name mistakes.
+                                        local ambiguous=false
                                         for _,candidate in ipairs(players:GetPlayers()) do
                                             local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
                                             if candidate.DisplayName==charName.Text
                                                 or candidate.Name==charName.Text
                                                 or (hum and hum.DisplayName==charName.Text) then
-                                                if rowPlayer then rowPlayer=nil;break end
-                                                rowPlayer=candidate
+                                                if matchedPlayer then ambiguous=true;break end
+                                                matchedPlayer=candidate
                                             end
                                         end
+                                        if ambiguous then matchedPlayer=nil end
                                     end
                                 end
-                                if rowPlayer==observed then matched[row]=true end
+                                if matchedPlayer==observed then matched[row]=true end
                             end
                         end
                     end
@@ -1728,45 +1732,46 @@ function PlayerESP:_refreshObservedRowHighlight()
         end
     end
     for row,previous in pairs(self._markedRows) do
-        if not matched[row] then
-            if row.Parent then
-                pcall(function()
-                    row.BackgroundColor3=previous.background
-                    row.BackgroundTransparency=previous.transparency
-                    if previous.label and previous.label.Parent then
-                        previous.label.TextColor3=previous.textColor
-                    end
-                end)
+        if not matched[row] or not row.Parent then
+            if previous.overlay then pcall(function() previous.overlay:Destroy() end) end
+            if previous.labelColors then
+                for label,color in pairs(previous.labelColors) do
+                    if label.Parent then pcall(function() label.TextColor3=color end) end
+                end
             end
-            if previous.stroke then pcall(function() previous.stroke:Destroy() end) end
             self._markedRows[row]=nil
         end
     end
     for row in pairs(matched) do
         if not self._markedRows[row] then
-            local label=row:FindFirstChild("CharacterName",true)
-            if not (label and label:IsA("TextLabel")) then
-                label=row:FindFirstChild("Username",true)
+            local overlay=Instance.new("Frame")
+            overlay.Name="HOLLOWED_ObservedPlayer_color_v1"
+            overlay.Size=UDim2.fromScale(1,1)
+            overlay.Position=UDim2.fromScale(0,0)
+            overlay.BackgroundColor3=Color3.fromRGB(28,186,75)
+            overlay.BackgroundTransparency=0.56
+            overlay.BorderSizePixel=0
+            overlay.Active=false
+            overlay.Selectable=false
+            overlay.ZIndex=math.min(row.ZIndex+5,95)
+            overlay.Parent=row
+            local corner=Instance.new("UICorner")
+            corner.CornerRadius=UDim.new(0,5)
+            corner.Parent=overlay
+            local outline=Instance.new("UIStroke")
+            outline.Color=Color3.fromRGB(75,255,124)
+            outline.Thickness=2
+            outline.Parent=overlay
+            local labelColors={}
+            -- Bring readable row names above the selection overlay.
+            for _,label in ipairs(row:GetDescendants()) do
+                if label:IsA("TextLabel") and (label.Name=="CharacterName" or label.Name=="Username") then
+                    labelColors[label]=label.TextColor3
+                    label.TextColor3=Color3.fromRGB(143,255,161)
+                    label.ZIndex=math.max(label.ZIndex,overlay.ZIndex+1)
+                end
             end
-            local previous={
-                background=row.BackgroundColor3,
-                transparency=row.BackgroundTransparency,
-                label=label and label:IsA("TextLabel") and label or nil,
-                textColor=label and label:IsA("TextLabel") and label.TextColor3 or nil,
-            }
-            -- The green fill, outline and name all follow the selected row.
-            row.BackgroundColor3=Color3.fromRGB(28,125,64)
-            row.BackgroundTransparency=0.28
-            if previous.label then previous.label.TextColor3=Color3.fromRGB(125,255,158) end
-            local stroke=Instance.new("UIStroke")
-            stroke.Name="HOLLOWED_ObservedPlayerStroke"
-            stroke.Color=Color3.fromRGB(75,255,119)
-            stroke.Thickness=2
-            stroke.Transparency=0.05
-            stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
-            stroke.Parent=row
-            previous.stroke=stroke
-            self._markedRows[row]=previous
+            self._markedRows[row]={overlay=overlay,labelColors=labelColors}
         end
     end
 end
@@ -10409,7 +10414,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: PlayerESP-20261130-v1 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
