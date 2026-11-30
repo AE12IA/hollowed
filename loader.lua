@@ -1,121 +1,145 @@
--- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Stable loader: retrieves latest standalone/hydroxide.lua from main.
--- Verify the version attached to the *actual* GUI, not merely a pre-existing window.
--- No fallback to old releases; optional backup is verified JOIN-19.
--- Download/GUI versions are checked; stale client-side cached loaders are outside GitHub control.
-local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
--- Known-good current release if the main branch is cached by the CDN.
-local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/ce1e5d42a673a4be73f7c16260971f4d6f76663e/standalone/hydroxide.lua"
-local MIN_RELEASE=19
-local player=game:GetService("Players").LocalPlayer
+-- HOLLOWED loader (JOIN-19): cache-resistant, verifies the downloaded GUI.
+-- Permanent entry point: AE12IA/hollowed/main/loader.lua
+local EXPECTED_PLACE = 77356854247251
+local MIN_RELEASE = 19
+local REVISION = "JOIN-19"
+local PIN = "ce1e5d42a673a4be73f7c16260971f4d6f76663e"
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local player = Players.LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
+local pg = player and player:WaitForChild("PlayerGui", 15)
+local core = game:GetService("CoreGui")
+local roots = {pg, core}
 
-local function message(reason)
-    warn("[HOLLOWED loader] "..tostring(reason))
+local function status(text, failed)
+    warn("[HOLLOWED JOIN-19 loader] " .. tostring(text))
+    if not pg then return end
     pcall(function()
-        local pg=player and player:FindFirstChildOfClass("PlayerGui")
-        if not pg then return end
-        local prior=pg:FindFirstChild("HOLLOWED_LoaderStatus")
-        if prior then prior:Destroy() end
-        local gui=Instance.new("ScreenGui")
-        gui.Name="HOLLOWED_LoaderStatus"
-        gui.ResetOnSpawn=false
-        gui.DisplayOrder=10000
-        local label=Instance.new("TextLabel")
-        label.Name="Status"
-        label.AnchorPoint=Vector2.new(0.5,0)
-        label.Position=UDim2.new(0.5,0,0,55)
-        label.Size=UDim2.new(0.8,0,0,80)
-        label.BackgroundColor3=Color3.fromRGB(28,18,18)
-        label.TextColor3=Color3.fromRGB(255,235,235)
-        label.TextWrapped=true
-        label.TextSize=15
-        label.Font=Enum.Font.Code
-        label.Text="HOLLOWED: "..tostring(reason):sub(1,400)
-        label.Parent=gui
-        gui.Parent=pg
-    end)
-end
-local function clearErrors()
-    pcall(function()
-        local pg=player and player:FindFirstChildOfClass("PlayerGui")
-        if not pg then return end
-        for _,name in ipairs({"HOLLOWED_LoaderStatus","HOLLOWED_LoaderError","HOLLOWED_StartupError"}) do
-            local gui=pg:FindFirstChild(name)
-            if gui then gui:Destroy() end
+        local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
+        if old then old:Destroy() end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "HOLLOWED_LoaderStatus"
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 100000
+        local label = Instance.new("TextLabel")
+        label.Name = "Status"
+        label.AnchorPoint = Vector2.new(0.5, 0)
+        label.Position = UDim2.new(0.5, 0, 0, 45)
+        label.Size = UDim2.new(0.85, 0, 0, 64)
+        label.BackgroundColor3 = Color3.fromRGB(failed and 65 or 20, 20, 26)
+        label.TextColor3 = Color3.fromRGB(255, 240, 240)
+        label.TextWrapped = true
+        label.Font = Enum.Font.Code
+        label.TextSize = 14
+        label.Text = "HOLLOWED loader JOIN-19: " .. tostring(text):sub(1, 330)
+        label.Parent = gui
+        gui.Parent = pg
+        if not failed then
+            task.delay(12, function()
+                if gui.Parent then gui:Destroy() end
+            end)
         end
     end)
 end
-local function windowExists()
-    for _,root in ipairs({player and player:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
+
+local function windows()
+    local found = {}
+    for _, root in ipairs(roots) do
         if root then
-            local ok,found=pcall(function() return root:FindFirstChild("HOLLOWED_MainWindow",true) end)
-            if ok and found and found:IsA("ScreenGui")
-                and type(found:GetAttribute("HOLLOWED_Release"))=="number"
-                and found:GetAttribute("HOLLOWED_Release") >= MIN_RELEASE then
-                return found:GetAttribute("HOLLOWED_Release")
+            for _, item in ipairs(root:GetDescendants()) do
+                if item:IsA("ScreenGui") and item.Name == "HOLLOWED_MainWindow" then
+                    table.insert(found, item)
+                end
             end
         end
     end
-    return false
+    return found
 end
-local function runVersion(url)
-    local source,problem
-    for attempt=1,2 do
-        local cache=url.."?hollowed="..tostring(os.time()).."_"..tostring(math.random(10000,99999)).."_"..attempt
-        local ok,result=pcall(function() return game:HttpGet(cache,true) end)
-        if ok and type(result)=="string" and #result>1000
-            and result:find("local Config = (function()",1,true)
-            and result:find("HOLLOWED_MainWindow",1,true)
-            and (tonumber(result:match("%-%- ReleaseNumber: (%d+)")) or 0)>=MIN_RELEASE then
-            source=result
-            break
+local function releaseOf(gui)
+    if not gui then return 0 end
+    return tonumber(gui:GetAttribute("HOLLOWED_Release")) or 0
+end
+local function clearOldWindows()
+    for _, root in ipairs(roots) do
+        if root then
+            for _, item in ipairs(root:GetChildren()) do
+                if item:IsA("ScreenGui") and item.Name ~= "HOLLOWED_LoaderStatus" then
+                    local isOld = item.Name == "HOLLOWED_MainWindow" or item.Name == "HOLLOWED_UI"
+                    if not isOld then
+                        local title = item:FindFirstChild("HOLLOWED", true)
+                        isOld = title and title:IsA("TextLabel") and title.Text == "HOLLOWED"
+                    end
+                    if isOld then pcall(function() item:Destroy() end) end
+                end
+            end
         end
-        problem=ok and "outdated/incomplete runtime returned (requires release 19 or newer)" or tostring(result)
     end
-    if not source then return false,"Download: "..tostring(problem) end
-    local downloadedRelease=tonumber(source:match("%-%- ReleaseNumber: (%d+)")) or 0
-    message("loader.lua ACTIVE: Downloaded release "..tostring(downloadedRelease).."; starting GUI...")
-    local fn,compileError=loadstring(source)
-    if not fn then return false,"Compile: "..tostring(compileError) end
-    local ok,execError=pcall(fn)
-    if not ok then return false,"Execution: "..tostring(execError) end
-    local actualRelease=windowExists()
-    if not actualRelease then
-        local detailedError="Script completed but did not create HOLLOWED_MainWindow"
-        pcall(function()
-            local pg=player and player:FindFirstChildOfClass("PlayerGui")
-            local notice=pg and pg:FindFirstChild("HOLLOWED_StartupError")
-            local label=notice and notice:FindFirstChild("TextLabel")
-            if label and label:IsA("TextLabel") then detailedError=label.Text end
-        end)
-        return false,detailedError
-    end
-    return true,nil,actualRelease
 end
-if game.PlaceId~=PLACE_ID then
-    message("Wrong game PlaceId: "..tostring(game.PlaceId))
+local function fetchRuntime()
+    local path = "/AE12IA/hollowed/" .. PIN .. "/standalone/hydroxide.lua"
+    local sources = {
+        "https://raw.githubusercontent.com" .. path,
+        "https://cdn.jsdelivr.net/gh/AE12IA/hollowed@" .. PIN .. "/standalone/hydroxide.lua",
+        "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+    }
+    local problems = {}
+    for i, url in ipairs(sources) do
+        for attempt = 1, 2 do
+            local cacheBust = (url:find("?", 1, true) and "&" or "?") .. "hollowed_join19=" .. HttpService:GenerateGUID(false)
+            local ok, body = pcall(function() return game:HttpGet(url .. cacheBust, true) end)
+            if ok and type(body) == "string" then
+                local number = tonumber(body:match("%-%- ReleaseNumber:%s*(%d+)")) or 0
+                if number >= MIN_RELEASE and body:find("color-v1 / JOIN-19", 1, true) and body:find("HOLLOWED_MainWindow", 1, true) then
+                    return body, number, i
+                end
+                table.insert(problems, "source " .. i .. " gave release " .. number)
+            else
+                table.insert(problems, "source " .. i .. ": " .. tostring(body):sub(1, 110))
+            end
+        end
+    end
+    return nil, nil, table.concat(problems, " | ")
+end
+
+if game.PlaceId ~= EXPECTED_PLACE then
+    status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-message("loader.lua ACTIVE: fetching JOIN-19 or newer...")
-local success,err,actualRelease=runVersion(MAIN)
-if not success then
-    -- Never downgrade. Try only the explicitly verified release 19 source
-    -- when the branch CDN gives an outdated or incomplete response.
-    message("main did not load release 19: "..tostring(err):sub(1,140)..". Trying verified JOIN-19...")
-    local backupSuccess,backupError,backupRelease=runVersion(CURRENT_RELEASE)
-    if backupSuccess then
-        success=true
-        actualRelease=backupRelease
-    else
-        err=tostring(err).." | Verified release: "..tostring(backupError)
+status("Fetching verified JOIN-19 runtime...", false)
+local source, version, sourceId = fetchRuntime()
+if not source then
+    status("Could not retrieve JOIN-19; refusing to run MANA-18. " .. tostring(sourceId), true)
+    return
+end
+local compiled, compileError = loadstring(source)
+if not compiled then
+    status("JOIN-19 compile failed: " .. tostring(compileError), true)
+    return
+end
+clearOldWindows()
+status("Verified release " .. version .. " from source " .. sourceId .. "; starting...", false)
+local ok, failure = pcall(compiled)
+if not ok then
+    status("JOIN-19 execution failed: " .. tostring(failure), true)
+    return
+end
+local verified
+for _, window in ipairs(windows()) do
+    if releaseOf(window) >= MIN_RELEASE and window:GetAttribute("HOLLOWED_Revision") == REVISION then
+        verified = window
+        break
     end
 end
-if success then
-    message("loader.lua ACTIVE - GUI verified: release "..tostring(actualRelease)..".")
-    print("[HOLLOWED] loader.lua started verified release 19 or newer.")
-    task.delay(15,clearErrors)
-else
-    message("loader.lua ACTIVE but JOIN-19 could not start: "..tostring(err))
+if not verified then
+    local startup
+    if pg then
+        local notice = pg:FindFirstChild("HOLLOWED_StartupError")
+        local label = notice and notice:FindFirstChildWhichIsA("TextLabel", true)
+        startup = label and label.Text
+    end
+    status("JOIN-19 source ran but verified GUI did not appear. " .. tostring(startup or "Check runtime startup and executor console."), true)
+    return
 end
+status("SUCCESS: verified JOIN-19 GUI (release " .. releaseOf(verified) .. ", source " .. sourceId .. ").", false)
+print("[HOLLOWED] JOIN-19 confirmed; old MANA-18 window was replaced.")
