@@ -1387,7 +1387,7 @@ local PLAYER_ESP_OPTIONS = {
     StreamAssist=true,
     StreamRefreshInterval=1.5,
     WiderStream=true, -- automatic whenever observing another player
-    WiderStreamDistance=180,
+    WiderStreamDistance=250,
 }
 function PlayerESP.new()
     return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0,_wideBusy=false,_wideLast=0,_wideStep=0,_wideStatus="Off",_wideStarted=0,_widePending=0},PlayerESP)
@@ -9793,23 +9793,9 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
-    playerBox:AddLabel("Names, boxes, health and highlights for other players.")
-    playerBox:AddLabel("M2 on a name in the game player list to observe.")
-    playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
-    playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
+    -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
+    -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
-    playerBox:AddSlider("HOLLOWED_ObserveWiderDistance", {
-        Text="Outer Terrain Distance",
-        Default=180,Min=80,Max=350,Rounding=0,
-        Suffix=" studs",
-        Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
-    })
-    playerBox:AddLabel("Spectating automatically refreshes outer terrain every 1.5s.")
-
-    local wideStatus=playerBox:AddLabel("Outer terrain: Off")
-    playerBox:AddLabel("Refresh starts on observe and stops when you return.")
-    playerBox:AddLabel("Server can still remove streamed terrain.")
-    local streamStatus=playerBox:AddLabel("Terrain: Idle")
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
         if not observeController then return end
         if input.UserInputType==Enum.UserInputType.MouseButton2 then
@@ -9836,7 +9822,6 @@ function Window.new(manager, placeId)
         end
     end))
     local observedStatus=playerBox:AddLabel("Observing: nobody")
-    local observeDebug=playerBox:AddLabel("M2: waiting for input")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
         if controller then controller:StopObserve() end
@@ -9850,9 +9835,6 @@ function Window.new(manager, placeId)
         local controller=manager._features.PlayerESP
         local observed=controller and controller:GetObservedPlayer()
         observedStatus:SetText("Observing: "..(observed and observed.DisplayName or "nobody"))
-        observeDebug:SetText(controller and controller._lastClick or "M2: controller unavailable")
-        streamStatus:SetText("Terrain: "..(controller and controller._streamStatus or "Unavailable"))
-        wideStatus:SetText("Outer terrain: "..(controller and controller._wideStatus or "Unavailable"))
     end))
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
