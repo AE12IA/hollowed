@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: joinplayer-diagnostic-20
--- ReleaseNumber: 20
+-- Revision: joinplayer-presence-21
+-- ReleaseNumber: 21
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 20)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-20")
+    self._gui:SetAttribute("HOLLOWED_Release", 21)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-21")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10183,7 +10183,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-20")
+    configurationBox:AddLabel("color-v1 / JOIN-21")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10262,7 +10262,7 @@ function Window.new(manager, placeId)
             joinName=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
         end,
     })
-    local joinStatus=joinBox:AddLabel("Username lookup requires server-side access.")
+    local joinStatus=joinBox:AddLabel("Uses Roblox Presence API; join permissions apply.")
     local joinBusy=false
     joinBox:AddButton("Join Player Server",function()
         if joinBusy or self._closed then return end
@@ -10293,37 +10293,76 @@ function Window.new(manager, placeId)
                 joinBusy=false
                 return
             end
-            local ok,current,errorMsg,placeId,instanceId=pcall(function()
-                return TeleportService:GetPlayerPlaceInstanceAsync(userId)
+            -- HYDROXIDE-style presence lookup through the executor HTTP API.
+            -- Does not access private server data or bypass Roblox join settings.
+            local requestFn
+            local okRequest, resolvedRequest=pcall(function()
+                local env=type(getgenv)=="function" and getgenv() or _G
+                return env.request or env.http_request or (type(env.syn)=="table" and env.syn.request)
+                    or request or http_request or (type(syn)=="table" and syn.request)
             end)
-            if self._closed then joinBusy=false;return end
-            if not ok or not placeId or not instanceId or instanceId=="" then
-                if not ok then
-                    joinStatus:SetText("Client lookup blocked; see notification")
-                    self:Notify("Join Player lookup failed: "..tostring(current):sub(1,180))
-                else
-                    joinStatus:SetText("Server lookup returned no public instance")
-                    self:Notify("Join Player: "..tostring(errorMsg or "No server identifier returned"):sub(1,180))
-                end
+            if okRequest and type(resolvedRequest)=="function" then requestFn=resolvedRequest end
+            if not requestFn then
+                joinStatus:SetText("Presence lookup requires executor HTTP")
+                self:Notify("Join Player: no request/http_request/syn.request API available")
                 joinBusy=false
                 return
             end
-            if current or (placeId==game.PlaceId and instanceId==game.JobId) then
+            joinStatus:SetText("Checking Roblox presence...")
+            local requestOK,response=pcall(function()
+                return requestFn({
+                    Url="https://presence.roblox.com/v1/presence/users",
+                    Method="POST",
+                    Headers={["Content-Type"]="application/json",["Accept"]="application/json"},
+                    Body=game:GetService("HttpService"):JSONEncode({userIds={userId}}),
+                })
+            end)
+            if self._closed then joinBusy=false;return end
+            if not requestOK or type(response)~="table" then
+                joinStatus:SetText("Presence request failed")
+                self:Notify("Join Player: "..tostring(response):sub(1,180))
+                joinBusy=false
+                return
+            end
+            local statusCode=tonumber(response.StatusCode or response.Status or response.status_code) or 0
+            if response.Success==false or statusCode~=200 then
+                joinStatus:SetText("Presence API HTTP "..tostring(statusCode))
+                self:Notify("Join Player: presence access denied/unavailable (HTTP "..tostring(statusCode)..")")
+                joinBusy=false
+                return
+            end
+            local decodeOK,body=pcall(function()
+                return game:GetService("HttpService"):JSONDecode(tostring(response.Body or response.body or ""))
+            end)
+            local target=decodeOK and type(body)=="table"
+                and type(body.userPresences)=="table" and body.userPresences[1]
+            if type(target)~="table" then
+                joinStatus:SetText("Presence response unavailable")
+                joinBusy=false
+                return
+            end
+            local presenceType=tonumber(target.userPresenceType) or 0
+            local placeId=tonumber(target.placeId)
+            local instanceId=type(target.gameId)=="string" and target.gameId or nil
+            if presenceType~=2 or not placeId or not instanceId or instanceId=="" then
+                joinStatus:SetText("No public joinable server returned")
+                self:Notify("Join Player: Roblox presence did not provide a game server; privacy or API restrictions may apply")
+                joinBusy=false
+                return
+            end
+            if placeId==game.PlaceId and instanceId==game.JobId then
                 joinStatus:SetText(username.." is already in this server")
                 joinBusy=false
                 return
             end
             joinStatus:SetText("Joining "..username.."...")
-            -- Honour the optional re-execute toggle when joining a player.
             queueHopReload(function(msg) self:Notify(msg) end)
             local success,joinErr=pcall(function()
-                TeleportService:TeleportToPlaceInstance(
-                    placeId,instanceId,players.LocalPlayer
-                )
+                TeleportService:TeleportToPlaceInstance(placeId,instanceId,players.LocalPlayer)
             end)
             if not success then
-                joinStatus:SetText("Could not join this player")
-                self:Notify("Join Player: "..tostring(joinErr))
+                joinStatus:SetText("Teleport failed")
+                self:Notify("Join Player: "..tostring(joinErr):sub(1,180))
             end
             joinBusy=false
         end)
