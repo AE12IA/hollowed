@@ -9893,7 +9893,7 @@ function Window.new(manager, placeId)
     end
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-safe-07")
+    configurationBox:AddLabel("color-v1 / SAFE-07")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
