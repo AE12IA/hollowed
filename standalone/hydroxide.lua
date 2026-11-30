@@ -1785,7 +1785,10 @@ function PlayerESP:_customListPlayer(point)
                         if target and target~=localPlayer then
                             -- Only accept the visible text's true hit rectangle.
                             -- Multiple labels can overlap; prefer exact closest center.
-                            for _,label in ipairs({display,username}) do
+                            local clickLabels={}
+                            if display then table.insert(clickLabels,display) end
+                            if username then table.insert(clickLabels,username) end
+                            for _,label in ipairs(clickLabels) do
                                 if label and label:IsA("TextLabel") and label.Visible and label.Text~="" then
                                     local pos,size=label.AbsolutePosition,label.AbsoluteSize
                                     local width=math.min(size.X,label.TextBounds.X)
