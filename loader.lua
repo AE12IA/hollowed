@@ -1,9 +1,11 @@
 -- HOLLOWED stable entry point. Keep using:
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
--- Every release updates standalone/hydroxide.lua; this loader follows main.
--- Current target: auto spectate wider-terrain refresh, no manual toggle.
+-- Permanent loader: always use this same main/loader.lua URL.
+-- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
+-- For future releases, update this pin in loader.lua when publishing the runtime.
+-- Current release: clean spectate GUI, automatic terrain refresh every 1.5s, 250 studs.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/8c6f51d2adeeb257e3a6bbae57dceb048648cc5c/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
