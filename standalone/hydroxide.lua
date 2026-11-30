@@ -1480,8 +1480,28 @@ function PlayerESP:_update()
                 end
                 local stats={}
                 if PLAYER_ESP_OPTIONS.Health then
+                    -- This game stores additional HP under Character/Stats/ExtraHP.
+                    -- Read its live replicated value rather than treating every
+                    -- character as having just the default 100 HP.
+                    local extraHP=0
+                    local statFolder=character:FindFirstChild("Stats")
+                    local extra=statFolder and statFolder:FindFirstChild("ExtraHP")
+                    if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
+                        extraHP=math.max(0,extra.Value)
+                    end
+                    local baseCurrent=math.max(0,humanoid.Health)
+                    local baseMaximum=math.max(0,humanoid.MaxHealth)
+                    -- Don't add a bonus twice if the game has already included
+                    -- it in Humanoid.MaxHealth. This is a conservative fallback:
+                    -- the exact server combat formula is not available here.
+                    local totalCurrent=baseCurrent
+                    local totalMaximum=baseMaximum
+                    if extraHP>0 and baseMaximum<=100 then
+                        totalCurrent+=extraHP
+                        totalMaximum+=extraHP
+                    end
                     stats[#stats+1]=string.format("HP %d/%d",
-                        math.ceil(humanoid.Health),math.ceil(humanoid.MaxHealth))
+                        math.ceil(totalCurrent),math.ceil(totalMaximum))
                 end
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
