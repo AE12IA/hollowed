@@ -10998,9 +10998,8 @@ function Window.new(manager, placeId)
         local root=character and character:FindFirstChild("HumanoidRootPart")
         local camera=workspace.CurrentCamera
         if not root or not camera then return end
-        local myChar=Players.LocalPlayer.Character
-        local myHum=myChar and myChar:FindFirstChildOfClass("Humanoid")
-        if myHum and camera.CameraType~=Enum.CameraType.Scriptable then return end
+        -- Force the follow camera even if menu scripts retain a local humanoid.
+        -- The toggle can be disabled to restore regular interactive spectating.
         local focus=root.Position+Vector3.new(0,2,0)
         local behind=root.CFrame.LookVector*(-12)+Vector3.new(0,5,0)
         camera.CameraType=Enum.CameraType.Scriptable
