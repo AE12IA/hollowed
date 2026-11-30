@@ -9744,11 +9744,24 @@ function LightingToggles:_scanFogMeshes()
     -- Yield in small batches to avoid blocking gameplay.
     local sequence=self.fogScanToken
     task.spawn(function()
-        local items=workspace:GetDescendants()
-        for index,instance in ipairs(items) do
+        -- Walk the tree in batches instead of constructing a potentially
+        -- enormous GetDescendants array in one frame.
+        local queue=workspace:GetChildren()
+        local cursor=1
+        while cursor<=#queue do
             if not self.noFog or self.fogScanToken~=sequence then return end
-            pcall(function() self:_applyFogObject(instance) end)
-            if index%60==0 then task.wait() end
+            local instance=queue[cursor]
+            cursor+=1
+            if instance then
+                pcall(function() self:_applyFogObject(instance) end)
+                local ok,children=pcall(function() return instance:GetChildren() end)
+                if ok then
+                    for _,child in ipairs(children) do
+                        queue[#queue+1]=child
+                    end
+                end
+            end
+            if cursor%40==0 then task.wait() end
         end
     end)
 end
