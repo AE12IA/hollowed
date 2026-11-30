@@ -1386,9 +1386,11 @@ local PLAYER_ESP_OPTIONS = {
     Range=2000,
     StreamAssist=true,
     StreamRefreshInterval=1.5,
+    WiderStream=false,
+    WiderStreamDistance=180,
 }
 function PlayerESP.new()
-    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0},PlayerESP)
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0,_wideBusy=false,_wideLast=0,_wideStep=0,_wideStatus="Off"},PlayerESP)
 end
 function PlayerESP:Init() end
 function PlayerESP:_remove(player)
@@ -1506,6 +1508,10 @@ function PlayerESP:StopObserve()
     self._streamLast=0
     self._streamPosition=nil
     self._streamCount=0
+    self._wideBusy=false
+    self._wideLast=0
+    self._wideStep=0
+    self._wideStatus="Off"
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Idle" or "Off"
     local camera=workspace.CurrentCamera
     self._observed=nil
@@ -1534,6 +1540,10 @@ function PlayerESP:Observe(player)
     self._streamLast=0
     self._streamPosition=nil
     self._streamCount=0
+    self._wideBusy=false
+    self._wideLast=0
+    self._wideStep=0
+    self._wideStatus=PLAYER_ESP_OPTIONS.WiderStream and "Ready" or "Off"
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Ready to request" or "Off"
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
@@ -1576,6 +1586,42 @@ function PlayerESP:TryStreamAroundObserved()
         self._streamStatus=ok and ("Refresh "..self._streamCount.." completed (not pinned)")
             or ("Request unavailable: "..tostring(err):sub(1,80))
         if not ok then self._streamLast=os.clock()+8 end
+    end)
+end
+
+function PlayerESP:TryWiderStreamAroundObserved()
+    if not self._observed or not PLAYER_ESP_OPTIONS.WiderStream then return end
+    if self._wideBusy then return end
+    local observed=self._observed
+    local root=observed.Character and observed.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local now=os.clock()
+    -- One additional request at most every 3 seconds. Keep the existing
+    -- 1.5-second center refresh completely independent.
+    if now-self._wideLast<3 then return end
+    self._wideLast=now
+    self._wideBusy=true
+    self._wideStep=(self._wideStep%4)+1
+    local step=self._wideStep
+    local radius=PLAYER_ESP_OPTIONS.WiderStreamDistance
+    -- Sample an expanding ring of locations, not a fictional "stream radius":
+    -- RequestStreamAroundAsync takes a location and timeout, not a radius.
+    local offsets={
+        Vector3.new(radius,0,0), Vector3.new(0,0,radius),
+        Vector3.new(-radius,0,0), Vector3.new(0,0,-radius)
+    }
+    local targetPosition=root.Position+offsets[step]
+    local token=self._streamToken
+    self._wideStatus="Requesting outer area "..step.."/4"
+    task.spawn(function()
+        local ok,err=pcall(function()
+            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
+        end)
+        if token~=self._streamToken or self._observed~=observed then return end
+        self._wideBusy=false
+        self._wideStatus=ok and ("Outer area "..step.."/4 requested")
+            or ("Outer request failed: "..tostring(err):sub(1,65))
+        if not ok then self._wideLast=os.clock()+9 end
     end)
 end
 function PlayerESP:_customListPlayer(point)
@@ -9649,7 +9695,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v7")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v8")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9701,9 +9747,30 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("M2 on a name in the game player list to observe.")
     playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
     playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
+    playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
+        Text="Wider Spectate Terrain (Experimental)",
+        Default=false,
+        Callback=function(enabled)
+            PLAYER_ESP_OPTIONS.WiderStream=enabled
+            if observeController then
+                observeController._wideStatus=enabled and "Ready" or "Off"
+                observeController._wideLast=0
+                observeController._wideBusy=false
+                observeController._streamToken+=1
+            end
+        end,
+    })
+    playerBox:AddSlider("HOLLOWED_ObserveWiderDistance", {
+        Text="Outer Terrain Distance",
+        Default=180,Min=80,Max=350,Rounding=0,
+        Suffix=" studs",
+        Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
+    })
+    playerBox:AddLabel("Extra requests around observed player; may cause lag.")
     playerBox:AddLabel("Refresh starts on observe and stops when you return.")
     playerBox:AddLabel("Server can still remove streamed terrain.")
     local streamStatus=playerBox:AddLabel("Terrain: Idle")
+    local wideStatus=playerBox:AddLabel("Outer terrain: Off")
     local observeController=manager._features.PlayerESP
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
         if not observeController then return end
@@ -9721,6 +9788,7 @@ function Window.new(manager, placeId)
         local observed=observeController and observeController:GetObservedPlayer()
         if not observed then return end
         observeController:TryStreamAroundObserved()
+        observeController:TryWiderStreamAroundObserved()
         local hum=observed.Character and observed.Character:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health<=0 or not observed.Parent then
             observeController:StopObserve()
@@ -9746,6 +9814,7 @@ function Window.new(manager, placeId)
         observedStatus:SetText("Observing: "..(observed and observed.DisplayName or "nobody"))
         observeDebug:SetText(controller and controller._lastClick or "M2: controller unavailable")
         streamStatus:SetText("Terrain: "..(controller and controller._streamStatus or "Unavailable"))
+        wideStatus:SetText("Outer terrain: "..(controller and controller._wideStatus or "Unavailable"))
     end))
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
