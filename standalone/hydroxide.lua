@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: steady-light-11
--- ReleaseNumber: 11
+-- Revision: fogmesh-12
+-- ReleaseNumber: 12
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9716,55 +9716,23 @@ function LightingToggles:_restoreGroup(properties)
     end
 end
 function LightingToggles:_applyFogObject(instance)
-    if not self.noFog or self.hiddenFog[instance]~=nil then return end
-    local node=instance
-    local isFog=false
-    while node and node~=workspace do
-        local name=string.lower(node.Name)
-        if name=="fogmesh" or name=="fog" then
-            isFog=true
-            break
-        end
-        node=node.Parent
+    -- FogHandler is a SpecialMesh inside the actual FogMesh Part.
+    -- Hide ONLY that rendering Part on this client; no map traversal.
+    if not self.noFog or not instance:IsA("BasePart")
+        or instance.Name~="FogMesh" then return end
+    if self.hiddenFog[instance]==nil then
+        self.hiddenFog[instance]={
+            kind="part",
+            value=instance.LocalTransparencyModifier,
+        }
     end
-    if not isFog then return end
-    if instance:IsA("BasePart") then
-        self.hiddenFog[instance]={kind="part",value=instance.LocalTransparencyModifier}
-        instance.LocalTransparencyModifier=1
-    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam")
-        or instance:IsA("Trail") then
-        self.hiddenFog[instance]={kind="effect",value=instance.Enabled}
-        instance.Enabled=false
-    elseif instance:IsA("Decal") or instance:IsA("Texture") then
-        self.hiddenFog[instance]={kind="texture",value=instance.Transparency}
-        instance.Transparency=1
-    end
+    instance.LocalTransparencyModifier=1
 end
 function LightingToggles:_scanFogMeshes()
-    -- One initial async scan, never repeated on Heartbeat.
-    -- Yield in small batches to avoid blocking gameplay.
-    local sequence=self.fogScanToken
-    task.spawn(function()
-        -- Walk the tree in batches instead of constructing a potentially
-        -- enormous GetDescendants array in one frame.
-        local queue=workspace:GetChildren()
-        local cursor=1
-        while cursor<=#queue do
-            if not self.noFog or self.fogScanToken~=sequence then return end
-            local instance=queue[cursor]
-            cursor+=1
-            if instance then
-                pcall(function() self:_applyFogObject(instance) end)
-                local ok,children=pcall(function() return instance:GetChildren() end)
-                if ok then
-                    for _,child in ipairs(children) do
-                        queue[#queue+1]=child
-                    end
-                end
-            end
-            if cursor%40==0 then task.wait() end
-        end
-    end)
+    -- A single native lookup on enable, no GetDescendants, no loops.
+    -- DescendantAdded handles fog parts streamed in afterward.
+    local existing=workspace:FindFirstChild("FogMesh",true)
+    if existing then self:_applyFogObject(existing) end
 end
 function LightingToggles:SetNoFog(value)
     value=value==true
@@ -9785,12 +9753,9 @@ function LightingToggles:SetNoFog(value)
         end
         -- Apply newly streamed fog without repeatedly traversing the map.
         self.fogConnection=workspace.DescendantAdded:Connect(function(instance)
-            if not self.noFog then return end
-            task.defer(function()
-                if self.noFog then
-                    pcall(function() self:_applyFogObject(instance) end)
-                end
-            end)
+            if self.noFog and instance.Name=="FogMesh" and instance:IsA("BasePart") then
+                self:_applyFogObject(instance)
+            end
         end)
         self:_scanFogMeshes()
     else
@@ -9934,8 +9899,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 11)
-    self._gui:SetAttribute("HOLLOWED_Revision", "LIGHT-11")
+    self._gui:SetAttribute("HOLLOWED_Release", 12)
+    self._gui:SetAttribute("HOLLOWED_Revision", "FOG-12")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
@@ -9946,7 +9911,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / LIGHT-11")
+    configurationBox:AddLabel("color-v1 / FOG-12")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
