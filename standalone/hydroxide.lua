@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hp-check-02
+-- Revision: color-name-hp-03
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1534,7 +1534,21 @@ function PlayerESP:_update()
                         -- Avoid an incorrect 100/100 claim: without a
                         -- replicated game Health/MaxHealth pair, exact
                         -- combat HP cannot be determined client-side.
-                        stats[#stats+1]="HP ?/?"
+                        -- This game often exposes no exact player combat HP
+                        -- pair. Display the available Humanoid values as a
+                        -- clearly labeled estimate instead of an empty ?/?.
+                        -- ExtraHP may be a bonus or separate pool, so it is
+                        -- shown separately rather than added unconditionally.
+                        local humNow=math.ceil(math.max(0,humanoid.Health))
+                        local humMax=math.ceil(math.max(0,humanoid.MaxHealth))
+                        local extra=character:FindFirstChild("Stats")
+                        extra=extra and extra:FindFirstChild("ExtraHP")
+                        local bonus=""
+                        if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
+                            bonus=" | ExtraHP "..tostring(math.ceil(extra.Value))
+                        end
+                        stats[#stats+1]=string.format("Humanoid HP %d/%d%s (game HP unknown)",
+                            humNow,humMax,bonus)
                     end
                 end
                 if PLAYER_ESP_OPTIONS.Distance then
@@ -1576,6 +1590,7 @@ function PlayerESP:StopObserve()
     self._widePending=0
     local camera=workspace.CurrentCamera
     self._observed=nil
+    self:_refreshObservedNameColor()
     if not camera then return end
     local localPlayer=game:GetService("Players").LocalPlayer
     local myCharacter=localPlayer and localPlayer.Character
@@ -1616,6 +1631,7 @@ function PlayerESP:Observe(player)
     self._widePending=0
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
+    self:_refreshObservedNameColor()
 end
 
 function PlayerESP:TryStreamAroundObserved()
@@ -1727,6 +1743,66 @@ function PlayerESP:TryWiderStreamAroundObserved()
                 self._wideStatus="Auto refresh #"..pulse.." requested (not pinned)"
             end
         end)
+    end
+end
+function PlayerESP:_refreshObservedNameColor()
+    -- Color only the selected player's displayed name; never overlay the row.
+    local players=game:GetService("Players")
+    local localPlayer=players.LocalPlayer
+    local observed=self._observed
+    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
+    self._coloredNames=self._coloredNames or {}
+    local matched={}
+    if observed then
+        for _,root in ipairs(roots) do
+            if root then
+                local ok,items=pcall(function() return root:GetDescendants() end)
+                if ok then
+                    for _,row in ipairs(items) do
+                        if row.Name=="Row" and row:IsA("GuiObject") then
+                            local list=row.Parent
+                            while list and list~=root and list.Name~="PlayerList" do
+                                list=list.Parent
+                            end
+                            if list and list.Name=="PlayerList" then
+                                local username=row:FindFirstChild("Username",true)
+                                local display=row:FindFirstChild("CharacterName",true)
+                                local playerForRow=nil
+                                if username and username:IsA("TextLabel") then
+                                    playerForRow=players:FindFirstChild(username.Text:gsub("^@",""))
+                                end
+                                if not playerForRow and display and display:IsA("TextLabel") then
+                                    local count=0
+                                    for _,candidate in ipairs(players:GetPlayers()) do
+                                        local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+                                        if candidate.Name==display.Text or candidate.DisplayName==display.Text
+                                            or (hum and hum.DisplayName==display.Text) then
+                                            playerForRow=candidate
+                                            count+=1
+                                        end
+                                    end
+                                    if count~=1 then playerForRow=nil end
+                                end
+                                if playerForRow==observed then
+                                    if display and display:IsA("TextLabel") then matched[display]=true end
+                                    if username and username:IsA("TextLabel") and username.Visible then matched[username]=true end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for label,old in pairs(self._coloredNames) do
+        if not matched[label] or not label.Parent then
+            if label.Parent then pcall(function() label.TextColor3=old end) end
+            self._coloredNames[label]=nil
+        end
+    end
+    for label in pairs(matched) do
+        if self._coloredNames[label]==nil then self._coloredNames[label]=label.TextColor3 end
+        label.TextColor3=Color3.fromRGB(90,255,124)
     end
 end
 function PlayerESP:_customListPlayer(point)
@@ -9825,7 +9901,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: hp-check-02")
+    configurationBox:AddLabel("Build: color-v1 | Revision: color-name-hp-03")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9890,6 +9966,7 @@ function Window.new(manager, placeId)
         if cameraClock<0.25 then return end
         cameraClock=0
         local observed=observeController and observeController:GetObservedPlayer()
+        if observeController then observeController:_refreshObservedNameColor() end
         if not observed then return end
         observeController:TryStreamAroundObserved()
         observeController:TryWiderStreamAroundObserved()
@@ -10402,7 +10479,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: hp-check-02 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: color-name-hp-03 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
