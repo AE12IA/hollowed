@@ -9715,31 +9715,34 @@ function LightingToggles:_restoreGroup(properties)
     end
 end
 function LightingToggles:_scanFogMeshes()
-    -- This game includes custom workspace FogMesh/FogHandler assets.
-    -- Suppress visible fog geometry client-side, not arbitrary map meshes.
-    -- LocalTransparencyModifier is preferred because it leaves the
-    -- replicated transparency value untouched.
-    local tracked=0
+    -- This game's fog is often rendered by FogMesh assets / effects, not by
+    -- Lighting.FogEnd. Hide only objects inside explicitly fog-named groups.
+    -- No lighting-time/brightness writes occur in this scan.
     for _,instance in ipairs(workspace:GetDescendants()) do
-        if instance:IsA("BasePart") then
-            local node=instance
-            local identified=false
-            while node and node~=workspace do
-                local lower=string.lower(node.Name)
-                if lower=="fogmesh" or lower=="fog" then
-                    identified=true
-                    break
-                end
-                node=node.Parent
+        local node=instance
+        local isFog=false
+        while node and node~=workspace do
+            local name=string.lower(node.Name)
+            if name=="fogmesh" or name=="fog" then
+                isFog=true
+                break
             end
-            if identified and not self.hiddenFog[instance] then
-                self.hiddenFog[instance]=instance.LocalTransparencyModifier
-                tracked+=1
+            node=node.Parent
+        end
+        if isFog and self.hiddenFog[instance]==nil then
+            if instance:IsA("BasePart") then
+                self.hiddenFog[instance]={kind="part",value=instance.LocalTransparencyModifier}
                 instance.LocalTransparencyModifier=1
+            elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam")
+                or instance:IsA("Trail") then
+                self.hiddenFog[instance]={kind="effect",value=instance.Enabled}
+                instance.Enabled=false
+            elseif instance:IsA("Decal") or instance:IsA("Texture") then
+                self.hiddenFog[instance]={kind="texture",value=instance.Transparency}
+                instance.Transparency=1
             end
         end
     end
-    return tracked
 end
 function LightingToggles:SetNoFog(value)
     value=value==true
@@ -9771,11 +9774,19 @@ function LightingToggles:SetNoFog(value)
             end
             self.atmospheres[atmosphere]=nil
         end
-        for part,old in pairs(self.hiddenFog) do
-            if part.Parent then
-                pcall(function() part.LocalTransparencyModifier=old end)
+        for object,old in pairs(self.hiddenFog) do
+            if object.Parent then
+                pcall(function()
+                    if old.kind=="part" then
+                        object.LocalTransparencyModifier=old.value
+                    elseif old.kind=="effect" then
+                        object.Enabled=old.value
+                    elseif old.kind=="texture" then
+                        object.Transparency=old.value
+                    end
+                end)
             end
-            self.hiddenFog[part]=nil
+            self.hiddenFog[object]=nil
         end
     end
 end
