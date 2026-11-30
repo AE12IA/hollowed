@@ -1387,7 +1387,7 @@ local PLAYER_ESP_OPTIONS = {
     StreamAssist=false,
 }
 function PlayerESP.new()
-    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0},PlayerESP)
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0},PlayerESP)
 end
 function PlayerESP:Init() end
 function PlayerESP:_remove(player)
@@ -1504,6 +1504,7 @@ function PlayerESP:StopObserve()
     self._streamBusy=false
     self._streamLast=0
     self._streamPosition=nil
+    self._streamCount=0
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Idle" or "Off"
     local camera=workspace.CurrentCamera
     self._observed=nil
@@ -1531,6 +1532,7 @@ function PlayerESP:Observe(player)
     self._streamBusy=false
     self._streamLast=0
     self._streamPosition=nil
+    self._streamCount=0
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Ready to request" or "Off"
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
@@ -1549,15 +1551,17 @@ function PlayerESP:TryStreamAroundObserved()
         return
     end
     local now=os.clock()
-    if now-self._streamLast<15 then return end
-    if self._streamPosition and (root.Position-self._streamPosition).Magnitude<80 then
-        -- A one-time prefetch does not need to be spammed while stationary.
-        return
-    end
+    -- This is a soft refresh, not a way to pin server-streamed parts.
+    -- The prior 15-second cooldown and 80-stud movement threshold
+    -- let stationary targets' terrain stream out after a few seconds.
+    -- Retry every 2.5 seconds regardless of target movement, but
+    -- never start overlapping requests.
+    if now-self._streamLast<2.5 then return end
     self._streamLast=now
     self._streamPosition=root.Position
     self._streamBusy=true
-    self._streamStatus="Requesting nearby terrain..."
+    self._streamCount+=1
+    self._streamStatus="Refreshing terrain (request "..self._streamCount..")..."
     local token=self._streamToken
     local targetPosition=root.Position
     task.spawn(function()
@@ -1568,7 +1572,7 @@ function PlayerESP:TryStreamAroundObserved()
         end)
         if token~=self._streamToken or self._observed~=observed then return end
         self._streamBusy=false
-        self._streamStatus=ok and "Request finished (terrain not guaranteed)"
+        self._streamStatus=ok and ("Refresh "..self._streamCount.." completed (not pinned)")
             or ("Request unavailable: "..tostring(err):sub(1,80))
     end)
 end
@@ -9643,7 +9647,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v4")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v5")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9704,12 +9708,14 @@ function Window.new(manager, placeId)
                 controller._streamStatus=enabled and "Ready to request" or "Off"
                 controller._streamLast=0
                 controller._streamPosition=nil
+                controller._streamCount=0
                 controller._streamToken+=1
                 controller._streamBusy=false
             end
         end,
     })
-    playerBox:AddLabel("Requests can fail; terrain replication is server-controlled.")
+    playerBox:AddLabel("Requests refresh every 2.5s while observing; no overlap.")
+    playerBox:AddLabel("Server can still remove streamed terrain.")
     local streamStatus=playerBox:AddLabel("Terrain: Off")
     local observeController=manager._features.PlayerESP
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
