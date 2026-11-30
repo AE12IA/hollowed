@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: color-v1; green observed-player row, live ExtraHP-aware ESP, 1.5s terrain refresh.
+-- Current release: color-v1; correct Session build label, green selected row, ExtraHP and automatic streaming.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/a4cbae82c23bf7ec4bf20356dca0f0479a6c48d7/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/0564a9d36c6a91d5b423836b98bfc421f1c0de41/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -33,6 +33,8 @@ for attempt=1,3 do
         and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
         and string.find(candidate, 'HOLLOWED_ObservedPlayer_color_v1', 1, true)
         and string.find(candidate, 'Build: color-v1', 1, true)
+        and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1")', 1, true)
+        and not string.find(candidate, 'configurationBox:AddLabel("Build: PlayerListObserve-', 1, true)
         and string.find(candidate, 'statFolder:FindFirstChild("ExtraHP")', 1, true)
         and string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
