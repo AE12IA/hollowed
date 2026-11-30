@@ -3,9 +3,9 @@
 -- Permanent loader: always use this same main/loader.lua URL.
 -- Runtime is pinned to a verified GitHub commit to prevent stale main/CDN reads.
 -- For future releases, update this pin in loader.lua when publishing the runtime.
--- Current release: color-v1; correct Session build label, green selected row, ExtraHP and automatic streaming.
+-- Current release: color-v1; precise player-list clicks, no green row, ExtraHP and automatic streaming.
 local EXPECTED_PLACE_ID = 77356854247251
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/0564a9d36c6a91d5b423836b98bfc421f1c0de41/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/5234515165d126e2bc17a6049c34665da11c5d77/standalone/hydroxide.lua"
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
@@ -31,12 +31,13 @@ for attempt=1,3 do
         and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
         and string.find(candidate, 'WiderStreamDistance=250', 1, true)
         and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
-        and string.find(candidate, 'HOLLOWED_ObservedPlayer_color_v1', 1, true)
+        and string.find(candidate, 'M2 on player list; no exact player row matched', 1, true)
+        and not string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and string.find(candidate, 'Build: color-v1', 1, true)
         and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1")', 1, true)
         and not string.find(candidate, 'configurationBox:AddLabel("Build: PlayerListObserve-', 1, true)
         and string.find(candidate, 'statFolder:FindFirstChild("ExtraHP")', 1, true)
-        and string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
+        and string.find(candidate, 'verticalTolerance=math.min(12', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true)
         and not string.find(candidate, 'HOLLOWED_ObserveWiderDistance', 1, true)
         and not string.find(candidate, 'playerBox:AddLabel("Names, boxes', 1, true) then
@@ -49,7 +50,7 @@ if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Verified color-v1: green observed-player row, live ExtraHP-aware health, 250-stud terrain.")
+print("[HOLLOWED] Verified color-v1: clean player-list selection, live ExtraHP-aware health, 250-stud terrain.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
