@@ -1386,7 +1386,7 @@ local PLAYER_ESP_OPTIONS = {
     Range=2000,
 }
 function PlayerESP.new()
-    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil},PlayerESP)
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted"},PlayerESP)
 end
 function PlayerESP:Init() end
 function PlayerESP:_remove(player)
@@ -1596,6 +1596,7 @@ function PlayerESP:_customListPlayer(point)
     return bestPlayer
 end
 function PlayerESP:_rightClick(processed)
+    self._lastClick="M2 detected; checking list"
     local UIS=game:GetService("UserInputService")
     local camera=workspace.CurrentCamera
     if not camera then return end
@@ -1603,11 +1604,15 @@ function PlayerESP:_rightClick(processed)
     -- The game's PlayerList is custom: its Row has a hidden Username label.
     local listPlayer=self:_customListPlayer(point)
     if listPlayer then
+        self._lastClick="Selected "..listPlayer.Name
         self:Observe(listPlayer)
         return
     end
     -- Do not accidentally spectate a world player when right-clicking other UI.
-    if processed then return end
+    if processed then
+        self._lastClick="M2 captured by UI; custom row not matched"
+        return
+    end
     -- Prefer the actual clicked character to avoid targeting an unrelated marker.
     local localPlayer=game:GetService("Players").LocalPlayer
     local mouse=localPlayer:GetMouse()
@@ -1616,6 +1621,7 @@ function PlayerESP:_rightClick(processed)
         for _,player in ipairs(game:GetService("Players"):GetPlayers()) do
             local character=player.Character
             if player~=localPlayer and character and target:IsDescendantOf(character) then
+                self._lastClick="Selected character "..player.Name
                 self:Observe(player)
                 return
             end
@@ -1642,7 +1648,12 @@ function PlayerESP:_rightClick(processed)
             end
         end
     end
-    if closest then self:Observe(closest) end
+    if closest then
+        self._lastClick="Selected marker "..closest.Name
+        self:Observe(closest)
+    else
+        self._lastClick="M2 detected; no matching player row or character"
+    end
 end
 function PlayerESP:Enable()
     if self._enabled then return end
@@ -9660,6 +9671,7 @@ function Window.new(manager, placeId)
         end
     end))
     local observedStatus=playerBox:AddLabel("Observing: nobody")
+    local observeDebug=playerBox:AddLabel("M2: waiting for input")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
         if controller then controller:StopObserve() end
@@ -9673,6 +9685,7 @@ function Window.new(manager, placeId)
         local controller=manager._features.PlayerESP
         local observed=controller and controller:GetObservedPlayer()
         observedStatus:SetText("Observing: "..(observed and observed.DisplayName or "nobody"))
+        observeDebug:SetText(controller and controller._lastClick or "M2: controller unavailable")
     end))
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
