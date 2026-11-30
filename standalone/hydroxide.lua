@@ -1384,7 +1384,7 @@ PlayerESP.__index = PlayerESP
 local PLAYER_ESP_OPTIONS = {
     Name=true,Box=true,Health=true,Distance=true,Chams=false,
     Range=2000,
-    StreamAssist=false,
+    StreamAssist=true,
     StreamRefreshInterval=1.5,
 }
 function PlayerESP.new()
@@ -9649,7 +9649,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v6")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v7")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9700,33 +9700,10 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("Names, boxes, health and highlights for other players.")
     playerBox:AddLabel("M2 on a name in the game player list to observe.")
     playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
-    playerBox:AddToggle("HOLLOWED_ObserveStreamAssist", {
-        Text="Try Loading Spectated Area (Experimental)",
-        Default=false,
-        Callback=function(enabled)
-            PLAYER_ESP_OPTIONS.StreamAssist=enabled
-            local controller=manager._features.PlayerESP
-            if controller then
-                controller._streamStatus=enabled and "Ready to request" or "Off"
-                controller._streamLast=0
-                controller._streamPosition=nil
-                controller._streamCount=0
-                controller._streamToken+=1
-                controller._streamBusy=false
-            end
-        end,
-    })
-    playerBox:AddSlider("HOLLOWED_ObserveStreamInterval", {
-        Text="Terrain Refresh Interval",
-        Default=1.5,Min=1,Max=5,Rounding=1,
-        Suffix=" sec",
-        Callback=function(value)
-            PLAYER_ESP_OPTIONS.StreamRefreshInterval=value
-        end,
-    })
-    playerBox:AddLabel("Experimental timed refresh; only one request at a time.")
+    playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
+    playerBox:AddLabel("Refresh starts on observe and stops when you return.")
     playerBox:AddLabel("Server can still remove streamed terrain.")
-    local streamStatus=playerBox:AddLabel("Terrain: Off")
+    local streamStatus=playerBox:AddLabel("Terrain: Idle")
     local observeController=manager._features.PlayerESP
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
         if not observeController then return end
