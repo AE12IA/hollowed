@@ -10233,8 +10233,6 @@ function Window.new(manager, placeId)
             end
         end,
     })
-    movementBox:AddLabel("Double-tap S; hold S to run backwards.")
-    movementBox:AddLabel("A / D strafe without cancelling backwards run.")
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
