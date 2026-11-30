@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: steady-light-10
--- ReleaseNumber: 10
+-- Revision: steady-light-11
+-- ReleaseNumber: 11
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9934,6 +9934,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
+    self._gui:SetAttribute("HOLLOWED_Release", 11)
+    self._gui:SetAttribute("HOLLOWED_Revision", "LIGHT-11")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
@@ -9944,7 +9946,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / LIGHT-10")
+    configurationBox:AddLabel("color-v1 / LIGHT-11")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
