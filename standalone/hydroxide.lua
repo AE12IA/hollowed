@@ -1480,28 +1480,61 @@ function PlayerESP:_update()
                 end
                 local stats={}
                 if PLAYER_ESP_OPTIONS.Health then
-                    -- This game stores additional HP under Character/Stats/ExtraHP.
-                    -- Read its live replicated value rather than treating every
-                    -- character as having just the default 100 HP.
-                    local extraHP=0
-                    local statFolder=character:FindFirstChild("Stats")
-                    local extra=statFolder and statFolder:FindFirstChild("ExtraHP")
-                    if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
-                        extraHP=math.max(0,extra.Value)
+                    -- Player-only HP: prefer actual replicated numeric Health
+                    -- and MaxHealth on this player's character (not NPCs,
+                    -- Health Script instances, or Specs/Health configuration).
+                    local function numberStat(parent,name)
+                        local item=parent and parent:FindFirstChild(name)
+                        if item and (item:IsA("IntValue") or item:IsA("NumberValue"))
+                            and item.Value==item.Value then
+                            return math.max(0,item.Value)
+                        end
+                        return nil
                     end
-                    local baseCurrent=math.max(0,humanoid.Health)
-                    local baseMaximum=math.max(0,humanoid.MaxHealth)
-                    -- Don't add a bonus twice if the game has already included
-                    -- it in Humanoid.MaxHealth. This is a conservative fallback:
-                    -- the exact server combat formula is not available here.
-                    local totalCurrent=baseCurrent
-                    local totalMaximum=baseMaximum
-                    if extraHP>0 and baseMaximum<=100 then
-                        totalCurrent+=extraHP
-                        totalMaximum+=extraHP
+                    local current,maxHP=nil,nil
+                    -- Check only the *matched player's* character model. Some
+                    -- experiences replicate player data in workspace.Characters;
+                    -- use that folder only for an exact matching character name.
+                    local models={character}
+                    local characterFolder=workspace:FindFirstChild("Characters")
+                    local named=characterFolder and characterFolder:FindFirstChild(character.Name)
+                    if named and named:IsA("Model") and named~=character then
+                        models[#models+1]=named
+                    end
+                    for _,model in ipairs(models) do
+                        local hp=numberStat(model,"Health")
+                        local maximum=numberStat(model,"MaxHealth")
+                        if hp~=nil and maximum~=nil and maximum>0 then
+                            current,maxHP=hp,maximum
+                            break
+                        end
+                        local statsFolder=model:FindFirstChild("Stats")
+                        hp=numberStat(statsFolder,"Health")
+                        maximum=numberStat(statsFolder,"MaxHealth")
+                        if hp~=nil and maximum~=nil and maximum>0 then
+                            current,maxHP=hp,maximum
+                            break
+                        end
+                    end
+                    if current==nil then
+                        -- Existing fallback when no authoritative player pair
+                        -- is replicated. ExtraHP may represent a modifier; the
+                        -- server's final combat HP is not necessarily exposed.
+                        local extraHP=0
+                        local statsFolder=character:FindFirstChild("Stats")
+                        local extra=statsFolder and statsFolder:FindFirstChild("ExtraHP")
+                        if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
+                            extraHP=math.max(0,extra.Value)
+                        end
+                        current=math.max(0,humanoid.Health)
+                        maxHP=math.max(0,humanoid.MaxHealth)
+                        if extraHP>0 and maxHP<=100 then
+                            current+=extraHP
+                            maxHP+=extraHP
+                        end
                     end
                     stats[#stats+1]=string.format("HP %d/%d",
-                        math.ceil(totalCurrent),math.ceil(totalMaximum))
+                        math.ceil(current),math.ceil(maxHP))
                 end
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
