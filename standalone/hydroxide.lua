@@ -1384,9 +1384,10 @@ PlayerESP.__index = PlayerESP
 local PLAYER_ESP_OPTIONS = {
     Name=true,Box=true,Health=true,Distance=true,Chams=false,
     Range=2000,
+    StreamAssist=false,
 }
 function PlayerESP.new()
-    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted"},PlayerESP)
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0},PlayerESP)
 end
 function PlayerESP:Init() end
 function PlayerESP:_remove(player)
@@ -1499,6 +1500,11 @@ function PlayerESP:GetObservedPlayer()
     return self._observed
 end
 function PlayerESP:StopObserve()
+    self._streamToken+=1
+    self._streamBusy=false
+    self._streamLast=0
+    self._streamPosition=nil
+    self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Idle" or "Off"
     local camera=workspace.CurrentCamera
     self._observed=nil
     if not camera then return end
@@ -1521,8 +1527,50 @@ function PlayerESP:Observe(player)
     local camera=workspace.CurrentCamera
     if not camera or not humanoid or humanoid.Health<=0 then return end
     self._observed=player
+    self._streamToken+=1
+    self._streamBusy=false
+    self._streamLast=0
+    self._streamPosition=nil
+    self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Ready to request" or "Off"
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
+end
+
+function PlayerESP:TryStreamAroundObserved()
+    if not self._observed or not PLAYER_ESP_OPTIONS.StreamAssist then
+        self._streamStatus="Off"
+        return
+    end
+    if self._streamBusy then return end
+    local observed=self._observed
+    local root=observed.Character and observed.Character:FindFirstChild("HumanoidRootPart")
+    if not root then
+        self._streamStatus="Target position unavailable"
+        return
+    end
+    local now=os.clock()
+    if now-self._streamLast<15 then return end
+    if self._streamPosition and (root.Position-self._streamPosition).Magnitude<80 then
+        -- A one-time prefetch does not need to be spammed while stationary.
+        return
+    end
+    self._streamLast=now
+    self._streamPosition=root.Position
+    self._streamBusy=true
+    self._streamStatus="Requesting nearby terrain..."
+    local token=self._streamToken
+    local targetPosition=root.Position
+    task.spawn(function()
+        local ok,err=pcall(function()
+            -- Experimental client request. Roblox can ignore/reject requests,
+            -- and only the server controls actual terrain replication.
+            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,3)
+        end)
+        if token~=self._streamToken or self._observed~=observed then return end
+        self._streamBusy=false
+        self._streamStatus=ok and "Request finished (terrain not guaranteed)"
+            or ("Request unavailable: "..tostring(err):sub(1,80))
+    end)
 end
 function PlayerESP:_customListPlayer(point)
     local players=game:GetService("Players")
@@ -9595,7 +9643,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v3")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v4")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9646,6 +9694,23 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("Names, boxes, health and highlights for other players.")
     playerBox:AddLabel("M2 on a name in the game player list to observe.")
     playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
+    playerBox:AddToggle("HOLLOWED_ObserveStreamAssist", {
+        Text="Try Loading Spectated Area (Experimental)",
+        Default=false,
+        Callback=function(enabled)
+            PLAYER_ESP_OPTIONS.StreamAssist=enabled
+            local controller=manager._features.PlayerESP
+            if controller then
+                controller._streamStatus=enabled and "Ready to request" or "Off"
+                controller._streamLast=0
+                controller._streamPosition=nil
+                controller._streamToken+=1
+                controller._streamBusy=false
+            end
+        end,
+    })
+    playerBox:AddLabel("Requests can fail; terrain replication is server-controlled.")
+    local streamStatus=playerBox:AddLabel("Terrain: Off")
     local observeController=manager._features.PlayerESP
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
         if not observeController then return end
@@ -9662,6 +9727,7 @@ function Window.new(manager, placeId)
         cameraClock=0
         local observed=observeController and observeController:GetObservedPlayer()
         if not observed then return end
+        observeController:TryStreamAroundObserved()
         local hum=observed.Character and observed.Character:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health<=0 or not observed.Parent then
             observeController:StopObserve()
@@ -9686,6 +9752,7 @@ function Window.new(manager, placeId)
         local observed=controller and controller:GetObservedPlayer()
         observedStatus:SetText("Observing: "..(observed and observed.DisplayName or "nobody"))
         observeDebug:SetText(controller and controller._lastClick or "M2: controller unavailable")
+        streamStatus:SetText("Terrain: "..(controller and controller._streamStatus or "Unavailable"))
     end))
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
