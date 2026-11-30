@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: direct-spectate-row-input-32
--- ReleaseNumber: 32
+-- Revision: rp-sound-retry-g-33
+-- ReleaseNumber: 33
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 32)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-32")
+    self._gui:SetAttribute("HOLLOWED_Release", 33)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-33")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-32")
+    configurationBox:AddLabel("color-v1 / JOIN-33")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10788,6 +10788,9 @@ function Window.new(manager, placeId)
     local chargeLastSent=0
     local chargeConnections={}
     local manaLastValue=nil
+    local rpSoundId=""
+    local suppressSyntheticKey=false
+    local lastRpCue=0
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
     local function manaRemote()
@@ -10824,6 +10827,52 @@ function Window.new(manager, placeId)
             manaStatus:SetText("Charge request failed: Network unavailable")
         end
     end
+    local function restartOnRpCue()
+        if not activeCharge() or suppressSyntheticKey then return end
+        local now=os.clock()
+        if now-lastRpCue<0.35 then return end
+        lastRpCue=now
+        manaStatus:SetText("RP sound detected - restarting G charge")
+        -- Use the game's Charge/StopCharge pathway when available.
+        if manaRemote() then
+            manaSend("StopCharge")
+            task.delay(0.06,function()
+                if activeCharge() then
+                    chargeLastSent=-math.huge
+                    sendCharge(true)
+                end
+            end)
+            return
+        end
+        -- Some executors expose synthetic keyboard events instead. These
+        -- reproduce a release/press without permanently changing the user's key.
+        local okVim,vim=pcall(function()
+            return game:GetService("VirtualInputManager")
+        end)
+        if okVim and vim then
+            suppressSyntheticKey=true
+            local okRelease=pcall(function()
+                vim:SendKeyEvent(false,Enum.KeyCode.G,false,game)
+            end)
+            task.delay(0.06,function()
+                pcall(function() vim:SendKeyEvent(true,Enum.KeyCode.G,false,game) end)
+                suppressSyntheticKey=false
+                if not okRelease then
+                    manaStatus:SetText("RP detected, but synthetic G input unavailable")
+                end
+            end)
+        else
+            manaStatus:SetText("RP detected; no supported G restart method")
+        end
+    end
+    local function isRpSound(sound)
+        if not sound:IsA("Sound") then return false end
+        local name=sound.Name:lower()
+        local asset=tostring(sound.SoundId):match("(%d+)")
+        if rpSoundId~="" then return asset==rpSoundId end
+        return name=="rp" or name=="rechargemp" or name=="recharge"
+            or name=="manarp" or name=="manarecharge" or name=="rhythmpoint"
+    end
     local function stopMana()
         chargeToken+=1
         local wasHolding=chargeHolding
@@ -10832,10 +10881,19 @@ function Window.new(manager, placeId)
         manaLastValue=nil
         if wasHolding then manaSend("StopCharge") end
     end
+    manaControls:AddInput("HOLLOWED_RPSoundId",{
+        Text="RP Cue Sound ID (optional)",
+        Default="",
+        Placeholder="Sound asset ID, if RP uses another name",
+        Finished=false,
+        Callback=function(value)
+            rpSoundId=tostring(value or ""):match("(%d+)") or ""
+        end,
+    })
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G to maintain charging. Retries Charge if Mana drops from 100% (server permitting).",
+        Tooltip="While holding G, restart charge when an RP/recharge sound cue plays.",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
@@ -10855,16 +10913,13 @@ function Window.new(manager, placeId)
             return
         end
         if not manaRemote() then
-            -- Do not claim to control mana when the game's actual charging
-            -- remote is unavailable. Holding G still uses the normal game input.
-            manaStatus:SetText("Unsupported: character.Network RemoteEvent absent")
-            warn("[HOLLOWED] Better Mana Charge: expected character.Network RemoteEvent was not found. The game's charging handler may use another mechanism.")
-            return
+            manaStatus:SetText("No charge RemoteEvent; watching for RP cue to retry G")
         end
         chargeHolding=true
         chargeToken+=1
         local token=chargeToken
         chargeLastSent=-math.huge
+        lastRpCue=0
         local watched={}
         local function retryOnRecharge()
             if token==chargeToken and Players.LocalPlayer.Character==character then
@@ -10887,6 +10942,25 @@ function Window.new(manager, placeId)
             end
         end
         chargeConnections[#chargeConnections+1]=character.DescendantAdded:Connect(watchRecharge)
+        -- Listen to real Sound.Played events, not arbitrary mana timing.
+        -- RP may live in the character or SoundService.
+        local watchedRpSounds={}
+        local function watchSound(instance)
+            if not instance:IsA("Sound") or watchedRpSounds[instance] then return end
+            watchedRpSounds[instance]=true
+            chargeConnections[#chargeConnections+1]=instance.Played:Connect(function()
+                if token==chargeToken and activeCharge() and isRpSound(instance) then
+                    restartOnRpCue()
+                end
+            end)
+        end
+        local soundService=game:GetService("SoundService")
+        for _,container in ipairs({character,soundService}) do
+            chargeConnections[#chargeConnections+1]=container.DescendantAdded:Connect(watchSound)
+            for _,instance in ipairs(container:GetDescendants()) do
+                watchSound(instance)
+            end
+        end
         -- Existing RechargeMP instances are watched for changes, without
         -- treating their mere existence as a new recharge pulse.
         for _,obj in ipairs(character:GetDescendants()) do
@@ -10947,7 +11021,7 @@ function Window.new(manager, placeId)
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G and chargeHolding then
+        if input.KeyCode==Enum.KeyCode.G and chargeHolding and not suppressSyntheticKey then
             stopMana()
             if betterManaEnabled and not self._closed then
                 manaStatus:SetText("Hold G to charge (RechargeMP retry)")
