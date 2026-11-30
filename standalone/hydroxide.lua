@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: playerlist-alignment-spectate-brightness-26
--- ReleaseNumber: 26
+-- Revision: recharge-mp-hold-g-27
+-- ReleaseNumber: 27
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10178,8 +10178,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 26)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-26")
+    self._gui:SetAttribute("HOLLOWED_Release", 27)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-27")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10195,7 +10195,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-26")
+    configurationBox:AddLabel("color-v1 / JOIN-27")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10892,10 +10892,13 @@ function Window.new(manager, placeId)
     self._nativeListCleanup=restoreNative
     task.defer(adoptNative)
 
-    -- Better Mana Charge from HYDROXIDE: G starts/retries Charge while held,
-    -- and StopCharge on release. Game-specific RemoteEvent is required.
+    -- Better Mana Charge: hold G; respond to RechargeMP pulses under character.
+    -- RechargeMP can be created as a new descendant OR change its Value.
     local betterManaEnabled=false
     local chargeToken=0
+    local chargeHolding=false
+    local chargeLastSent=0
+    local chargeConnections={}
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
     local function manaRemote()
@@ -10908,48 +10911,122 @@ function Window.new(manager, placeId)
         if not remote then return false end
         return pcall(function() remote:FireServer(command) end)
     end
+    local function clearChargeConnections()
+        for _,connection in ipairs(chargeConnections) do
+            pcall(function() connection:Disconnect() end)
+        end
+        table.clear(chargeConnections)
+    end
+    local function activeCharge()
+        return chargeHolding and betterManaEnabled and not self._closed
+            and UserInputService:IsKeyDown(Enum.KeyCode.G)
+    end
+    local function sendCharge(force)
+        if not activeCharge() then return end
+        local now=os.clock()
+        if now-chargeLastSent<0.12 then return end
+        if not force then
+            local character=Players.LocalPlayer.Character
+            if character and character:FindFirstChild("Charge") then return end
+        end
+        if manaSend("Charge") then
+            chargeLastSent=now
+        end
+    end
     local function stopMana()
         chargeToken+=1
-        manaSend("StopCharge")
+        local wasHolding=chargeHolding
+        chargeHolding=false
+        clearChargeConnections()
+        if wasHolding then manaSend("StopCharge") end
     end
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G to retry Charge; releases StopCharge. Requires game Network RemoteEvent.",
+        Tooltip="Hold G: re-issues Charge when RechargeMP appears or changes, and stops on release.",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
                 stopMana()
                 manaStatus:SetText("Better Mana Charge: off (G)")
             else
-                manaStatus:SetText("Hold G to charge mana")
+                manaStatus:SetText("Hold G to charge (RechargeMP retry)")
             end
         end,
     })
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if self._closed or not betterManaEnabled or processed or input.KeyCode~=Enum.KeyCode.G then return end
-        if not manaRemote() then
+        if self._closed or not betterManaEnabled or processed
+            or input.KeyCode~=Enum.KeyCode.G or chargeHolding then return end
+        local character=Players.LocalPlayer.Character
+        if not character or not manaRemote() then
             manaStatus:SetText("Game Network RemoteEvent not found")
             return
         end
+        chargeHolding=true
         chargeToken+=1
         local token=chargeToken
-        local character=Players.LocalPlayer.Character
-        task.spawn(function()
-            while not self._closed and betterManaEnabled and token==chargeToken
-                and UserInputService:IsKeyDown(Enum.KeyCode.G)
-                and Players.LocalPlayer.Character==character do
-                local ch=Players.LocalPlayer.Character
-                if ch and not ch:FindFirstChild("Charge") then
-                    manaSend("Charge")
-                end
-                task.wait(0.15)
+        chargeLastSent=-math.huge
+        local watched={}
+        local function retryOnRecharge()
+            if token==chargeToken and Players.LocalPlayer.Character==character then
+                sendCharge(true)
             end
-            if token==chargeToken then stopMana() end
+        end
+        local function watchRecharge(obj)
+            if obj.Name~="RechargeMP" or watched[obj] then return end
+            watched[obj]=true
+            -- A freshly added RechargeMP object is a recharge pulse.
+            retryOnRecharge()
+            if obj:IsA("ValueBase") then
+                local previous=obj.Value
+                chargeConnections[#chargeConnections+1]=obj:GetPropertyChangedSignal("Value"):Connect(function()
+                    if obj.Value~=previous then
+                        previous=obj.Value
+                        retryOnRecharge()
+                    end
+                end)
+            end
+        end
+        chargeConnections[#chargeConnections+1]=character.DescendantAdded:Connect(watchRecharge)
+        -- Existing RechargeMP instances are watched for changes, without
+        -- treating their mere existence as a new recharge pulse.
+        for _,obj in ipairs(character:GetDescendants()) do
+            if obj.Name=="RechargeMP" and not watched[obj] then
+                watched[obj]=true
+                if obj:IsA("ValueBase") then
+                    local previous=obj.Value
+                    chargeConnections[#chargeConnections+1]=obj:GetPropertyChangedSignal("Value"):Connect(function()
+                        if obj.Value~=previous then
+                            previous=obj.Value
+                            retryOnRecharge()
+                        end
+                    end)
+                end
+            end
+        end
+        manaStatus:SetText("Charging while G is held")
+        sendCharge(true)
+        task.spawn(function()
+            while token==chargeToken and activeCharge()
+                and Players.LocalPlayer.Character==character do
+                sendCharge(false)
+                task.wait(0.18)
+            end
+            if token==chargeToken then
+                stopMana()
+                if betterManaEnabled and not self._closed then
+                    manaStatus:SetText("Hold G to charge (RechargeMP retry)")
+                end
+            end
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G and betterManaEnabled then stopMana() end
+        if input.KeyCode==Enum.KeyCode.G and chargeHolding then
+            stopMana()
+            if betterManaEnabled and not self._closed then
+                manaStatus:SetText("Hold G to charge (RechargeMP retry)")
+            end
+        end
     end))
     self._betterManaCleanup=stopMana
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
