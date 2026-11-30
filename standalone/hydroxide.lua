@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: server-hop-16
--- ReleaseNumber: 16
+-- Revision: server-hop-autoexec-17
+-- ReleaseNumber: 17
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9771,6 +9771,65 @@ local TeleportService=game:GetService("TeleportService")
 local HttpService=game:GetService("HttpService")
 local HopMemoryKey="HOLLOWED_ServerHop_Memory_v1"
 local HopTTL=600
+local function getTeleportQueue()
+    -- Executor-specific; not part of standard Roblox Luau.
+    if type(queue_on_teleport)=="function" then return queue_on_teleport end
+    local env=type(getgenv)=="function" and getgenv() or nil
+    if type(env)=="table" then
+        if type(env.queue_on_teleport)=="function" then return env.queue_on_teleport end
+        local synObj=env.syn
+        if type(synObj)=="table" and type(synObj.queue_on_teleport)=="function" then
+            return synObj.queue_on_teleport
+        end
+        local fluxusObj=env.fluxus
+        if type(fluxusObj)=="table" and type(fluxusObj.queue_on_teleport)=="function" then
+            return fluxusObj.queue_on_teleport
+        end
+    end
+    if type(syn)=="table" and type(syn.queue_on_teleport)=="function" then
+        return syn.queue_on_teleport
+    end
+    if type(fluxus)=="table" and type(fluxus.queue_on_teleport)=="function" then
+        return fluxus.queue_on_teleport
+    end
+    return nil
+end
+local AutoExecuteKey="HOLLOWED_HopAutoExecute_v1"
+local function getHopAutoExecute()
+    local env=type(getgenv)=="function" and getgenv() or _G
+    local existing=env[AutoExecuteKey]
+    if type(existing)=="boolean" then return existing end
+    local ok,saved=pcall(function()
+        return TeleportService:GetTeleportSetting(AutoExecuteKey)
+    end)
+    existing=ok and saved==true
+    env[AutoExecuteKey]=existing
+    return existing
+end
+local function setHopAutoExecute(enabled)
+    local env=type(getgenv)=="function" and getgenv() or _G
+    env[AutoExecuteKey]=enabled==true
+    pcall(function() TeleportService:SetTeleportSetting(AutoExecuteKey,enabled==true) end)
+end
+local HOLLOWED_RELOAD_SCRIPT=[[
+if not game:IsLoaded() then game.Loaded:Wait() end
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua",true))()
+]]
+local function queueHopReload(notify)
+    if not getHopAutoExecute() then return true end
+    local queue=getTeleportQueue()
+    if not queue then
+        notify("Auto Execute unavailable: executor has no teleport-queue API")
+        return false
+    end
+    local ok,err=pcall(function() queue(HOLLOWED_RELOAD_SCRIPT) end)
+    if not ok then
+        notify("Auto Execute queue failed: "..tostring(err))
+        return false
+    end
+    notify("HOLLOWED queued to run after server hop")
+    return true
+end
 local function hopMemory()
     local env=type(getgenv)=="function" and getgenv() or _G
     local memory=env[HopMemoryKey]
@@ -9892,6 +9951,7 @@ local function startServerHop(mode,notify)
     end
     memory.blocked[picked.id]=untilTime
     saveHopMemory(memory)
+    queueHopReload(notify)
     notify("Joining "..mode.." server ("..picked.playing.."/"..picked.maxPlayers..")")
     local ok,teleportError=pcall(function()
         TeleportService:TeleportToPlaceInstance(
@@ -9972,8 +10032,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 16)
-    self._gui:SetAttribute("HOLLOWED_Revision", "HOP-16")
+    self._gui:SetAttribute("HOLLOWED_Release", 17)
+    self._gui:SetAttribute("HOLLOWED_Revision", "HOP-17")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
@@ -9985,7 +10045,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / HOP-16")
+    configurationBox:AddLabel("color-v1 / HOP-17")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10033,6 +10093,22 @@ function Window.new(manager, placeId)
     end))
     serverBox:AddLabel("Exclude visited servers for 10 min (RAM).")
     serverBox:AddLabel("Newest/Oldest use first-seen estimates.")
+    serverBox:AddToggle("HOLLOWED_HopAutoExecute", {
+        Text="Auto Execute After Server Hop",
+        Default=getHopAutoExecute(),
+        Callback=function(enabled)
+            if enabled and not getTeleportQueue() then
+                setHopAutoExecute(false)
+                self:Notify("Auto Execute unavailable: teleport queue not supported")
+                local toggle=library.Toggles and library.Toggles.HOLLOWED_HopAutoExecute
+                if toggle then toggle:SetValue(false) end
+                return
+            end
+            setHopAutoExecute(enabled)
+            self:Notify(enabled and "Auto Execute enabled for server hops"
+                or "Auto Execute disabled")
+        end,
+    })
     local hopBusy=false
     local function hop(mode)
         if hopBusy then
