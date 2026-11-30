@@ -1,13 +1,13 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
 -- Stable loader: retrieves latest standalone/hydroxide.lua from main.
 -- Verify the version attached to the *actual* GUI, not merely a pre-existing window.
--- No fallback to old releases; optional backup is verified MANA-18.
+-- No fallback to old releases; optional backup is verified JOIN-19.
 -- Download/GUI versions are checked; stale client-side cached loaders are outside GitHub control.
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 -- Known-good current release if the main branch is cached by the CDN.
-local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/85071954a1f9e8aa29840a2c89e952642e509f7f/standalone/hydroxide.lua"
-local MIN_RELEASE=18
+local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/e404ebdae7df5a15c43650bf3dc0017e7d71af0b/standalone/hydroxide.lua"
+local MIN_RELEASE=19
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -72,7 +72,7 @@ local function runVersion(url)
             source=result
             break
         end
-        problem=ok and "outdated/incomplete runtime returned (requires release 18 or newer)" or tostring(result)
+        problem=ok and "outdated/incomplete runtime returned (requires release 19 or newer)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
     local downloadedRelease=tonumber(source:match("%-%- ReleaseNumber: (%d+)")) or 0
@@ -98,12 +98,12 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("loader.lua ACTIVE: fetching MANA-18 or newer...")
+message("loader.lua ACTIVE: fetching JOIN-19 or newer...")
 local success,err,actualRelease=runVersion(MAIN)
 if not success then
-    -- Never downgrade. Try only the explicitly verified release 18 source
+    -- Never downgrade. Try only the explicitly verified release 19 source
     -- when the branch CDN gives an outdated or incomplete response.
-    message("main did not load release 18: "..tostring(err):sub(1,140)..". Trying verified MANA-18...")
+    message("main did not load release 19: "..tostring(err):sub(1,140)..". Trying verified JOIN-19...")
     local backupSuccess,backupError,backupRelease=runVersion(CURRENT_RELEASE)
     if backupSuccess then
         success=true
@@ -114,8 +114,8 @@ if not success then
 end
 if success then
     message("loader.lua ACTIVE - GUI verified: release "..tostring(actualRelease)..".")
-    print("[HOLLOWED] loader.lua started verified release 18 or newer.")
+    print("[HOLLOWED] loader.lua started verified release 19 or newer.")
     task.delay(15,clearErrors)
 else
-    message("loader.lua ACTIVE but MANA-18 could not start: "..tostring(err))
+    message("loader.lua ACTIVE but JOIN-19 could not start: "..tostring(err))
 end
