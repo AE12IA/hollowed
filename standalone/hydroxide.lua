@@ -1584,10 +1584,6 @@ function PlayerESP:Enable()
             self:StopObserve()
         end
     end)
-    self._connections[#self._connections+1]=players.LocalPlayer.CharacterAdded:Connect(function(character)
-        if not self._observed then return end
-        -- Keep observing on local respawn; Return button remains available.
-    end)
     self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
         if self._elapsed>=0.2 then
