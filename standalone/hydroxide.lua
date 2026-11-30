@@ -1521,6 +1521,7 @@ function PlayerESP:StopObserve()
     self._widePending=0
     local camera=workspace.CurrentCamera
     self._observed=nil
+    self:_refreshObservedRowHighlight()
     if not camera then return end
     local localPlayer=game:GetService("Players").LocalPlayer
     local myCharacter=localPlayer and localPlayer.Character
@@ -1561,6 +1562,7 @@ function PlayerESP:Observe(player)
     self._widePending=0
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
+    self:_refreshObservedRowHighlight()
 end
 
 function PlayerESP:TryStreamAroundObserved()
@@ -1672,6 +1674,100 @@ function PlayerESP:TryWiderStreamAroundObserved()
                 self._wideStatus="Auto refresh #"..pulse.." requested (not pinned)"
             end
         end)
+    end
+end
+function PlayerESP:_refreshObservedRowHighlight()
+    -- Mark only the exact observed player's custom PlayerList row.
+    -- The list may rebuild its rows, so re-check while observing.
+    local players=game:GetService("Players")
+    local localPlayer=players.LocalPlayer
+    local observed=self._observed
+    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
+    self._markedRows=self._markedRows or {}
+    local matched={}
+    if observed then
+        for _,root in ipairs(roots) do
+            if root then
+                local ok,descendants=pcall(function() return root:GetDescendants() end)
+                if ok then
+                    for _,row in ipairs(descendants) do
+                        if row.Name=="Row" and row:IsA("GuiObject") then
+                            local list=row.Parent
+                            while list and list~=root and list.Name~="PlayerList" do
+                                list=list.Parent
+                            end
+                            if list and list.Name=="PlayerList" then
+                                local username=row:FindFirstChild("Username",true)
+                                local rowPlayer=nil
+                                if username and username:IsA("TextLabel") then
+                                    local value=username.Text:gsub("^@","")
+                                    rowPlayer=players:FindFirstChild(value)
+                                end
+                                if not rowPlayer then
+                                    local charName=row:FindFirstChild("CharacterName",true)
+                                    if charName and charName:IsA("TextLabel") then
+                                        -- Names shared by several players are ambiguous:
+                                        -- never mark a different person's row green.
+                                        for _,candidate in ipairs(players:GetPlayers()) do
+                                            local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+                                            if candidate.DisplayName==charName.Text
+                                                or candidate.Name==charName.Text
+                                                or (hum and hum.DisplayName==charName.Text) then
+                                                if rowPlayer then rowPlayer=nil;break end
+                                                rowPlayer=candidate
+                                            end
+                                        end
+                                    end
+                                end
+                                if rowPlayer==observed then matched[row]=true end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for row,previous in pairs(self._markedRows) do
+        if not matched[row] then
+            if row.Parent then
+                pcall(function()
+                    row.BackgroundColor3=previous.background
+                    row.BackgroundTransparency=previous.transparency
+                    if previous.label and previous.label.Parent then
+                        previous.label.TextColor3=previous.textColor
+                    end
+                end)
+            end
+            if previous.stroke then pcall(function() previous.stroke:Destroy() end) end
+            self._markedRows[row]=nil
+        end
+    end
+    for row in pairs(matched) do
+        if not self._markedRows[row] then
+            local label=row:FindFirstChild("CharacterName",true)
+            if not (label and label:IsA("TextLabel")) then
+                label=row:FindFirstChild("Username",true)
+            end
+            local previous={
+                background=row.BackgroundColor3,
+                transparency=row.BackgroundTransparency,
+                label=label and label:IsA("TextLabel") and label or nil,
+                textColor=label and label:IsA("TextLabel") and label.TextColor3 or nil,
+            }
+            -- The green fill, outline and name all follow the selected row.
+            row.BackgroundColor3=Color3.fromRGB(28,125,64)
+            row.BackgroundTransparency=0.28
+            if previous.label then previous.label.TextColor3=Color3.fromRGB(125,255,158) end
+            local stroke=Instance.new("UIStroke")
+            stroke.Name="HOLLOWED_ObservedPlayerStroke"
+            stroke.Color=Color3.fromRGB(75,255,119)
+            stroke.Thickness=2
+            stroke.Transparency=0.05
+            stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+            stroke.Parent=row
+            previous.stroke=stroke
+            self._markedRows[row]=previous
+        end
     end
 end
 function PlayerESP:_customListPlayer(point)
@@ -9810,6 +9906,7 @@ function Window.new(manager, placeId)
         if cameraClock<0.25 then return end
         cameraClock=0
         local observed=observeController and observeController:GetObservedPlayer()
+        if observeController then observeController:_refreshObservedRowHighlight() end
         if not observed then return end
         observeController:TryStreamAroundObserved()
         observeController:TryWiderStreamAroundObserved()
