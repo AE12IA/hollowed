@@ -1,9 +1,9 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Primary release: color-v1 / list-click-nohp-04, with visible startup diagnostics.
+-- Primary release: color-v1 / lighting-05 (No Fog and Fullbright).
 -- Backup is the last release known to open during live user testing.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/f7da0e882a15e037439d2c246c7d059068c135df/standalone/hydroxide.lua"
-local BACKUP="https://raw.githubusercontent.com/AE12IA/hollowed/4718f40003a291ef79933dd30a2bfad3fe2174bc/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/4157a984558854a00a778d9f7354c8e1af4ae23f/standalone/hydroxide.lua"
+local BACKUP="https://raw.githubusercontent.com/AE12IA/hollowed/f7da0e882a15e037439d2c246c7d059068c135df/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -79,7 +79,7 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading current color-v1 build...")
+message("Loading color-v1 lighting-05...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
