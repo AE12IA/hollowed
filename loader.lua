@@ -2,7 +2,7 @@
 -- Current release: color-v1 / STEADY-09, without contested ambient/time overrides.
 -- No silent fallback: show a visible error instead of loading an older version.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/40350965f3929dc68f933e9cf51072c612adb8a9/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/b9557e6bee659714b0b7061042a0e3ba86dc863d/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
