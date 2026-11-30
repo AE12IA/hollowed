@@ -4,7 +4,7 @@
 -- No hardcoded commit pins and no silent fallback to an old release.
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
-local MIN_RELEASE=11
+local MIN_RELEASE=12
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -68,7 +68,7 @@ local function runVersion(url)
             source=result
             break
         end
-        problem=ok and "outdated/incomplete runtime returned (requires release 11 or newer)" or tostring(result)
+        problem=ok and "outdated/incomplete runtime returned (requires release 12 or newer)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
     local fn,compileError=loadstring(source)
@@ -91,11 +91,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Fetching latest HOLLOWED runtime from main (release 11 or later)...")
+message("Fetching latest HOLLOWED runtime from main (release 12 or later)...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
-    print("[HOLLOWED] Verified LIGHT-11 GUI marker; latest runtime launched.")
+    print("[HOLLOWED] Verified FOG-12 GUI release marker; latest runtime launched.")
 else
     message("Latest HOLLOWED runtime failed; outdated builds will not be loaded. "..tostring(err))
 end
