@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: iy-nofog-14
--- ReleaseNumber: 14
+-- Revision: iy-nofog-15
+-- ReleaseNumber: 15
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9696,7 +9696,7 @@ local LightingToggles={}
 LightingToggles.__index=LightingToggles
 function LightingToggles.new()
     return setmetatable({
-        noFog=false,fullbright=false,originals={},atmospheres={},
+        noFog=false,originals={},atmospheres={},
         hiddenFog={},elapsed=0,fogScanToken=0,fogConnection=nil,
     },LightingToggles)
 end
@@ -9758,45 +9758,11 @@ function LightingToggles:SetNoFog(value)
         end
     end
 end
-function LightingToggles:SetFullbright(value)
-    value=value==true
-    if self.fullbright==value then return end
-    self.fullbright=value
-    -- Do not write Lighting.Ambient, ClockTime, Brightness or shadows:
-    -- the game's area-specific controller continually restores them and
-    -- competing writes caused visible flashes. A dedicated post-processing
-    -- effect changes presentation without fighting those controllers.
-    if value then
-        local effect=Lighting:FindFirstChild("HOLLOWED_SteadyBrightness")
-        if not (effect and effect:IsA("ColorCorrectionEffect")) then
-            if effect then effect:Destroy() end
-            effect=Instance.new("ColorCorrectionEffect")
-            effect.Name="HOLLOWED_SteadyBrightness"
-            effect.Parent=Lighting
-        end
-        -- Brighter than the previous grey, low-contrast filter while
-        -- maintaining contrast and avoiding contested Lighting property writes.
-        effect.Brightness=0.28
-        effect.Contrast=0.12
-        effect.Saturation=0.04
-        effect.Enabled=true
-        self.brightnessEffect=effect
-    else
-        local effect=self.brightnessEffect or Lighting:FindFirstChild("HOLLOWED_SteadyBrightness")
-        if effect then pcall(function() effect:Destroy() end) end
-        self.brightnessEffect=nil
-        -- Restore properties left by an earlier release if it was unloaded
-        -- with incorrect cleanup; never repeatedly overwrite them.
-        self:_restoreGroup({"Ambient","OutdoorAmbient","GlobalShadows",
-            "ClockTime","Brightness","ExposureCompensation"})
-    end
-end
 function LightingToggles:Step(dt)
     -- No periodic world scans or Lighting writes.
 end
 function LightingToggles:Cleanup()
     self:SetNoFog(false)
-    self:SetFullbright(false)
 end
 
 local MAX_EVENTS = 100
@@ -9866,8 +9832,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 14)
-    self._gui:SetAttribute("HOLLOWED_Revision", "IYFOG-14")
+    self._gui:SetAttribute("HOLLOWED_Release", 15)
+    self._gui:SetAttribute("HOLLOWED_Revision", "IYFOG-15")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
@@ -9878,7 +9844,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / IYFOG-14")
+    configurationBox:AddLabel("color-v1 / IYFOG-15")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9915,12 +9881,6 @@ function Window.new(manager, placeId)
             Text="No Fog",Default=false,
             Callback=function(enabled)
                 if not self._closed then self._lightingControls:SetNoFog(enabled) end
-            end,
-        })
-        lightingBox:AddToggle("HOLLOWED_Fullbright", {
-            Text="Fullbright (Steady)",Default=false,
-            Callback=function(enabled)
-                if not self._closed then self._lightingControls:SetFullbright(enabled) end
             end,
         })
     end)
@@ -10077,9 +10037,6 @@ function Window.new(manager, placeId)
         self._lightingControls:Cleanup()
         if library.Toggles and library.Toggles.HOLLOWED_NoFog then
             library.Toggles.HOLLOWED_NoFog:SetValue(false)
-        end
-        if library.Toggles and library.Toggles.HOLLOWED_Fullbright then
-            library.Toggles.HOLLOWED_Fullbright:SetValue(false)
         end
         self:Notify("All features disabled")
     end)
