@@ -1,9 +1,11 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
 -- Stable loader: retrieves latest standalone/hydroxide.lua from main.
 -- Verify the version attached to the *actual* GUI, not merely a pre-existing window.
--- No hardcoded commit pins and no silent fallback to an old release.
+-- No fallback to old releases; optional backup is the same verified release 14.
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+-- Known-good current release if the main branch is cached by the CDN.
+local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/1befc83cfd21f9dc7f797554b8f45844ad095f3d/standalone/hydroxide.lua"
 local MIN_RELEASE=14
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -91,11 +93,23 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Fetching latest HOLLOWED runtime from main (release 14 or later)...")
+message("loader.lua ACTIVE: fetching IYFOG-14 or newer...")
 local success,err=runVersion(MAIN)
+if not success then
+    -- Never downgrade. Try only the explicitly verified release 14 source
+    -- when the branch CDN gives an outdated or incomplete response.
+    message("main did not load release 14: "..tostring(err):sub(1,140)..". Trying verified IYFOG-14...")
+    local backupSuccess,backupError=runVersion(CURRENT_RELEASE)
+    if backupSuccess then
+        success=true
+    else
+        err=tostring(err).." | Verified release: "..tostring(backupError)
+    end
+end
 if success then
-    clearErrors()
-    print("[HOLLOWED] Verified IYFOG-14 GUI release marker; latest runtime launched.")
+    message("loader.lua ACTIVE - Verified HOLLOWED IYFOG-14.")
+    print("[HOLLOWED] loader.lua started verified release 14 or newer.")
+    task.delay(8,clearErrors)
 else
-    message("Latest HOLLOWED runtime failed; outdated builds will not be loaded. "..tostring(err))
+    message("loader.lua ACTIVE but IYFOG-14 could not start: "..tostring(err))
 end
