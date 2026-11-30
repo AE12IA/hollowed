@@ -1375,6 +1375,152 @@ function InterestPointESP:Disable()
 end
 function InterestPointESP:Cleanup() self:Disable() end
 
+
+-- Player ESP based on HYDROXIDE's core Name / Box / Health / Range / Chams options.
+-- Uses standard client-side player and character objects; game-specific mana,
+-- intent, racial/class and status effect sources are intentionally not fabricated.
+local PlayerESP = {}
+PlayerESP.__index = PlayerESP
+local PLAYER_ESP_OPTIONS = {
+    Name=true,Box=true,Health=true,Distance=true,Chams=false,
+    Range=2000,
+}
+function PlayerESP.new()
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0},PlayerESP)
+end
+function PlayerESP:Init() end
+function PlayerESP:_remove(player)
+    local data=self._tracked[player]
+    if not data then return end
+    if data.gui then data.gui:Destroy() end
+    if data.box then data.box:Destroy() end
+    if data.highlight then data.highlight:Destroy() end
+    self._tracked[player]=nil
+end
+function PlayerESP:_track(player)
+    if not self._enabled or player==game:GetService("Players").LocalPlayer then return end
+    self._tracked[player]=self._tracked[player] or {}
+end
+function PlayerESP:_update()
+    if not self._enabled then return end
+    local localPlayer=game:GetService("Players").LocalPlayer
+    local pg=localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+    local camera=workspace.CurrentCamera
+    if not pg or not camera then return end
+    local cameraPos=camera.CFrame.Position
+    for player,data in pairs(self._tracked) do
+        if not player.Parent then
+            self:_remove(player)
+        else
+            local character=player.Character
+            local root=character and (character:FindFirstChild("HumanoidRootPart")
+                or character:FindFirstChildWhichIsA("BasePart"))
+            local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+            local visible=root and humanoid and humanoid.Health>0
+                and (root.Position-cameraPos).Magnitude<=PLAYER_ESP_OPTIONS.Range
+            if not visible then
+                if data.gui then data.gui.Enabled=false end
+                if data.box then data.box.Visible=false end
+                if data.highlight then data.highlight.Enabled=false end
+            else
+                if data.character~=character or not data.gui or not data.gui.Parent then
+                    if data.gui then data.gui:Destroy() end
+                    if data.box then data.box:Destroy() end
+                    if data.highlight then data.highlight:Destroy() end
+                    data.character=character
+                    local gui=Instance.new("BillboardGui")
+                    gui.Name="HOLLOWED_PlayerESP"
+                    gui.Adornee=root
+                    gui.AlwaysOnTop=true
+                    gui.ResetOnSpawn=false
+                    gui.MaxDistance=PLAYER_ESP_OPTIONS.Range
+                    gui.StudsOffsetWorldSpace=Vector3.new(0,3.8,0)
+                    gui.Size=UDim2.fromOffset(215,60)
+                    local label=Instance.new("TextLabel")
+                    label.BackgroundTransparency=1
+                    label.Size=UDim2.fromScale(1,1)
+                    label.Font=Enum.Font.GothamBold
+                    label.TextSize=13
+                    label.TextWrapped=true
+                    label.TextColor3=Color3.fromRGB(255,255,255)
+                    label.TextStrokeTransparency=0.25
+                    label.Parent=gui
+                    gui.Parent=pg
+                    local box=Instance.new("BoxHandleAdornment")
+                    box.Name="HOLLOWED_PlayerBox"
+                    box.Adornee=root
+                    box.Size=Vector3.new(4,6,2)
+                    box.Color3=Color3.fromRGB(255,255,255)
+                    box.Transparency=0.65
+                    box.ZIndex=0
+                    box.AlwaysOnTop=true
+                    box.Parent=pg
+                    local highlight=Instance.new("Highlight")
+                    highlight.Name="HOLLOWED_PlayerHighlight"
+                    highlight.Adornee=character
+                    highlight.FillTransparency=0.75
+                    highlight.OutlineTransparency=0.05
+                    highlight.FillColor=Color3.fromRGB(120,165,255)
+                    highlight.OutlineColor=Color3.fromRGB(255,255,255)
+                    highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                    highlight.Parent=pg
+                    data.gui,data.label,data.box,data.highlight=gui,label,box,highlight
+                end
+                local distance=(root.Position-cameraPos).Magnitude
+                local fragments={}
+                if PLAYER_ESP_OPTIONS.Name then
+                    fragments[#fragments+1]=player.DisplayName==player.Name
+                        and player.Name or (player.DisplayName.." (@"..player.Name..")")
+                end
+                local stats={}
+                if PLAYER_ESP_OPTIONS.Health then
+                    stats[#stats+1]=string.format("HP %d/%d",
+                        math.ceil(humanoid.Health),math.ceil(humanoid.MaxHealth))
+                end
+                if PLAYER_ESP_OPTIONS.Distance then
+                    stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
+                end
+                if #stats>0 then fragments[#fragments+1]=table.concat(stats," | ") end
+                data.label.Text=table.concat(fragments,"\n")
+                data.gui.Adornee=root
+                data.gui.MaxDistance=PLAYER_ESP_OPTIONS.Range
+                data.gui.Enabled=#fragments>0
+                data.box.Adornee=root
+                data.box.Visible=PLAYER_ESP_OPTIONS.Box
+                data.highlight.Adornee=character
+                data.highlight.Enabled=PLAYER_ESP_OPTIONS.Chams
+            end
+        end
+    end
+end
+function PlayerESP:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    local players=game:GetService("Players")
+    for _,player in ipairs(players:GetPlayers()) do self:_track(player) end
+    self._connections[#self._connections+1]=players.PlayerAdded:Connect(function(player)
+        self:_track(player)
+    end)
+    self._connections[#self._connections+1]=players.PlayerRemoving:Connect(function(player)
+        self:_remove(player)
+    end)
+    self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=0.2 then
+            self._elapsed=0
+            self:_update()
+        end
+    end)
+    self:_update()
+end
+function PlayerESP:Disable()
+    self._enabled=false
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for player in pairs(self._tracked) do self:_remove(player) end
+end
+function PlayerESP:Cleanup() self:Disable() end
+
 local WalkSpeed = (function()
 --!strict
 -- Client-side WalkSpeed adjustment with normal Humanoid property semantics.
@@ -9281,9 +9427,10 @@ function Window.new(manager, placeId)
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
+    local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: WorldESP-Progression-20261129-v1")
+    configurationBox:AddLabel("Build: PlayerESP-20261130-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9314,6 +9461,24 @@ function Window.new(manager, placeId)
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
+    addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
+    for _,setting in ipairs({
+        {"Name","Name"},{"Box","Box"},{"Health","Health"},
+        {"Distance","Distance"},{"Chams","Player Highlights"},
+    }) do
+        playerBox:AddToggle("HOLLOWED_Player_"..setting[1], {
+            Text=setting[2],
+            Default=PLAYER_ESP_OPTIONS[setting[1]],
+            Callback=function(enabled) PLAYER_ESP_OPTIONS[setting[1]]=enabled end,
+        })
+    end
+    playerBox:AddSlider("HOLLOWED_PlayerRange", {
+        Text="Range",
+        Default=2000,Min=50,Max=9000,Rounding=0,
+        Suffix=" studs",
+        Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
+    })
+    playerBox:AddLabel("Names, boxes, health and highlights for other players.")
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
     local progressStatus=progressionBox:AddLabel("Hidden: "..WorldProgress:Count())
@@ -9392,7 +9557,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP",
+            "WallRootsESP", "ElementalDoorESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -9677,6 +9842,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("BrazierESP", InterestPointESP.new("Brazier"))
         manager:RegisterFeature("WallRootsESP", InterestPointESP.new("WallRoots"))
         manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
+        manager:RegisterFeature("PlayerESP", PlayerESP.new())
     end,
 }
 
@@ -9789,7 +9955,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: WorldESP-Progression-20261129-v1 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: PlayerESP-20261130-v1 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
@@ -9798,7 +9964,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: World ESP plus Roots, Doors and Progression / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: World ESP plus Player ESP and Progression / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
