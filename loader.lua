@@ -6,7 +6,7 @@
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 -- Known-good current release if the main branch is cached by the CDN.
-local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/e404ebdae7df5a15c43650bf3dc0017e7d71af0b/standalone/hydroxide.lua"
+local CURRENT_RELEASE="https://raw.githubusercontent.com/AE12IA/hollowed/ce1e5d42a673a4be73f7c16260971f4d6f76663e/standalone/hydroxide.lua"
 local MIN_RELEASE=19
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
