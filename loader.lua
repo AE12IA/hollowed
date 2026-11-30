@@ -1,8 +1,8 @@
--- HOLLOWED loader (JOIN-24): cache-resistant, verifies the downloaded GUI.
+-- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 local EXPECTED_PLACE = 77356854247251
 local MIN_RELEASE = 24
-local REVISION = "JOIN-24"
+local REVISION_PREFIX = "JOIN-"
 local PIN = "8cbf8357b6fd0ac13f34867e300848acf9252343"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
@@ -77,56 +77,63 @@ local function clearOldWindows()
     end
 end
 local function fetchRuntime()
-    local path = "/AE12IA/hollowed/" .. PIN .. "/standalone/hydroxide.lua"
+    -- Do not select an old pinned release ahead of main. The highest verified
+    -- main-branch release wins, even when CDN endpoints disagree.
     local sources = {
-        "https://raw.githubusercontent.com" .. path,
-        "https://cdn.jsdelivr.net/gh/AE12IA/hollowed@" .. PIN .. "/standalone/hydroxide.lua",
-        "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+        "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua",
+        "https://cdn.jsdelivr.net/gh/AE12IA/hollowed@main/standalone/hydroxide.lua",
+        "https://raw.githubusercontent.com/AE12IA/hollowed/"..PIN.."/standalone/hydroxide.lua",
     }
+    local bestSource, bestNumber, bestId = nil, MIN_RELEASE-1, nil
     local problems = {}
     for i, url in ipairs(sources) do
-        for attempt = 1, 2 do
-            local cacheBust = (url:find("?", 1, true) and "&" or "?") .. "hollowed_join24=" .. HttpService:GenerateGUID(false)
-            local ok, body = pcall(function() return game:HttpGet(url .. cacheBust, true) end)
-            if ok and type(body) == "string" then
-                local number = tonumber(body:match("%-%- ReleaseNumber:%s*(%d+)")) or 0
-                if number >= MIN_RELEASE and body:find("color-v1 / JOIN-24", 1, true) and body:find("HOLLOWED_MainWindow", 1, true) then
-                    return body, number, i
+        for attempt=1,2 do
+            local suffix=(url:find("?",1,true) and "&" or "?").."hollowed_latest="..HttpService:GenerateGUID(false)
+            local ok, body=pcall(function() return game:HttpGet(url..suffix,true) end)
+            if ok and type(body)=="string" then
+                local number=tonumber(body:match("%-%- ReleaseNumber:%s*(%d+)")) or 0
+                local expected="color-v1 / JOIN-"..tostring(number)
+                if number>=MIN_RELEASE and body:find(expected,1,true)
+                    and body:find("HOLLOWED_MainWindow",1,true)
+                    and number>bestNumber then
+                    bestSource,bestNumber,bestId=body,number,i
+                elseif number<MIN_RELEASE then
+                    table.insert(problems,"source "..i.." returned stale release "..number)
+                elseif number>bestNumber and not body:find(expected,1,true) then
+                    table.insert(problems,"source "..i.." lacks matching revision marker")
                 end
-                table.insert(problems, "source " .. i .. " gave release " .. number)
             else
-                table.insert(problems, "source " .. i .. ": " .. tostring(body):sub(1, 110))
+                table.insert(problems,"source "..i..": "..tostring(body):sub(1,90))
             end
         end
     end
-    return nil, nil, table.concat(problems, " | ")
+    return bestSource,bestNumber,bestId or table.concat(problems," | ")
 end
-
 if game.PlaceId ~= EXPECTED_PLACE then
     status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-status("Fetching verified JOIN-24 runtime...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-24)...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Could not retrieve JOIN-24; refusing to run MANA-18. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-24. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
 if not compiled then
-    status("JOIN-24 compile failed: " .. tostring(compileError), true)
+    status("Runtime compile failed: " .. tostring(compileError), true)
     return
 end
 clearOldWindows()
 status("Verified release " .. version .. " from source " .. sourceId .. "; starting...", false)
 local ok, failure = pcall(compiled)
 if not ok then
-    status("JOIN-24 execution failed: " .. tostring(failure), true)
+    status("Runtime execution failed: " .. tostring(failure), true)
     return
 end
 local verified
 for _, window in ipairs(windows()) do
-    if releaseOf(window) >= MIN_RELEASE and window:GetAttribute("HOLLOWED_Revision") == REVISION then
+    if releaseOf(window) == version and window:GetAttribute("HOLLOWED_Revision") == REVISION_PREFIX..tostring(version) then
         verified = window
         break
     end
@@ -138,8 +145,8 @@ if not verified then
         local label = notice and notice:FindFirstChildWhichIsA("TextLabel", true)
         startup = label and label.Text
     end
-    status("JOIN-24 source ran but verified GUI did not appear. " .. tostring(startup or "Check runtime startup and executor console."), true)
+    status("Release "..tostring(version).." did not create its matching GUI. "..tostring(startup or "Check runtime startup."), true)
     return
 end
-status("SUCCESS: verified JOIN-24 GUI (release " .. releaseOf(verified) .. ", source " .. sourceId .. ").", false)
-print("[HOLLOWED] JOIN-24 confirmed; old MANA-18 window was replaced.")
+status("SUCCESS: latest available release "..releaseOf(verified).." (source "..sourceId..").", false)
+print("[HOLLOWED] Permanent loader verified JOIN-"..tostring(version)..".")
