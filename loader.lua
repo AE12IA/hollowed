@@ -1,7 +1,7 @@
 -- HOLLOWED stable entry point. Keep using:
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
 -- Every release updates standalone/hydroxide.lua; this loader follows main.
--- Current target build: PlayerListObserve-20261130-v7 (custom PlayerList M2 spectating).
+-- Current target: auto spectate wider-terrain refresh, no manual toggle.
 local EXPECTED_PLACE_ID = 77356854247251
 local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 
@@ -15,21 +15,30 @@ local function nonce()
     return tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
 end
 
-local url = RUNTIME_URL .. "?hollowed_update=" .. nonce()
-local downloaded, source = pcall(function()
-    return game:HttpGet(url, true)
-end)
-if not downloaded or type(source) ~= "string" or #source < 1000 then
-    warn("[HOLLOWED] Could not download current runtime: " .. tostring(source))
+-- Require the spectate-auto-refresh release. Never silently launch an old
+-- cached GUI that still contains the manual Wider Spectate Terrain toggle.
+local source
+local lastError="unavailable"
+for attempt=1,3 do
+    local url=RUNTIME_URL .. "?hollowed_update=" .. nonce() .. "_" .. tostring(attempt)
+    local downloaded, candidate=pcall(function()
+        return game:HttpGet(url, true)
+    end)
+    if downloaded and type(candidate)=="string" and #candidate>1000
+        and string.find(candidate, 'local Config = (function()', 1, true)
+        and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
+        and string.find(candidate, 'Spectating automatically refreshes outer terrain every 1.5s.', 1, true)
+        and not string.find(candidate, 'HOLLOWED_ObserveWiderTerrain', 1, true) then
+        source=candidate
+        break
+    end
+    lastError=downloaded and "Old/incomplete runtime returned" or tostring(candidate)
+end
+if not source then
+    warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-
--- Don't silently launch a GitHub error response or an unrelated script.
-if not string.find(source, 'local Config = (function()', 1, true)
-    or not string.find(source, 'HOLLOWED_MainWindow', 1, true) then
-    warn("[HOLLOWED] Downloaded data is not the expected runtime.")
-    return
-end
+print("[HOLLOWED] Spectate auto terrain refresh verified; manual toggle removed.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
