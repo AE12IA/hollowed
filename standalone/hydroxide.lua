@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: proximity-notifier-22
--- ReleaseNumber: 22
+-- Revision: staff-detection-roster-23
+-- ReleaseNumber: 23
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 22)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-22")
+    self._gui:SetAttribute("HOLLOWED_Release", 23)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-23")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10179,12 +10179,14 @@ function Window.new(manager, placeId)
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local proximityBox = visualTab:AddLeftGroupbox("Proximity Notifier")
+    local staffBox = utilityTab:AddRightGroupbox("Staff Detection")
+    local rosterBox = visualTab:AddRightGroupbox("Player List")
     local lightingBox=utilityTab:AddLeftGroupbox("Environment")
     local movementBox=utilityTab:AddLeftGroupbox("Movement")
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-22")
+    configurationBox:AddLabel("color-v1 / JOIN-23")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10577,6 +10579,198 @@ function Window.new(manager, placeId)
         end
     end))
     self._proximityCleanup=clearProximity
+
+    -- HYDROXIDE-style staff detection. Group roles are checked by name,
+    -- because group rank numbers vary and need not be consecutive.
+    local STAFF_GROUP_ID=8291158
+    local STAFF_ROLES={
+        ["early tester h2"]=true,["early testers"]=true,
+        ["junior moderators"]=true,["junior moderator"]=true,
+        ["insider"]=true,["moderators"]=true,["moderator"]=true,
+        ["head moderators"]=true,["head moderator"]=true,
+        ["contributors"]=true,["contributor"]=true,
+        ["support developers"]=true,["support developer"]=true,
+        ["developers"]=true,["developer"]=true,
+        ["owner"]=true,
+    }
+    local staffEnabled=true
+    local staffSoundEnabled=true
+    local alertedStaff={}
+    local staffToken=0
+    local staffNotice=staffBox:AddLabel("Group 8291158 | scanning current server")
+    local staffSound=Instance.new("Sound")
+    staffSound.Name="HOLLOWED_StaffAlert"
+    staffSound.SoundId="rbxassetid://1693890393"
+    staffSound.Volume=4
+    staffSound.Parent=game:GetService("SoundService")
+    self._maid:Give(staffSound)
+    local function detectStaff(player)
+        if not player or player==Players.LocalPlayer or not staffEnabled then return end
+        local token=staffToken
+        task.spawn(function()
+            local ok,role=pcall(function()
+                return player:GetRoleInGroup(STAFF_GROUP_ID)
+            end)
+            if self._closed or not staffEnabled or token~=staffToken or not player.Parent then return end
+            if not ok then
+                warn("[HOLLOWED] Staff role lookup failed for "..player.Name..": "..tostring(role))
+                return
+            end
+            role=tostring(role or ""):gsub("^%s+",""):gsub("%s+$","")
+            if not STAFF_ROLES[role:lower()] or alertedStaff[player.UserId] then return end
+            alertedStaff[player.UserId]=true
+            staffNotice:SetText("DETECTED: "..player.Name.." ("..role..")")
+            local notice="STAFF DETECTED: "..player.DisplayName.." (@"..player.Name..") - "..role
+            warn("[HOLLOWED] "..notice)
+            self:Notify(notice)
+            if staffSoundEnabled then
+                pcall(function()
+                    staffSound.TimePosition=0
+                    staffSound:Play()
+                end)
+            end
+            -- Long-lived in-game banner rather than the library's short toast.
+            if self._staffBannerText then
+                self._staffBannerText.Text=notice
+                self._staffBannerText.Visible=true
+            end
+        end)
+    end
+    staffBox:AddToggle("HOLLOWED_StaffDetection",{
+        Text="Staff Detection",Default=true,
+        Callback=function(enabled)
+            staffEnabled=enabled==true
+            staffToken+=1
+            if not staffEnabled then
+                staffNotice:SetText("Staff detection disabled")
+                if self._staffBannerText then self._staffBannerText.Visible=false end
+                staffSound:Stop()
+            else
+                table.clear(alertedStaff)
+                staffNotice:SetText("Scanning server for group roles...")
+                for _,p in ipairs(Players:GetPlayers()) do detectStaff(p) end
+            end
+        end,
+    })
+    staffBox:AddToggle("HOLLOWED_StaffDetectionSound",{
+        Text="Sound Cue",Default=true,
+        Callback=function(enabled)
+            staffSoundEnabled=enabled==true
+            if not staffSoundEnabled then staffSound:Stop() end
+        end,
+    })
+    staffBox:AddLabel("Detects selected roles in group 8291158.")
+    local bannerGui=Instance.new("ScreenGui")
+    bannerGui.Name="HOLLOWED_StaffWarnings"
+    bannerGui.ResetOnSpawn=false
+    bannerGui.IgnoreGuiInset=false
+    bannerGui.DisplayOrder=1001
+    local banner=Instance.new("TextLabel")
+    banner.Name="StaffWarning"
+    banner.AnchorPoint=Vector2.new(0.5,0)
+    banner.Position=UDim2.new(0.5,0,0,12)
+    banner.Size=UDim2.new(0.8,0,0,42)
+    banner.BackgroundColor3=Color3.fromRGB(100,20,20)
+    banner.BackgroundTransparency=0.15
+    banner.TextColor3=Color3.fromRGB(255,255,255)
+    banner.TextStrokeTransparency=0.5
+    banner.TextSize=17
+    banner.Font=Enum.Font.SourceSansBold
+    banner.TextWrapped=true
+    banner.Visible=false
+    banner.Parent=bannerGui
+    bannerGui.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+    self._staffBannerText=banner
+    self._maid:Give(bannerGui)
+    self._maid:Give(Players.PlayerAdded:Connect(detectStaff))
+    self._maid:Give(Players.PlayerRemoving:Connect(function(player)
+        alertedStaff[player.UserId]=nil
+    end))
+    for _,p in ipairs(Players:GetPlayers()) do detectStaff(p) end
+
+    -- Independent roster: works without player characters (menu/gacha in same place).
+    local rosterEnabled=true
+    local rosterGui=Instance.new("ScreenGui")
+    rosterGui.Name="HOLLOWED_PersistentPlayerList"
+    rosterGui.ResetOnSpawn=false
+    rosterGui.IgnoreGuiInset=false
+    rosterGui.DisplayOrder=125
+    local rosterFrame=Instance.new("Frame")
+    rosterFrame.Name="Panel"
+    rosterFrame.AnchorPoint=Vector2.new(1,0)
+    rosterFrame.Position=UDim2.new(1,-14,0,125)
+    rosterFrame.Size=UDim2.fromOffset(235,275)
+    rosterFrame.BackgroundColor3=Color3.fromRGB(17,17,20)
+    rosterFrame.BackgroundTransparency=0.1
+    rosterFrame.BorderColor3=Color3.fromRGB(45,45,48)
+    rosterFrame.Parent=rosterGui
+    local rosterTitle=Instance.new("TextLabel")
+    rosterTitle.Size=UDim2.new(1,-12,0,28)
+    rosterTitle.Position=UDim2.fromOffset(6,0)
+    rosterTitle.BackgroundTransparency=1
+    rosterTitle.Text="Players in server"
+    rosterTitle.TextColor3=Color3.new(1,1,1)
+    rosterTitle.TextSize=14
+    rosterTitle.Font=Enum.Font.Code
+    rosterTitle.TextXAlignment=Enum.TextXAlignment.Left
+    rosterTitle.Parent=rosterFrame
+    local rosterScroll=Instance.new("ScrollingFrame")
+    rosterScroll.Position=UDim2.fromOffset(6,30)
+    rosterScroll.Size=UDim2.new(1,-12,1,-36)
+    rosterScroll.BackgroundTransparency=1
+    rosterScroll.BorderSizePixel=0
+    rosterScroll.ScrollBarThickness=4
+    rosterScroll.CanvasSize=UDim2.fromOffset(0,0)
+    rosterScroll.Parent=rosterFrame
+    local rosterLayout=Instance.new("UIListLayout")
+    rosterLayout.SortOrder=Enum.SortOrder.LayoutOrder
+    rosterLayout.Padding=UDim.new(0,3)
+    rosterLayout.Parent=rosterScroll
+    rosterGui.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+    self._maid:Give(rosterGui)
+    local function refreshRoster()
+        if self._closed or not rosterEnabled then return end
+        for _,child in ipairs(rosterScroll:GetChildren()) do
+            if child:IsA("TextLabel") then child:Destroy() end
+        end
+        local people=Players:GetPlayers()
+        table.sort(people,function(x,y) return x.Name:lower()<y.Name:lower() end)
+        rosterTitle.Text="Players in server ("..#people..")"
+        for index,p in ipairs(people) do
+            local row=Instance.new("TextLabel")
+            row.Name="User_"..p.UserId
+            row.Size=UDim2.new(1,-8,0,27)
+            row.BackgroundColor3=Color3.fromRGB(29,29,33)
+            row.BackgroundTransparency=0.15
+            row.TextColor3=p==Players.LocalPlayer and Color3.fromRGB(140,210,255) or Color3.fromRGB(240,240,240)
+            row.Font=Enum.Font.Code
+            row.TextSize=12
+            row.TextXAlignment=Enum.TextXAlignment.Left
+            row.TextTruncate=Enum.TextTruncate.AtEnd
+            row.Text="  "..p.DisplayName.." (@"..p.Name..")"
+            row.LayoutOrder=index
+            row.Parent=rosterScroll
+        end
+        rosterScroll.CanvasSize=UDim2.fromOffset(0,#people*30+6)
+    end
+    rosterBox:AddToggle("HOLLOWED_AlwaysShowPlayers",{
+        Text="Always Show Player List",
+        Default=true,
+        Tooltip="Keep a separate roster visible in menus in the same Roblox server",
+        Callback=function(enabled)
+            rosterEnabled=enabled==true
+            rosterGui.Enabled=rosterEnabled
+            if rosterEnabled then refreshRoster() end
+        end,
+    })
+    rosterBox:AddLabel("Current server only (including menu/gacha).")
+    self._maid:Give(Players.PlayerAdded:Connect(function()
+        task.defer(refreshRoster)
+    end))
+    self._maid:Give(Players.PlayerRemoving:Connect(function()
+        task.defer(refreshRoster)
+    end))
+    refreshRoster()
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
