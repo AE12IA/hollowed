@@ -1,8 +1,10 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Stable loader: always retrieves latest standalone/hydroxide.lua from main.
+-- Stable loader: retrieves latest standalone/hydroxide.lua from main.
+-- Verify the version attached to the *actual* GUI, not merely a pre-existing window.
 -- No hardcoded commit pins and no silent fallback to an old release.
 local PLACE_ID=77356854247251
 local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
+local MIN_RELEASE=11
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -46,7 +48,10 @@ local function windowExists()
     for _,root in ipairs({player and player:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
         if root then
             local ok,found=pcall(function() return root:FindFirstChild("HOLLOWED_MainWindow",true) end)
-            if ok and found and found:IsA("ScreenGui") then return true end
+            if ok and found and found:IsA("ScreenGui")
+                and found:GetAttribute("HOLLOWED_Release") == MIN_RELEASE then
+                return true
+            end
         end
     end
     return false
@@ -59,11 +64,11 @@ local function runVersion(url)
         if ok and type(result)=="string" and #result>1000
             and result:find("local Config = (function()",1,true)
             and result:find("HOLLOWED_MainWindow",1,true)
-            and (tonumber(result:match("%-%- ReleaseNumber: (%d+)")) or 0)>=10 then
+            and (tonumber(result:match("%-%- ReleaseNumber: (%d+)")) or 0)>=MIN_RELEASE then
             source=result
             break
         end
-        problem=ok and "outdated/incomplete runtime returned (requires release 10 or newer)" or tostring(result)
+        problem=ok and "outdated/incomplete runtime returned (requires release 11 or newer)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
     local fn,compileError=loadstring(source)
@@ -86,11 +91,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Fetching latest HOLLOWED runtime from main (release 10 or later)...")
+message("Fetching latest HOLLOWED runtime from main (release 11 or later)...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
-    print("[HOLLOWED] Latest main runtime launched (release >= 10).")
+    print("[HOLLOWED] Verified LIGHT-11 GUI marker; latest runtime launched.")
 else
     message("Latest HOLLOWED runtime failed; outdated builds will not be loaded. "..tostring(err))
 end
