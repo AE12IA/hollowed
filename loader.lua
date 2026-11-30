@@ -1,46 +1,47 @@
--- HOLLOWED standalone loader.
--- Usage:
+-- HOLLOWED stable entry point. Keep using:
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
--- The full HOLLOWED GUI and ESP are bundled in standalone/hydroxide.lua.
+-- Every release updates standalone/hydroxide.lua; this loader follows main.
 local EXPECTED_PLACE_ID = 77356854247251
-local BUILD = "PlayerObserve-20261130-v1"
-local RUNTIME_COMMIT = "13cf3f2204567538498244d687103a645237aeee"
-local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/" .. RUNTIME_COMMIT .. "/standalone/hydroxide.lua"
+local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 
-if not game:IsLoaded() then
-    game.Loaded:Wait()
-end
-
+if not game:IsLoaded() then game.Loaded:Wait() end
 if game.PlaceId ~= EXPECTED_PLACE_ID then
-    warn(string.format(
-        "[HOLLOWED] Wrong game. Expected PlaceId %d, found %d. Nothing started.",
-        EXPECTED_PLACE_ID, game.PlaceId
-    ))
+    warn("[HOLLOWED] Wrong PlaceId: " .. tostring(game.PlaceId))
     return
 end
 
-print("[HOLLOWED] Downloading client build " .. BUILD)
-local downloadOk, source = pcall(function()
-    return game:HttpGet(RUNTIME_URL .. "?nocache=" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999)), true)
+local function nonce()
+    return tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+end
+
+local url = RUNTIME_URL .. "?hollowed_update=" .. nonce()
+local downloaded, source = pcall(function()
+    return game:HttpGet(url, true)
 end)
-
-if not downloadOk or type(source) ~= "string" or #source < 1000 then
-    warn("[HOLLOWED] Download failed: " .. tostring(source))
+if not downloaded or type(source) ~= "string" or #source < 1000 then
+    warn("[HOLLOWED] Could not download current runtime: " .. tostring(source))
     return
 end
 
-if type(loadstring) ~= "function" then
-    warn("[HOLLOWED] This environment does not provide loadstring.")
+-- Don't silently launch a GitHub error response or an unrelated script.
+if not string.find(source, 'local Config = (function()', 1, true)
+    or not string.find(source, 'HOLLOWED_MainWindow', 1, true) then
+    warn("[HOLLOWED] Downloaded data is not the expected runtime.")
     return
 end
+
+local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
+print("[HOLLOWED] Downloaded live main runtime build: " .. build)
 
 local program, compileError = loadstring(source)
 if not program then
-    warn("[HOLLOWED] Compile error: " .. tostring(compileError))
+    warn("[HOLLOWED] Compile error in " .. build .. ": " .. tostring(compileError))
     return
 end
 
-local started, runtimeError = pcall(program)
+local started, runtimeError = xpcall(program, function(message)
+    return tostring(message) .. "\n" .. debug.traceback()
+end)
 if not started then
-    warn("[HOLLOWED] Runtime error: " .. tostring(runtimeError))
+    warn("[HOLLOWED] Startup failed in " .. build .. ": " .. tostring(runtimeError))
 end
