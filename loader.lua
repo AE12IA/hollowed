@@ -35,8 +35,10 @@ local function status(text, failed)
         label.Text = "HOLLOWED loader JOIN-26: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
+        -- Keep a successful load confirmation long enough to inspect it.
+        -- Failure messages remain visible until the next execution.
         if not failed then
-            task.delay(12, function()
+            task.delay(30,function()
                 if gui.Parent then gui:Destroy() end
             end)
         end
@@ -148,5 +150,26 @@ if not verified then
     status("Release "..tostring(version).." did not create its matching GUI. "..tostring(startup or "Check runtime startup."), true)
     return
 end
-status("SUCCESS: latest available release "..releaseOf(verified).." (source "..sourceId..").", false)
+-- Keep only the verified GUI. Older teleport-queued scripts can create
+-- another JOIN-25 window shortly after this loader finishes.
+local verifiedRelease=version
+task.spawn(function()
+    for attempt=1,30 do
+        task.wait(1)
+        local foundLatest=false
+        for _,window in ipairs(windows()) do
+            local release=releaseOf(window)
+            if release==verifiedRelease then
+                foundLatest=true
+            elseif release<verifiedRelease then
+                pcall(function() window:Destroy() end)
+            end
+        end
+        if not foundLatest then
+            status("JOIN-"..verifiedRelease.." window disappeared; an older queued script may be replacing it.",true)
+            return
+        end
+    end
+end)
+status("SUCCESS: verified JOIN-"..verifiedRelease.." (source "..sourceId..").", false)
 print("[HOLLOWED] Permanent loader verified JOIN-"..tostring(version)..".")
