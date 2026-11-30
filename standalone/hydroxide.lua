@@ -1511,7 +1511,7 @@ function PlayerESP:StopObserve()
     end
 end
 function PlayerESP:Observe(player)
-    if not self._enabled or not player or player==game:GetService("Players").LocalPlayer then return end
+    if not player or player==game:GetService("Players").LocalPlayer then return end
     if self._observed==player then
         self:StopObserve()
         return
@@ -1527,60 +1527,75 @@ end
 function PlayerESP:_customListPlayer(point)
     local players=game:GetService("Players")
     local localPlayer=players.LocalPlayer
-    local guiRoots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
-    for _,root in ipairs(guiRoots) do
-        if root and type(root.GetGuiObjectsAtPosition)=="function" then
-            local ok,hits=pcall(function()
-                return root:GetGuiObjectsAtPosition(point.X,point.Y)
-            end)
-            if ok and type(hits)=="table" then
-                for _,hit in ipairs(hits) do
-                    local cursor=hit
-                    local row=nil
-                    local list=nil
-                    while cursor and cursor~=root do
-                        if cursor.Name=="Row" and cursor:IsA("GuiObject") then row=cursor end
-                        if cursor.Name=="PlayerList" and cursor:IsA("GuiObject") then
-                            list=cursor
-                            break
+    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
+    -- The supplied PlayerList module creates Frame "Row" children under
+    -- PlayerList, with TextLabels "Username" and "CharacterName".
+    -- Avoid GetGuiObjectsAtPosition: CoreGui/PlayerGui hit-testing and
+    -- top-bar input consumption can differ by executor and custom UI.
+    local inset=Vector2.zero
+    pcall(function() inset=game:GetService("GuiService"):GetGuiInset() end)
+    local candidates={point,point-inset,point+inset}
+    local bestPlayer,bestArea=nil,math.huge
+    for _,root in ipairs(roots) do
+        if root then
+            local ok,descendants=pcall(function() return root:GetDescendants() end)
+            if ok then
+                for _,row in ipairs(descendants) do
+                    if row.Name=="Row" and row:IsA("GuiObject") and row.Visible then
+                        local list=row.Parent
+                        while list and list~=root and list.Name~="PlayerList" do
+                            list=list.Parent
                         end
-                        cursor=cursor.Parent
-                    end
-                    if list and row and row:IsDescendantOf(list) and list.Visible and row.Visible then
-                        -- In the game's decompiled custom list each Row has a
-                        -- Username TextLabel containing the real Player.Name,
-                        -- even when the visible row shows a character name.
-                        local username=row:FindFirstChild("Username",true)
-                        if username and username:IsA("TextLabel") then
-                            local target=players:FindFirstChild(username.Text)
-                            if target and target:IsA("Player") and target~=localPlayer then
-                                return target
-                            end
-                        end
-                        -- Fallback only if exactly one Player has the shown name.
-                        local nameLabel=row:FindFirstChild("CharacterName",true)
-                        if nameLabel and nameLabel:IsA("TextLabel") then
-                            local found=nil
-                            for _,candidate in ipairs(players:GetPlayers()) do
-                                local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
-                                if candidate~=localPlayer
-                                    and (candidate.DisplayName==nameLabel.Text
-                                         or (hum and hum.DisplayName==nameLabel.Text)) then
-                                    if found then return nil end
-                                    found=candidate
+                        if list and list.Name=="PlayerList" and list:IsA("GuiObject") and list.Visible then
+                            local pos,size=row.AbsolutePosition,row.AbsoluteSize
+                            if size.X>0 and size.Y>0 then
+                                local inside=false
+                                for _,p in ipairs(candidates) do
+                                    if p.X>=pos.X and p.X<=pos.X+size.X
+                                        and p.Y>=pos.Y and p.Y<=pos.Y+size.Y then
+                                        inside=true
+                                        break
+                                    end
+                                end
+                                if inside then
+                                    local username=row:FindFirstChild("Username",true)
+                                    local target=nil
+                                    if username and username:IsA("TextLabel") then
+                                        local value=username.Text:gsub("^@","")
+                                        target=players:FindFirstChild(value)
+                                    end
+                                    if not target then
+                                        local charName=row:FindFirstChild("CharacterName",true)
+                                        if charName and charName:IsA("TextLabel") then
+                                            local matched=nil
+                                            for _,candidate in ipairs(players:GetPlayers()) do
+                                                local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+                                                if candidate~=localPlayer
+                                                    and (candidate.DisplayName==charName.Text
+                                                    or candidate.Name==charName.Text
+                                                    or (hum and hum.DisplayName==charName.Text)) then
+                                                    if matched then matched=nil;break end
+                                                    matched=candidate
+                                                end
+                                            end
+                                            target=matched
+                                        end
+                                    end
+                                    local area=size.X*size.Y
+                                    if target and target:IsA("Player") and target~=localPlayer and area<bestArea then
+                                        bestPlayer,bestArea=target,area
+                                    end
                                 end
                             end
-                            if found then return found end
                         end
                     end
                 end
             end
         end
     end
-    return nil
+    return bestPlayer
 end
 function PlayerESP:_rightClick(processed)
-    if not self._enabled then return end
     local UIS=game:GetService("UserInputService")
     local camera=workspace.CurrentCamera
     if not camera then return end
@@ -1598,9 +1613,9 @@ function PlayerESP:_rightClick(processed)
     local mouse=localPlayer:GetMouse()
     local target=mouse and mouse.Target
     if target then
-        for player in pairs(self._tracked) do
+        for _,player in ipairs(game:GetService("Players"):GetPlayers()) do
             local character=player.Character
-            if character and target:IsDescendantOf(character) then
+            if player~=localPlayer and character and target:IsDescendantOf(character) then
                 self:Observe(player)
                 return
             end
@@ -1610,7 +1625,8 @@ function PlayerESP:_rightClick(processed)
     -- Select a player only if the click is near their on-screen head/root marker.
     local closest=nil
     local best=55*55
-    for player in pairs(self._tracked) do
+    for _,player in ipairs(game:GetService("Players"):GetPlayers()) do
+        if player==localPlayer then continue end
         local char=player.Character
         local humanoid=char and char:FindFirstChildOfClass("Humanoid")
         local head=char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
@@ -1639,40 +1655,25 @@ function PlayerESP:Enable()
     self._connections[#self._connections+1]=players.PlayerRemoving:Connect(function(player)
         self:_remove(player)
     end)
-    self._connections[#self._connections+1]=game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
-        if input.UserInputType==Enum.UserInputType.MouseButton2 then
-            self:_rightClick(processed)
-        elseif not processed and input.KeyCode==Enum.KeyCode.Escape and self._observed then
-            self:StopObserve()
-        end
-    end)
     self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
         if self._elapsed>=0.2 then
             self._elapsed=0
-            if self._observed then
-                local char=self._observed.Character
-                local hum=char and char:FindFirstChildOfClass("Humanoid")
-                if not hum or hum.Health<=0 then
-                    self:StopObserve()
-                elseif workspace.CurrentCamera and workspace.CurrentCamera.CameraSubject~=hum then
-                    workspace.CurrentCamera.CameraType=Enum.CameraType.Custom
-                    workspace.CurrentCamera.CameraSubject=hum
-                end
-            end
             self:_update()
         end
     end)
     self:_update()
 end
 function PlayerESP:Disable()
-    self:StopObserve()
     self._enabled=false
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
     for player in pairs(self._tracked) do self:_remove(player) end
 end
-function PlayerESP:Cleanup() self:Disable() end
+function PlayerESP:Cleanup()
+    self:StopObserve()
+    self:Disable()
+end
 
 local WalkSpeed = (function()
 --!strict
@@ -9583,7 +9584,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v2")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v3")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9632,7 +9633,32 @@ function Window.new(manager, placeId)
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
     playerBox:AddLabel("Names, boxes, health and highlights for other players.")
-    playerBox:AddLabel("M2 a player or a name in the custom player list to observe.")
+    playerBox:AddLabel("M2 on a name in the game player list to observe.")
+    playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
+    local observeController=manager._features.PlayerESP
+    self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
+        if not observeController then return end
+        if input.UserInputType==Enum.UserInputType.MouseButton2 then
+            observeController:_rightClick(processed)
+        elseif input.KeyCode==Enum.KeyCode.Escape and observeController:GetObservedPlayer() then
+            observeController:StopObserve()
+        end
+    end))
+    local cameraClock=0
+    self._maid:Give(game:GetService("RunService").Heartbeat:Connect(function(dt)
+        cameraClock+=dt
+        if cameraClock<0.25 then return end
+        cameraClock=0
+        local observed=observeController and observeController:GetObservedPlayer()
+        if not observed then return end
+        local hum=observed.Character and observed.Character:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health<=0 or not observed.Parent then
+            observeController:StopObserve()
+        elseif workspace.CurrentCamera and workspace.CurrentCamera.CameraSubject~=hum then
+            workspace.CurrentCamera.CameraType=Enum.CameraType.Custom
+            workspace.CurrentCamera.CameraSubject=hum
+        end
+    end))
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
