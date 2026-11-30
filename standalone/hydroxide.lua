@@ -1,5 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
+-- Revision: hp-check-02
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9824,7 +9825,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1")
+    configurationBox:AddLabel("Build: color-v1 | Revision: hp-check-02")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10401,7 +10402,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: hp-check-02 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
