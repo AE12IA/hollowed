@@ -10258,7 +10258,7 @@ function Window.new(manager, placeId)
         Text="Player username",
         Default="",
         Placeholder="Exact Roblox username",
-        Finished=true,
+        Finished=false,
         MaxLength=20,
         Callback=function(value)
             joinName=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
