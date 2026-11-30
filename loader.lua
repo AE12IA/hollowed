@@ -1,7 +1,7 @@
 -- HOLLOWED stable entry point. Keep using:
 -- loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua"))()
 -- Every release updates standalone/hydroxide.lua; this loader follows main.
--- Current target build: PlayerListObserve-20261130-v7 (custom PlayerList M2 spectating).
+-- Current target build: PlayerListObserve-20261130-v8 (custom PlayerList M2 spectating).
 local EXPECTED_PLACE_ID = 77356854247251
 local RUNTIME_URL = "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 
