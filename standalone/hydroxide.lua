@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: lighting-stable-08
+-- Revision: steady-light-09
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9783,15 +9783,31 @@ function LightingToggles:SetFullbright(value)
     value=value==true
     if self.fullbright==value then return end
     self.fullbright=value
+    -- Do not write Lighting.Ambient, ClockTime, Brightness or shadows:
+    -- the game's area-specific controller continually restores them and
+    -- competing writes caused visible flashes. A dedicated post-processing
+    -- effect changes presentation without fighting those controllers.
     if value then
-        -- Safety: no repeated overwrites, time-of-day changes, dramatic
-        -- brightness/exposure boosts, or flicker-inducing heartbeat loop.
-        -- Apply mild static client ambient light once.
-        self:_setOnce("Ambient",Color3.fromRGB(180,180,180))
-        self:_setOnce("OutdoorAmbient",Color3.fromRGB(180,180,180))
-        self:_setOnce("GlobalShadows",false)
+        local effect=Lighting:FindFirstChild("HOLLOWED_SteadyBrightness")
+        if not (effect and effect:IsA("ColorCorrectionEffect")) then
+            if effect then effect:Destroy() end
+            effect=Instance.new("ColorCorrectionEffect")
+            effect.Name="HOLLOWED_SteadyBrightness"
+            effect.Parent=Lighting
+        end
+        effect.Brightness=0.16
+        effect.Contrast=-0.08
+        effect.Saturation=0
+        effect.Enabled=true
+        self.brightnessEffect=effect
     else
-        self:_restoreGroup({"Ambient","OutdoorAmbient","GlobalShadows"})
+        local effect=self.brightnessEffect or Lighting:FindFirstChild("HOLLOWED_SteadyBrightness")
+        if effect then pcall(function() effect:Destroy() end) end
+        self.brightnessEffect=nil
+        -- Restore properties left by an earlier release if it was unloaded
+        -- with incorrect cleanup; never repeatedly overwrite them.
+        self:_restoreGroup({"Ambient","OutdoorAmbient","GlobalShadows",
+            "ClockTime","Brightness","ExposureCompensation"})
     end
 end
 function LightingToggles:Step(dt)
@@ -9886,7 +9902,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / LIGHT-08")
+    configurationBox:AddLabel("color-v1 / STEADY-09")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9926,7 +9942,7 @@ function Window.new(manager, placeId)
             end,
         })
         lightingBox:AddToggle("HOLLOWED_Fullbright", {
-            Text="Fullbright (Safe)",Default=false,
+            Text="Steady Fullbright",Default=false,
             Callback=function(enabled)
                 if not self._closed then self._lightingControls:SetFullbright(enabled) end
             end,
@@ -10492,7 +10508,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: lighting-stable-08 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: steady-light-09 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
