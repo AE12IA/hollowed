@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: joinplayer-presence-21
--- ReleaseNumber: 21
+-- Revision: proximity-notifier-22
+-- ReleaseNumber: 22
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 21)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-21")
+    self._gui:SetAttribute("HOLLOWED_Release", 22)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-22")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10178,12 +10178,13 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
+    local proximityBox = visualTab:AddLeftGroupbox("Proximity Notifier")
     local lightingBox=utilityTab:AddLeftGroupbox("Environment")
     local movementBox=utilityTab:AddLeftGroupbox("Movement")
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-21")
+    configurationBox:AddLabel("color-v1 / JOIN-22")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10462,6 +10463,120 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
+    -- HYDROXIDE Proximity Notifier: nearest player, name, distance, ~10 FPS.
+    -- Same HUD dimensions/placement/font and distance range as upstream.
+    -- HOLLOWED has no upstream friend/ally registry, so Ignore Allies
+    -- considers Roblox teammates and confirmed Roblox friends.
+    local proximityEnabled=false
+    local proximityIgnoreAllies=false
+    local proximityDistance=100
+    local proximityElapsed=0
+    local proximityGui=nil
+    local proximityLabel=nil
+    local localPlayer=Players.LocalPlayer
+    local friendCache={}
+    local function hideProximity()
+        if proximityLabel then proximityLabel.Visible=false end
+    end
+    local function clearProximity()
+        proximityEnabled=false
+        if proximityGui then
+            pcall(function() proximityGui:Destroy() end)
+            proximityGui=nil
+            proximityLabel=nil
+        end
+    end
+    local function isProximityAlly(other)
+        if localPlayer.Team~=nil and localPlayer.Team==other.Team then return true end
+        local cached=friendCache[other.UserId]
+        if cached==nil then
+            local ok,isFriend=pcall(function()
+                return localPlayer:IsFriendsWith(other.UserId)
+            end)
+            cached=ok and isFriend or false
+            friendCache[other.UserId]=cached
+        end
+        return cached
+    end
+    local function setupProximity()
+        if proximityGui then return end
+        local gui=Instance.new("ScreenGui")
+        gui.Name="HOLLOWED_NearbyNotifier"
+        gui.ResetOnSpawn=false
+        gui.DisplayOrder=100
+        gui.IgnoreGuiInset=false
+        local label=Instance.new("TextLabel")
+        label.Name="NearbyText"
+        label.Size=UDim2.new(0,400,0,50)
+        label.Position=UDim2.new(0.5,-200,0,150)
+        label.BackgroundTransparency=1
+        label.TextColor3=Color3.fromRGB(255,255,255)
+        label.TextStrokeTransparency=0
+        label.TextSize=32
+        label.Font=Enum.Font.SourceSansBold
+        label.Text=""
+        label.Visible=false
+        label.Parent=gui
+        gui.Parent=localPlayer:WaitForChild("PlayerGui")
+        proximityGui=gui
+        proximityLabel=label
+    end
+    proximityBox:AddToggle("HOLLOWED_ProximityNotifier", {
+        Text="Proximity Notifier",
+        Default=false,
+        Callback=function(value)
+            if self._closed then return end
+            proximityEnabled=value==true
+            if proximityEnabled then setupProximity() else clearProximity() end
+        end,
+    })
+    proximityBox:AddToggle("HOLLOWED_ProximityIgnoreAllies", {
+        Text="Ignore Allies",
+        Default=false,
+        Tooltip="Ignore Roblox teammates and friends",
+        Callback=function(value)
+            proximityIgnoreAllies=value==true
+        end,
+    })
+    proximityBox:AddSlider("HOLLOWED_ProximityDistance", {
+        Text="Distance Threshold",
+        Default=100,Min=0,Max=1000,Rounding=0,
+        Suffix=" studs",
+        Callback=function(value) proximityDistance=tonumber(value) or 100 end,
+    })
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if not proximityEnabled or self._closed then return end
+        proximityElapsed+=dt
+        if proximityElapsed<0.1 then return end
+        proximityElapsed=0
+        if not proximityLabel or proximityDistance<=0 then hideProximity();return end
+        local myChar=localPlayer.Character
+        local myRoot=myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myRoot then hideProximity();return end
+        local nearest=nil
+        local nearestDistance=math.huge
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=localPlayer and (not proximityIgnoreAllies or not isProximityAlly(other)) then
+                local char=other.Character
+                local root=char and char:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local distance=(myRoot.Position-root.Position).Magnitude
+                    if distance<=proximityDistance and distance<nearestDistance then
+                        nearest=other
+                        nearestDistance=distance
+                    end
+                end
+            end
+        end
+        if nearest then
+            proximityLabel.Text=string.format("%s (%s) is nearby! [%d]",
+                nearest.DisplayName,nearest.Name,math.floor(nearestDistance))
+            proximityLabel.Visible=true
+        else
+            hideProximity()
+        end
+    end))
+    self._proximityCleanup=clearProximity
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
@@ -10846,6 +10961,7 @@ function Window:Destroy()
     if self._closed then return end
     self._closed = true
     self._lightingControls:Cleanup()
+    if self._proximityCleanup then self._proximityCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
