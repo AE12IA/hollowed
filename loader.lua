@@ -11,6 +11,20 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 local pg = player and player:WaitForChild("PlayerGui", 15)
 local core = game:GetService("CoreGui")
 local roots = {pg, core}
+-- Remove leftover status overlays from earlier HOLLOWED loader sessions.
+for _,root in ipairs(roots) do
+    if root then
+        for _,child in ipairs(root:GetChildren()) do
+            if child:IsA("ScreenGui") and (
+                child.Name=="HOLLOWED_LoaderStatus"
+                or child.Name=="HOLLOWED_Join24Diagnostic"
+                or child.Name=="HOLLOWED_StartupError"
+            ) then
+                pcall(function() child:Destroy() end)
+            end
+        end
+    end
+end
 
 local function status(text, failed)
     warn("[HOLLOWED JOIN-30 loader] " .. tostring(text))
@@ -35,13 +49,11 @@ local function status(text, failed)
         label.Text = "HOLLOWED loader JOIN-30: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
-        -- Keep a successful load confirmation long enough to inspect it.
-        -- Failure messages remain visible until the next execution.
-        if not failed then
-            task.delay(30,function()
-                if gui.Parent then gui:Destroy() end
-            end)
-        end
+        -- Success notices vanish quickly; errors stay briefly for diagnosis.
+        -- Guard against an older status callback deleting a newer overlay.
+        task.delay(failed and 8 or 2,function()
+            if gui.Parent then gui:Destroy() end
+        end)
     end)
 end
 
