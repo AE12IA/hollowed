@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-spectate-brightness-29
--- ReleaseNumber: 29
+-- Revision: accurate-player-click-full-mana-30
+-- ReleaseNumber: 30
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1745,70 +1745,66 @@ function PlayerESP:_refreshObservedNameColor()
     end
 end
 function PlayerESP:_customListPlayer(point)
+    -- MouseLocation and GuiObject.AbsolutePosition use screen coordinates.
+    -- Do NOT subtract GuiInset after reparenting the original PlayerList.
     local players=game:GetService("Players")
     local localPlayer=players.LocalPlayer
-    local guiService=game:GetService("GuiService")
-    local inset=Vector2.zero
-    pcall(function() inset=guiService:GetGuiInset() end)
     local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
-    local bestPlayer,bestScore=nil,math.huge
+    local bestPlayer,bestDistance=nil,math.huge
+    local function resolvePlayer(row)
+        local username=row:FindFirstChild("Username",true)
+        local display=row:FindFirstChild("CharacterName",true)
+        if username and username:IsA("TextLabel") then
+            local raw=username.Text:gsub("^@",""):gsub("^%s+",""):gsub("%s+$","")
+            local known=players:FindFirstChild(raw)
+            if known then return known,username,display end
+        end
+        if not (display and display:IsA("TextLabel")) then return nil end
+        local selected,count=nil,0
+        for _,candidate in ipairs(players:GetPlayers()) do
+            local humanoid=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+            if candidate.Name==display.Text or candidate.DisplayName==display.Text
+                or (humanoid and humanoid.DisplayName==display.Text) then
+                count+=1
+                selected=candidate
+            end
+        end
+        if count~=1 then return nil end -- never guess when names duplicate
+        return selected,username,display
+    end
     for _,root in ipairs(roots) do
         if root then
-            local ok,descendants=pcall(function() return root:GetDescendants() end)
-            if ok then
-                for _,row in ipairs(descendants) do
-                    if row.Name=="Row" and row:IsA("GuiObject") and row.Visible then
-                        local list=row.Parent
-                        while list and list~=root and list.Name~="PlayerList" do
-                            list=list.Parent
-                        end
-                        if list and list.Name=="PlayerList" and list:IsA("GuiObject") and list.Visible then
-                            local username=row:FindFirstChild("Username",true)
-                            local label=row:FindFirstChild("CharacterName",true)
-                            local target=nil
-                            if username and username:IsA("TextLabel") then
-                                target=players:FindFirstChild(username.Text:gsub("^@",""))
-                            end
-                            if not target and label and label:IsA("TextLabel") then
-                                local unique=nil
-                                local ambiguous=false
-                                for _,candidate in ipairs(players:GetPlayers()) do
-                                    local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
-                                    if candidate.DisplayName==label.Text or candidate.Name==label.Text
-                                        or (hum and hum.DisplayName==label.Text) then
-                                        if unique then ambiguous=true;break end
-                                        unique=candidate
-                                    end
-                                end
-                                if not ambiguous then target=unique end
-                            end
-                            if target and target~=localPlayer then
-                                -- MouseLocation is in physical viewport coordinates.
-                                -- Use the actual ScreenGui inset mode, not three
-                                -- alternative points that can select adjacent rows.
-                                local screen=row:FindFirstAncestorOfClass("ScreenGui")
-                                local p=point
-                                if screen and not screen.IgnoreGuiInset then p=point-inset end
-                                -- Only the actual visible text, not the full
-                                -- player-list row extending across the screen.
-                                local rect=label and label:IsA("TextLabel") and label
-                                    or (username and username:IsA("TextLabel") and username.Visible and username)
-                                if rect and rect.Visible and rect.Text~="" then
-                                    local pos,size=rect.AbsolutePosition,rect.AbsoluteSize
-                                    local textWidth=math.min(size.X,rect.TextBounds.X)
-                                    local left=pos.X
-                                    if rect.TextXAlignment==Enum.TextXAlignment.Right then
-                                        left=pos.X+size.X-textWidth
-                                    elseif rect.TextXAlignment==Enum.TextXAlignment.Center then
-                                        left=pos.X+(size.X-textWidth)/2
-                                    end
-                                    local right=left+textWidth
-                                    local padding=4
-                                    local cy=pos.Y+size.Y/2
-                                    local dy=math.abs(p.Y-cy)
-                                    if p.X>=left-padding and p.X<=right+padding
-                                        and dy<=math.min(11,math.max(6,size.Y*0.5)) then
-                                        if dy<bestScore then bestPlayer,bestScore=target,dy end
+            for _,row in ipairs(root:GetDescendants()) do
+                if row.Name=="Row" and row:IsA("GuiObject") and row.Visible then
+                    local list=row.Parent
+                    while list and list~=root and list.Name~="PlayerList" do
+                        list=list.Parent
+                    end
+                    if list and list.Name=="PlayerList" and list:IsA("GuiObject") and list.Visible then
+                        local target,username,display=resolvePlayer(row)
+                        if target and target~=localPlayer then
+                            -- Only accept the visible text's true hit rectangle.
+                            -- Multiple labels can overlap; prefer exact closest center.
+                            for _,label in ipairs({display,username}) do
+                                if label and label:IsA("TextLabel") and label.Visible and label.Text~="" then
+                                    local pos,size=label.AbsolutePosition,label.AbsoluteSize
+                                    local width=math.min(size.X,label.TextBounds.X)
+                                    if width>0 and size.Y>0 then
+                                        local left=pos.X
+                                        if label.TextXAlignment==Enum.TextXAlignment.Right then
+                                            left=pos.X+size.X-width
+                                        elseif label.TextXAlignment==Enum.TextXAlignment.Center then
+                                            left=pos.X+(size.X-width)*0.5
+                                        end
+                                        local centerY=pos.Y+size.Y*0.5
+                                        local dy=math.abs(point.Y-centerY)
+                                        if point.X>=left-3 and point.X<=left+width+3
+                                            and dy<=math.min(10,size.Y*0.45) then
+                                            local dist=dy+math.abs(point.X-(left+width*0.5))*0.001
+                                            if dist<bestDistance then
+                                                bestPlayer,bestDistance=target,dist
+                                            end
+                                        end
                                     end
                                 end
                             end
@@ -10178,8 +10174,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 29)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-29")
+    self._gui:SetAttribute("HOLLOWED_Release", 30)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-30")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10195,7 +10191,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-29")
+    configurationBox:AddLabel("color-v1 / JOIN-30")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11020,8 +11016,11 @@ function Window.new(manager, placeId)
                 if value==nil then return end
                 local previous=manaLastValue
                 manaLastValue=value
-                if value>=100 then
-                    manaStatus:SetText("Mana full (100%) - holding G")
+                -- Try to renew charge as the bar reaches full, not only
+                -- after a server-authorized drain has already started.
+                if value>=99.5 and (not previous or previous<99.5) then
+                    manaStatus:SetText("Mana at 100% - requesting continued charge")
+                    sendCharge(true)
                 elseif previous and value<previous then
                     manaStatus:SetText("Mana dropping ("..math.floor(value).."%) - retrying Charge")
                     sendCharge(true)
