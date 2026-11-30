@@ -1513,6 +1513,7 @@ function PlayerESP:StopObserve()
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Idle" or "Off"
     self._wideBusy=false
     self._wideLast=0
+    self._widePulse=0
     self._wideStep=0
     self._wideStatus="Off"
     self._wideStarted=0
@@ -1549,6 +1550,7 @@ function PlayerESP:Observe(player)
     self._streamStatus=PLAYER_ESP_OPTIONS.StreamAssist and "Ready to request" or "Off"
     self._wideBusy=false
     self._wideLast=0
+    self._widePulse=0
     self._wideStep=0
     self._wideStatus=PLAYER_ESP_OPTIONS.WiderStream and "Ready" or "Off"
     self._wideStarted=0
@@ -1607,43 +1609,52 @@ function PlayerESP:TryStreamAroundObserved()
     end)
 end
 function PlayerESP:TryWiderStreamAroundObserved()
-    if not self._observed or not PLAYER_ESP_OPTIONS.WiderStream then return end
-    local now=os.clock()
-    if self._wideBusy and now-(self._wideStarted or 0)<4 then return end
-    if (self._widePending or 0)>=2 then self._wideStatus="Waiting for outer requests"; return end
+    if not self._observed or not PLAYER_ESP_OPTIONS.WiderStream then
+        self._wideStatus="Off"
+        return
+    end
     local observed=self._observed
     local root=observed.Character and observed.Character:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    -- One additional request at most every 3 seconds. Keep the existing
-    -- 1.5-second center refresh completely independent.
-    if now-self._wideLast<3 then return end
+    if not root then
+        self._wideStatus="Target position unavailable"
+        return
+    end
+    local now=os.clock()
+    -- Automatically repeat the terrain refresh every 1.5 seconds while ON.
+    if now-(self._wideLast or 0)<1.5 then return end
+    if (self._widePending or 0)>=3 then
+        self._wideStatus="Waiting for streaming requests ("..self._widePending.." pending)"
+        return
+    end
     self._wideLast=now
-    self._wideBusy=true
-    self._wideStarted=now
-    self._widePending=(self._widePending or 0)+1
-    self._wideStep=(self._wideStep%4)+1
-    local step=self._wideStep
+    self._wideStep=((self._wideStep or 0)%4)+1
+    self._widePulse=(self._widePulse or 0)+1
+    local pulse=self._widePulse
     local radius=PLAYER_ESP_OPTIONS.WiderStreamDistance
-    -- Sample an expanding ring of locations, not a fictional "stream radius":
-    -- RequestStreamAroundAsync takes a location and timeout, not a radius.
     local offsets={
         Vector3.new(radius,0,0), Vector3.new(0,0,radius),
         Vector3.new(-radius,0,0), Vector3.new(0,0,-radius)
     }
-    local targetPosition=root.Position+offsets[step]
+    -- Re-request the observed player's current area plus an outer sample.
+    local locations={root.Position,root.Position+offsets[self._wideStep]}
     local token=self._streamToken
-    self._wideStatus="Requesting outer area "..step.."/4"
-    task.spawn(function()
-        local ok,err=pcall(function()
-            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
+    self._wideStatus="Auto refresh #"..pulse.." (1.5s, outer "..self._wideStep.."/4)"
+    for _,targetPosition in ipairs(locations) do
+        if (self._widePending or 0)>=3 then break end
+        self._widePending=(self._widePending or 0)+1
+        task.spawn(function()
+            local ok,err=pcall(function()
+                game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
+            end)
+            if token~=self._streamToken or self._observed~=observed then return end
+            self._widePending=math.max(0,(self._widePending or 1)-1)
+            if not ok then
+                self._wideStatus="Refresh #"..pulse.." failed: "..tostring(err):sub(1,65)
+            elseif pulse==self._widePulse then
+                self._wideStatus="Auto refresh #"..pulse.." complete (1.5s; not pinned)"
+            end
         end)
-        if token~=self._streamToken or self._observed~=observed then return end
-        self._widePending=math.max(0,(self._widePending or 1)-1)
-        self._wideBusy=false
-        self._wideStatus=ok and ("Outer area "..step.."/4 requested")
-            or ("Outer request failed: "..tostring(err):sub(1,65))
-        -- Keep a regular retry schedule after failure.
-    end)
+    end
 end
 function PlayerESP:_customListPlayer(point)
     local players=game:GetService("Players")
@@ -9777,6 +9788,7 @@ function Window.new(manager, placeId)
             if observeController then
                 observeController._wideStatus=enabled and "Ready" or "Off"
                 observeController._wideLast=0
+                observeController._widePulse=0
                 observeController._wideBusy=false
                 observeController._widePending=0
                 observeController._wideStarted=0
@@ -9793,7 +9805,7 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
     })
-    playerBox:AddLabel("Extra requests around observed player; may cause lag.")
+    playerBox:AddLabel("Wider terrain auto-refreshes every 1.5s when enabled; may cause lag.")
 
     local wideStatus=playerBox:AddLabel("Outer terrain: Off")
     playerBox:AddLabel("Refresh starts on observe and stops when you return.")
