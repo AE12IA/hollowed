@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: lighting-05
+-- Revision: lighting-06
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9857,10 +9857,18 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
-    local lightingBox = visualTab:AddLeftGroupbox("Lighting")
+    -- Keep lighting independent from GUI creation failures: if the library
+    -- refuses a second left groupbox, place toggles in the existing ESP panel.
+    local lightingBox=espBox
+    local lightingGroupOK,lightingGroup=pcall(function()
+        return visualTab:AddLeftGroupbox("Lighting")
+    end)
+    if lightingGroupOK and lightingGroup then
+        lightingBox=lightingGroup
+    end
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-05")
+    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-06")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9892,18 +9900,23 @@ function Window.new(manager, placeId)
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
-    lightingBox:AddToggle("HOLLOWED_NoFog", {
-        Text="No Fog",Default=false,
-        Callback=function(enabled)
-            if not self._closed then self._lightingControls:SetNoFog(enabled) end
-        end,
-    })
-    lightingBox:AddToggle("HOLLOWED_Fullbright", {
-        Text="Fullbright",Default=false,
-        Callback=function(enabled)
-            if not self._closed then self._lightingControls:SetFullbright(enabled) end
-        end,
-    })
+    local fogOK,fogError=pcall(function()
+        lightingBox:AddToggle("HOLLOWED_NoFog", {
+            Text="No Fog",Default=false,
+            Callback=function(enabled)
+                if not self._closed then self._lightingControls:SetNoFog(enabled) end
+            end,
+        })
+        lightingBox:AddToggle("HOLLOWED_Fullbright", {
+            Text="Fullbright",Default=false,
+            Callback=function(enabled)
+                if not self._closed then self._lightingControls:SetFullbright(enabled) end
+            end,
+        })
+    end)
+    if not fogOK then
+        warn("[HOLLOWED] Lighting controls failed: "..tostring(fogError))
+    end
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         self._lightingControls:Step(dt)
     end))
@@ -10461,7 +10474,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: lighting-05 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: lighting-06 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
