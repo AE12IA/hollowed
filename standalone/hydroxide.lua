@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: rp-sound-retry-g-33
--- ReleaseNumber: 33
+-- Revision: fixed-rp-cue-34
+-- ReleaseNumber: 34
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 33)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-33")
+    self._gui:SetAttribute("HOLLOWED_Release", 34)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-34")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-33")
+    configurationBox:AddLabel("color-v1 / JOIN-34")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10788,7 +10788,7 @@ function Window.new(manager, placeId)
     local chargeLastSent=0
     local chargeConnections={}
     local manaLastValue=nil
-    local rpSoundId=""
+    local RP_SOUND_ID="5226834046"
     local suppressSyntheticKey=false
     local lastRpCue=0
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
@@ -10867,11 +10867,9 @@ function Window.new(manager, placeId)
     end
     local function isRpSound(sound)
         if not sound:IsA("Sound") then return false end
-        local name=sound.Name:lower()
+        -- Exact user-confirmed RP audio cue; do not trigger for other mana sounds.
         local asset=tostring(sound.SoundId):match("(%d+)")
-        if rpSoundId~="" then return asset==rpSoundId end
-        return name=="rp" or name=="rechargemp" or name=="recharge"
-            or name=="manarp" or name=="manarecharge" or name=="rhythmpoint"
+        return asset==RP_SOUND_ID
     end
     local function stopMana()
         chargeToken+=1
@@ -10881,19 +10879,10 @@ function Window.new(manager, placeId)
         manaLastValue=nil
         if wasHolding then manaSend("StopCharge") end
     end
-    manaControls:AddInput("HOLLOWED_RPSoundId",{
-        Text="RP Cue Sound ID (optional)",
-        Default="",
-        Placeholder="Sound asset ID, if RP uses another name",
-        Finished=false,
-        Callback=function(value)
-            rpSoundId=tostring(value or ""):match("(%d+)") or ""
-        end,
-    })
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="While holding G, restart charge when an RP/recharge sound cue plays.",
+        Tooltip="While holding G, restart charge on RP sound 5226834046.",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
@@ -10955,7 +10944,12 @@ function Window.new(manager, placeId)
             end)
         end
         local soundService=game:GetService("SoundService")
-        for _,container in ipairs({character,soundService}) do
+        -- The RP sound can be parented to the character, UI, global sounds,
+        -- or a workspace object.
+        local playerGui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local soundRoots={character,soundService,workspace}
+        if playerGui then table.insert(soundRoots,playerGui) end
+        for _,container in ipairs(soundRoots) do
             chargeConnections[#chargeConnections+1]=container.DescendantAdded:Connect(watchSound)
             for _,instance in ipairs(container:GetDescendants()) do
                 watchSound(instance)
