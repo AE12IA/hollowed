@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: lighting-06
+-- Revision: lighting-safe-07
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9695,59 +9695,70 @@ local LightingToggles={}
 LightingToggles.__index=LightingToggles
 function LightingToggles.new()
     return setmetatable({
-        noFog=false,fullbright=false,
-        originals={},atmospheres={},elapsed=0,
+        noFog=false,fullbright=false,originals={},atmospheres={},
+        hiddenFog={},elapsed=0,
     },LightingToggles)
 end
-function LightingToggles:_remember(property)
+function LightingToggles:_setOnce(property,value)
     if self.originals[property]==nil then
         self.originals[property]=Lighting[property]
     end
-end
-function LightingToggles:_set(property,value)
-    self:_remember(property)
     Lighting[property]=value
 end
-function LightingToggles:_refresh()
-    if self.noFog then
-        self:_set("FogEnd",1000000000)
-        self:_set("FogStart",0)
+function LightingToggles:_restoreGroup(properties)
+    for _,property in ipairs(properties) do
+        if self.originals[property]~=nil then
+            local old=self.originals[property]
+            self.originals[property]=nil
+            pcall(function() Lighting[property]=old end)
+        end
+    end
+end
+function LightingToggles:_scanFogMeshes()
+    -- This game includes custom workspace FogMesh/FogHandler assets.
+    -- Suppress visible fog geometry client-side, not arbitrary map meshes.
+    -- LocalTransparencyModifier is preferred because it leaves the
+    -- replicated transparency value untouched.
+    local tracked=0
+    for _,instance in ipairs(workspace:GetDescendants()) do
+        if instance:IsA("BasePart") then
+            local node=instance
+            local identified=false
+            while node and node~=workspace do
+                local lower=string.lower(node.Name)
+                if lower=="fogmesh" or lower=="fog" then
+                    identified=true
+                    break
+                end
+                node=node.Parent
+            end
+            if identified and not self.hiddenFog[instance] then
+                self.hiddenFog[instance]=instance.LocalTransparencyModifier
+                tracked+=1
+                instance.LocalTransparencyModifier=1
+            end
+        end
+    end
+    return tracked
+end
+function LightingToggles:SetNoFog(value)
+    value=value==true
+    if self.noFog==value then return end
+    self.noFog=value
+    if value then
+        self:_setOnce("FogEnd",1000000)
+        self:_setOnce("FogStart",0)
         for _,effect in ipairs(Lighting:GetChildren()) do
             if effect:IsA("Atmosphere") then
-                if not self.atmospheres[effect] then
-                    self.atmospheres[effect]={
-                        Density=effect.Density,
-                        Haze=effect.Haze,
-                        Glare=effect.Glare,
-                    }
-                end
+                self.atmospheres[effect]={
+                    Density=effect.Density,Haze=effect.Haze,Glare=effect.Glare,
+                }
                 effect.Density=0
                 effect.Haze=0
                 effect.Glare=0
             end
         end
-    end
-    if self.fullbright then
-        self:_set("Brightness",3)
-        self:_set("Ambient",Color3.new(1,1,1))
-        self:_set("OutdoorAmbient",Color3.new(1,1,1))
-        self:_set("GlobalShadows",false)
-        self:_set("ClockTime",14)
-        self:_set("ExposureCompensation",0)
-    end
-end
-function LightingToggles:_restoreGroup(properties)
-    for _,property in ipairs(properties) do
-        if self.originals[property]~=nil then
-            pcall(function() Lighting[property]=self.originals[property] end)
-            self.originals[property]=nil
-        end
-    end
-end
-function LightingToggles:SetNoFog(value)
-    self.noFog=value==true
-    if self.noFog then
-        self:_refresh()
+        pcall(function() self:_scanFogMeshes() end)
     else
         self:_restoreGroup({"FogStart","FogEnd"})
         for atmosphere,old in pairs(self.atmospheres) do
@@ -9760,24 +9771,38 @@ function LightingToggles:SetNoFog(value)
             end
             self.atmospheres[atmosphere]=nil
         end
+        for part,old in pairs(self.hiddenFog) do
+            if part.Parent then
+                pcall(function() part.LocalTransparencyModifier=old end)
+            end
+            self.hiddenFog[part]=nil
+        end
     end
 end
 function LightingToggles:SetFullbright(value)
-    self.fullbright=value==true
-    if self.fullbright then
-        self:_refresh()
+    value=value==true
+    if self.fullbright==value then return end
+    self.fullbright=value
+    if value then
+        -- Safety: no repeated overwrites, time-of-day changes, dramatic
+        -- brightness/exposure boosts, or flicker-inducing heartbeat loop.
+        -- Apply mild static client ambient light once.
+        self:_setOnce("Ambient",Color3.fromRGB(180,180,180))
+        self:_setOnce("OutdoorAmbient",Color3.fromRGB(180,180,180))
+        self:_setOnce("GlobalShadows",false)
     else
-        self:_restoreGroup({"Brightness","Ambient","OutdoorAmbient",
-            "GlobalShadows","ClockTime","ExposureCompensation"})
+        self:_restoreGroup({"Ambient","OutdoorAmbient","GlobalShadows"})
     end
 end
 function LightingToggles:Step(dt)
+    -- Only discover newly replicated custom fog meshes; NEVER reapply
+    -- lighting properties each heartbeat because the game's lighting
+    -- controller may fight those writes and cause flashing.
+    if not self.noFog then return end
     self.elapsed+=dt
-    if self.elapsed<0.5 then return end
+    if self.elapsed<2 then return end
     self.elapsed=0
-    if self.noFog or self.fullbright then
-        pcall(function() self:_refresh() end)
-    end
+    pcall(function() self:_scanFogMeshes() end)
 end
 function LightingToggles:Cleanup()
     self:SetNoFog(false)
@@ -9868,7 +9893,7 @@ function Window.new(manager, placeId)
     end
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-06")
+    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-safe-07")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9908,7 +9933,7 @@ function Window.new(manager, placeId)
             end,
         })
         lightingBox:AddToggle("HOLLOWED_Fullbright", {
-            Text="Fullbright",Default=false,
+            Text="Fullbright (Safe)",Default=false,
             Callback=function(enabled)
                 if not self._closed then self._lightingControls:SetFullbright(enabled) end
             end,
@@ -10474,7 +10499,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: lighting-06 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: lighting-safe-07 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
