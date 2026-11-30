@@ -1579,13 +1579,15 @@ function PlayerESP:TryStreamAroundObserved()
         local ok,err=pcall(function()
             -- Experimental client request. Roblox can ignore/reject requests,
             -- and only the server controls actual terrain replication.
-            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
+            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,2)
         end)
         if token~=self._streamToken or self._observed~=observed then return end
         self._streamBusy=false
-        self._streamStatus=ok and ("Refresh "..self._streamCount.." completed (not pinned)")
-            or ("Request unavailable: "..tostring(err):sub(1,80))
-        if not ok then self._streamLast=os.clock()+8 end
+        self._streamStatus=ok and ("Refresh "..self._streamCount.." completed")
+            or ("Request failed: "..tostring(err):sub(1,80))
+        -- Keep a short cooldown on errors; do not silently stop refreshing
+        -- the observed area for 8+ seconds after a transient failure.
+        if not ok then self._streamLast=os.clock()-0.5 end
     end)
 end
 
@@ -9689,7 +9691,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v9")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v10")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9738,6 +9740,7 @@ function Window.new(manager, placeId)
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
     playerBox:AddLabel("M2: spectate player | Esc: return")
+    playerBox:AddLabel("Automatic terrain refresh: every 1.5s")
     local observeController=manager._features.PlayerESP
     playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
         Text="Wider Spectate Terrain (Experimental)",
