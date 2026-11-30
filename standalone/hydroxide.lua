@@ -1524,12 +1524,75 @@ function PlayerESP:Observe(player)
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
 end
-function PlayerESP:_rightClick()
+function PlayerESP:_customListPlayer(point)
+    local players=game:GetService("Players")
+    local localPlayer=players.LocalPlayer
+    local guiRoots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
+    for _,root in ipairs(guiRoots) do
+        if root and type(root.GetGuiObjectsAtPosition)=="function" then
+            local ok,hits=pcall(function()
+                return root:GetGuiObjectsAtPosition(point.X,point.Y)
+            end)
+            if ok and type(hits)=="table" then
+                for _,hit in ipairs(hits) do
+                    local cursor=hit
+                    local row=nil
+                    local list=nil
+                    while cursor and cursor~=root do
+                        if cursor.Name=="Row" and cursor:IsA("GuiObject") then row=cursor end
+                        if cursor.Name=="PlayerList" and cursor:IsA("GuiObject") then
+                            list=cursor
+                            break
+                        end
+                        cursor=cursor.Parent
+                    end
+                    if list and row and row:IsDescendantOf(list) and list.Visible and row.Visible then
+                        -- In the game's decompiled custom list each Row has a
+                        -- Username TextLabel containing the real Player.Name,
+                        -- even when the visible row shows a character name.
+                        local username=row:FindFirstChild("Username",true)
+                        if username and username:IsA("TextLabel") then
+                            local target=players:FindFirstChild(username.Text)
+                            if target and target:IsA("Player") and target~=localPlayer then
+                                return target
+                            end
+                        end
+                        -- Fallback only if exactly one Player has the shown name.
+                        local nameLabel=row:FindFirstChild("CharacterName",true)
+                        if nameLabel and nameLabel:IsA("TextLabel") then
+                            local found=nil
+                            for _,candidate in ipairs(players:GetPlayers()) do
+                                local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+                                if candidate~=localPlayer
+                                    and (candidate.DisplayName==nameLabel.Text
+                                         or (hum and hum.DisplayName==nameLabel.Text)) then
+                                    if found then return nil end
+                                    found=candidate
+                                end
+                            end
+                            if found then return found end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+function PlayerESP:_rightClick(processed)
     if not self._enabled then return end
     local UIS=game:GetService("UserInputService")
     local camera=workspace.CurrentCamera
     if not camera then return end
     local point=UIS:GetMouseLocation()
+    -- The game's PlayerList is custom: its Row has a hidden Username label.
+    local listPlayer=self:_customListPlayer(point)
+    if listPlayer then
+        self:Observe(listPlayer)
+        return
+    end
+    -- Do not accidentally spectate a world player when right-clicking other UI.
+    if processed then return end
     -- Prefer the actual clicked character to avoid targeting an unrelated marker.
     local localPlayer=game:GetService("Players").LocalPlayer
     local mouse=localPlayer:GetMouse()
@@ -1577,10 +1640,9 @@ function PlayerESP:Enable()
         self:_remove(player)
     end)
     self._connections[#self._connections+1]=game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
-        if processed then return end
         if input.UserInputType==Enum.UserInputType.MouseButton2 then
-            self:_rightClick()
-        elseif input.KeyCode==Enum.KeyCode.Escape and self._observed then
+            self:_rightClick(processed)
+        elseif not processed and input.KeyCode==Enum.KeyCode.Escape and self._observed then
             self:StopObserve()
         end
     end)
@@ -9521,7 +9583,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerObserve-20261130-v1")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v2")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9570,7 +9632,7 @@ function Window.new(manager, placeId)
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
     playerBox:AddLabel("Names, boxes, health and highlights for other players.")
-    playerBox:AddLabel("Right-click a player or their ESP label to observe.")
+    playerBox:AddLabel("M2 a player or a name in the custom player list to observe.")
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
