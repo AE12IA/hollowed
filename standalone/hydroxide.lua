@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: accurate-player-click-full-mana-30
--- ReleaseNumber: 30
+-- Revision: remove-playerlist-mana-diagnostics-31
+-- ReleaseNumber: 31
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 30)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-30")
+    self._gui:SetAttribute("HOLLOWED_Release", 31)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-31")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10188,13 +10188,12 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local proximityBox = visualTab:AddLeftGroupbox("Proximity Notifier")
     local staffBox = utilityTab:AddRightGroupbox("Staff Detection")
-    local rosterBox = visualTab:AddRightGroupbox("Player List")
     local lightingBox=utilityTab:AddLeftGroupbox("Environment")
     local movementBox=utilityTab:AddLeftGroupbox("Movement")
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-30")
+    configurationBox:AddLabel("color-v1 / JOIN-31")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10780,117 +10779,6 @@ function Window.new(manager, placeId)
         end
     end
 
-    -- Keep the game's ORIGINAL PlayerList instance visible across in-place menus.
-    -- No cloned HUD, no duplicated names; restores original ancestry when disabled.
-    local nativeListEnabled=true
-    local nativeList=nil
-    local nativeParent=nil
-    local nativePosition=nil
-    local nativeSize=nil
-    local nativeAnchor=nil
-    local nativeVisible=nil
-    local nativeHolder=Instance.new("ScreenGui")
-    nativeHolder.Name="HOLLOWED_NativePlayerListHost"
-    nativeHolder.ResetOnSpawn=false
-    nativeHolder.IgnoreGuiInset=true
-    nativeHolder.DisplayOrder=120
-    nativeHolder.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
-    self._maid:Give(nativeHolder)
-    -- Clean up the old custom roster if an older build remains loaded.
-    for _,root in ipairs({Players.LocalPlayer.PlayerGui,game:GetService("CoreGui")}) do
-        if root then
-            local old=root:FindFirstChild("HOLLOWED_PersistentPlayerList")
-            if old then pcall(function() old:Destroy() end) end
-        end
-    end
-    local function restoreNative()
-        if nativeList and nativeList.Parent==nativeHolder and nativeParent then
-            pcall(function()
-                nativeList.Parent=nativeParent
-                nativeList.Position=nativePosition
-                nativeList.Size=nativeSize
-                nativeList.AnchorPoint=nativeAnchor
-                nativeList.Visible=nativeVisible
-            end)
-        end
-        nativeList=nil
-        nativeParent=nil
-    end
-    local function findNative()
-        for _,root in ipairs({Players.LocalPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
-            if root then
-                for _,obj in ipairs(root:GetDescendants()) do
-                    if obj.Name=="PlayerList" and obj:IsA("GuiObject")
-                        and obj~=nativeHolder and not obj:IsDescendantOf(nativeHolder)
-                        and obj:FindFirstChild("Row",true) then
-                        return obj
-                    end
-                end
-            end
-        end
-        return nil
-    end
-    local nativeStatus=rosterBox:AddLabel("Uses the game's own player list")
-    local function adoptNative()
-        if not nativeListEnabled or self._closed then return end
-        if nativeList and nativeList.Parent==nativeHolder then
-            if not nativeList.Visible then nativeList.Visible=true end
-            return
-        end
-        local list=findNative()
-        if not list then
-            nativeStatus:SetText("Game PlayerList not found yet")
-            return
-        end
-        local absolute=list.AbsolutePosition
-        local size=list.AbsoluteSize
-        local camera=workspace.CurrentCamera
-        local viewport=camera and camera.ViewportSize or Vector2.new(1920,1080)
-        local right=math.max(0,viewport.X-(absolute.X+size.X))
-        nativeList=list
-        nativeParent=list.Parent
-        nativePosition=list.Position
-        nativeSize=list.Size
-        nativeAnchor=list.AnchorPoint
-        nativeVisible=list.Visible
-        local ok,err=pcall(function()
-            list.Parent=nativeHolder
-            list.AnchorPoint=Vector2.new(1,0)
-            list.Position=UDim2.new(1,-right,0,math.clamp(absolute.Y,65,90))
-            list.Size=UDim2.fromOffset(math.max(1,size.X),math.max(1,size.Y))
-            list.Visible=true
-        end)
-        if ok then
-            nativeStatus:SetText("Original game PlayerList active")
-        else
-            nativeStatus:SetText("Unable to keep game PlayerList visible")
-            warn("[HOLLOWED] Native PlayerList: "..tostring(err))
-            restoreNative()
-        end
-    end
-    rosterBox:AddToggle("HOLLOWED_NativePlayerList",{
-        Text="Show Original Player List in Menus",
-        Default=true,
-        Tooltip="Keeps the game's actual PlayerList element, not a separate list",
-        Callback=function(enabled)
-            nativeListEnabled=enabled==true
-            if nativeListEnabled then adoptNative() else
-                restoreNative()
-                nativeStatus:SetText("Original list behavior restored")
-            end
-        end,
-    })
-    local nativeTimer=0
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        if not nativeListEnabled or self._closed then return end
-        nativeTimer+=dt
-        if nativeTimer<0.5 then return end
-        nativeTimer=0
-        adoptNative()
-    end))
-    self._nativeListCleanup=restoreNative
-    task.defer(adoptNative)
-
     -- Better Mana Charge: hold G and monitor actual replicated Mana.
     -- When mana starts falling from full, request another Charge (server-authorized).
     -- RechargeMP continues to act as an additional retry hint.
@@ -10932,6 +10820,8 @@ function Window.new(manager, placeId)
         end
         if manaSend("Charge") then
             chargeLastSent=now
+        else
+            manaStatus:SetText("Charge request failed: Network unavailable")
         end
     end
     local function stopMana()
@@ -10960,8 +10850,15 @@ function Window.new(manager, placeId)
         if self._closed or not betterManaEnabled or processed
             or input.KeyCode~=Enum.KeyCode.G or chargeHolding then return end
         local character=Players.LocalPlayer.Character
-        if not character or not manaRemote() then
-            manaStatus:SetText("Game Network RemoteEvent not found")
+        if not character then
+            manaStatus:SetText("No character loaded")
+            return
+        end
+        if not manaRemote() then
+            -- Do not claim to control mana when the game's actual charging
+            -- remote is unavailable. Holding G still uses the normal game input.
+            manaStatus:SetText("Unsupported: character.Network RemoteEvent absent")
+            warn("[HOLLOWED] Better Mana Charge: expected character.Network RemoteEvent was not found. The game's charging handler may use another mechanism.")
             return
         end
         chargeHolding=true
@@ -11473,7 +11370,6 @@ function Window:Destroy()
     if self._proximityCleanup then self._proximityCleanup() end
     if self._staffColorsCleanup then self._staffColorsCleanup() end
     if self._menuCameraCleanup then self._menuCameraCleanup() end
-    if self._nativeListCleanup then self._nativeListCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     self._maid:Clean()
