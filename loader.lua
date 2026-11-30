@@ -1,9 +1,9 @@
--- HOLLOWED loader (JOIN-22): cache-resistant, verifies the downloaded GUI.
+-- HOLLOWED loader (JOIN-23): cache-resistant, verifies the downloaded GUI.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 local EXPECTED_PLACE = 77356854247251
-local MIN_RELEASE = 22
-local REVISION = "JOIN-22"
-local PIN = "abf6b501e3991683f16b48d140293a616965be05"
+local MIN_RELEASE = 23
+local REVISION = "JOIN-23"
+local PIN = "62ec578ab10f7aa1d1f98286fc1d8730f19cc3d2"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
@@ -13,7 +13,7 @@ local core = game:GetService("CoreGui")
 local roots = {pg, core}
 
 local function status(text, failed)
-    warn("[HOLLOWED JOIN-22 loader] " .. tostring(text))
+    warn("[HOLLOWED JOIN-23 loader] " .. tostring(text))
     if not pg then return end
     pcall(function()
         local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
@@ -32,7 +32,7 @@ local function status(text, failed)
         label.TextWrapped = true
         label.Font = Enum.Font.Code
         label.TextSize = 14
-        label.Text = "HOLLOWED loader JOIN-22: " .. tostring(text):sub(1, 330)
+        label.Text = "HOLLOWED loader JOIN-23: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
         if not failed then
@@ -86,11 +86,11 @@ local function fetchRuntime()
     local problems = {}
     for i, url in ipairs(sources) do
         for attempt = 1, 2 do
-            local cacheBust = (url:find("?", 1, true) and "&" or "?") .. "hollowed_join22=" .. HttpService:GenerateGUID(false)
+            local cacheBust = (url:find("?", 1, true) and "&" or "?") .. "hollowed_join23=" .. HttpService:GenerateGUID(false)
             local ok, body = pcall(function() return game:HttpGet(url .. cacheBust, true) end)
             if ok and type(body) == "string" then
                 local number = tonumber(body:match("%-%- ReleaseNumber:%s*(%d+)")) or 0
-                if number >= MIN_RELEASE and body:find("color-v1 / JOIN-22", 1, true) and body:find("HOLLOWED_MainWindow", 1, true) then
+                if number >= MIN_RELEASE and body:find("color-v1 / JOIN-23", 1, true) and body:find("HOLLOWED_MainWindow", 1, true) then
                     return body, number, i
                 end
                 table.insert(problems, "source " .. i .. " gave release " .. number)
@@ -106,22 +106,22 @@ if game.PlaceId ~= EXPECTED_PLACE then
     status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-status("Fetching verified JOIN-22 runtime...", false)
+status("Fetching verified JOIN-23 runtime...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Could not retrieve JOIN-22; refusing to run MANA-18. " .. tostring(sourceId), true)
+    status("Could not retrieve JOIN-23; refusing to run MANA-18. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
 if not compiled then
-    status("JOIN-22 compile failed: " .. tostring(compileError), true)
+    status("JOIN-23 compile failed: " .. tostring(compileError), true)
     return
 end
 clearOldWindows()
 status("Verified release " .. version .. " from source " .. sourceId .. "; starting...", false)
 local ok, failure = pcall(compiled)
 if not ok then
-    status("JOIN-22 execution failed: " .. tostring(failure), true)
+    status("JOIN-23 execution failed: " .. tostring(failure), true)
     return
 end
 local verified
@@ -138,8 +138,8 @@ if not verified then
         local label = notice and notice:FindFirstChildWhichIsA("TextLabel", true)
         startup = label and label.Text
     end
-    status("JOIN-22 source ran but verified GUI did not appear. " .. tostring(startup or "Check runtime startup and executor console."), true)
+    status("JOIN-23 source ran but verified GUI did not appear. " .. tostring(startup or "Check runtime startup and executor console."), true)
     return
 end
-status("SUCCESS: verified JOIN-22 GUI (release " .. releaseOf(verified) .. ", source " .. sourceId .. ").", false)
-print("[HOLLOWED] JOIN-22 confirmed; old MANA-18 window was replaced.")
+status("SUCCESS: verified JOIN-23 GUI (release " .. releaseOf(verified) .. ", source " .. sourceId .. ").", false)
+print("[HOLLOWED] JOIN-23 confirmed; old MANA-18 window was replaced.")
