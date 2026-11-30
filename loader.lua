@@ -1,8 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Current release: color-v1 / LIGHT-10, nonblocking fog updates and higher-contrast steady brightness.
--- No silent fallback: show a visible error instead of loading an older version.
+-- Stable loader: always retrieves latest standalone/hydroxide.lua from main.
+-- No hardcoded commit pins and no silent fallback to an old release.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/cc0ff7e5dc477cbe3adb43e738f6f68efda5bd87/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -58,11 +58,12 @@ local function runVersion(url)
         local ok,result=pcall(function() return game:HttpGet(cache,true) end)
         if ok and type(result)=="string" and #result>1000
             and result:find("local Config = (function()",1,true)
-            and result:find("HOLLOWED_MainWindow",1,true) then
+            and result:find("HOLLOWED_MainWindow",1,true)
+            and result:find('configurationBox:AddLabel("color-v1 / LIGHT-10")',1,true) then
             source=result
             break
         end
-        problem=ok and "incomplete download" or tostring(result)
+        problem=ok and "old/incomplete runtime was returned (expected LIGHT-10)" or tostring(result)
     end
     if not source then return false,"Download: "..tostring(problem) end
     local fn,compileError=loadstring(source)
@@ -85,11 +86,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading color-v1 / LIGHT-10...")
+message("Fetching latest HOLLOWED runtime from main (expect LIGHT-10)...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
     print("[HOLLOWED] Loaded color-v1 / LIGHT-10")
 else
-    message("LIGHT-10 startup failed; no older build will be loaded. "..tostring(err))
+    message("Expected LIGHT-10 (not STEADY-09); latest runtime failed. "..tostring(err))
 end
