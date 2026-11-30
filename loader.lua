@@ -31,7 +31,6 @@ for attempt=1,3 do
         and string.find(candidate, 'HOLLOWED_MainWindow', 1, true)
         and string.find(candidate, 'WiderStreamDistance=250', 1, true)
         and string.find(candidate, 'observeController:TryWiderStreamAroundObserved()', 1, true)
-        and string.find(candidate, 'M2 on player list; no exact player row matched', 1, true)
         and not string.find(candidate, 'function PlayerESP:_refreshObservedRowHighlight()', 1, true)
         and string.find(candidate, 'Build: color-v1', 1, true)
         and string.find(candidate, 'configurationBox:AddLabel("Build: color-v1 | Revision: list-click-nohp-04")', 1, true)
@@ -50,13 +49,13 @@ for attempt=1,3 do
         source=candidate
         break
     end
-    lastError=downloaded and "Old/incomplete runtime returned" or tostring(candidate)
+    lastError=downloaded and "Runtime download failed release validation" or tostring(candidate)
 end
 if not source then
     warn("[HOLLOWED] Refusing outdated spectate GUI. Could not fetch auto-refresh release: "..lastError)
     return
 end
-print("[HOLLOWED] Verified color-v1 list-click-nohp-04: name-only green indicator and qualified HP fallback.")
+print("[HOLLOWED] Verified color-v1 list-click-nohp-04: exact name selection and no Health ESP.")
 
 local build = string.match(source, 'Build: ([%w%-_]+)') or "unknown"
 print("[HOLLOWED] Downloaded live main runtime build: " .. build)
