@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-purple-menu-camera-25
--- ReleaseNumber: 25
+-- Revision: playerlist-alignment-spectate-brightness-26
+-- ReleaseNumber: 26
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10178,8 +10178,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 25)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-25")
+    self._gui:SetAttribute("HOLLOWED_Release", 26)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-26")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10195,7 +10195,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-25")
+    configurationBox:AddLabel("color-v1 / JOIN-26")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10857,7 +10857,7 @@ function Window.new(manager, placeId)
         local ok,err=pcall(function()
             list.Parent=nativeHolder
             list.AnchorPoint=Vector2.new(1,0)
-            list.Position=UDim2.new(1,-right,0,math.max(145,absolute.Y))
+            list.Position=UDim2.new(1,-right,0,math.clamp(absolute.Y,65,90))
             list.Size=UDim2.fromOffset(math.max(1,size.X),math.max(1,size.Y))
             list.Visible=true
         end)
@@ -11009,6 +11009,37 @@ function Window.new(manager, placeId)
     self._menuCameraCleanup=function()
         pcall(function() RunService:UnbindFromRenderStep(menuCameraBinding) end)
     end
+    -- Spectate-only brightness; does not bring back global Fullbright.
+    -- A temporary color correction effect is enabled only while observing.
+    local spectateBrightness=0.4
+    local brightnessEffect=Instance.new("ColorCorrectionEffect")
+    brightnessEffect.Name="HOLLOWED_SpectateBrightness"
+    brightnessEffect.Brightness=spectateBrightness
+    brightnessEffect.Contrast=0.08
+    brightnessEffect.Saturation=0
+    brightnessEffect.Enabled=false
+    brightnessEffect.Parent=game:GetService("Lighting")
+    self._maid:Give(brightnessEffect)
+    playerBox:AddSlider("HOLLOWED_SpectateBrightness",{
+        Text="Spectate Brightness",
+        Default=40,Min=0,Max=100,Rounding=0,
+        Suffix="%",
+        Callback=function(level)
+            spectateBrightness=(tonumber(level) or 40)/100
+            brightnessEffect.Brightness=spectateBrightness
+            brightnessEffect.Enabled=spectateBrightness>0 and observeController
+                and observeController:GetObservedPlayer()~=nil
+        end,
+    })
+    local brightnessClock=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        brightnessClock+=dt
+        if brightnessClock<0.15 then return end
+        brightnessClock=0
+        if not brightnessEffect.Parent then return end
+        brightnessEffect.Enabled=(not self._closed) and spectateBrightness>0
+            and observeController and observeController:GetObservedPlayer()~=nil
+    end))
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
