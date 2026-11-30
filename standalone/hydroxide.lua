@@ -1542,7 +1542,6 @@ function PlayerESP:StopObserve()
     self._widePending=0
     local camera=workspace.CurrentCamera
     self._observed=nil
-    self:_refreshObservedRowHighlight()
     if not camera then return end
     local localPlayer=game:GetService("Players").LocalPlayer
     local myCharacter=localPlayer and localPlayer.Character
@@ -1583,7 +1582,6 @@ function PlayerESP:Observe(player)
     self._widePending=0
     camera.CameraType=Enum.CameraType.Custom
     camera.CameraSubject=humanoid
-    self:_refreshObservedRowHighlight()
 end
 
 function PlayerESP:TryStreamAroundObserved()
@@ -1697,116 +1695,14 @@ function PlayerESP:TryWiderStreamAroundObserved()
         end)
     end
 end
-function PlayerESP:_refreshObservedRowHighlight()
-    -- color-v1: overlay a visible green selection on the exact player list
-    -- row. Changing the row's BackgroundColor3 alone isn't reliable because
-    -- this game's custom player list draws opaque children above that surface.
-    local players=game:GetService("Players")
-    local localPlayer=players.LocalPlayer
-    local observed=self._observed
-    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
-    self._markedRows=self._markedRows or {}
-    local matched={}
-    if observed then
-        for _,root in ipairs(roots) do
-            if root then
-                local ok,descendants=pcall(function() return root:GetDescendants() end)
-                if ok then
-                    for _,row in ipairs(descendants) do
-                        if row.Name=="Row" and row:IsA("GuiObject") then
-                            local list=row.Parent
-                            while list and list~=root and list.Name~="PlayerList" do
-                                list=list.Parent
-                            end
-                            if list and list.Name=="PlayerList" then
-                                local username=row:FindFirstChild("Username",true)
-                                local matchedPlayer=nil
-                                if username and username:IsA("TextLabel") then
-                                    local value=username.Text:gsub("^@","")
-                                    matchedPlayer=players:FindFirstChild(value)
-                                end
-                                if not matchedPlayer then
-                                    local charName=row:FindFirstChild("CharacterName",true)
-                                    if charName and charName:IsA("TextLabel") then
-                                        -- Fallback only if a character name identifies one
-                                        -- and only one player, avoiding duplicate-name mistakes.
-                                        local ambiguous=false
-                                        for _,candidate in ipairs(players:GetPlayers()) do
-                                            local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
-                                            if candidate.DisplayName==charName.Text
-                                                or candidate.Name==charName.Text
-                                                or (hum and hum.DisplayName==charName.Text) then
-                                                if matchedPlayer then ambiguous=true;break end
-                                                matchedPlayer=candidate
-                                            end
-                                        end
-                                        if ambiguous then matchedPlayer=nil end
-                                    end
-                                end
-                                if matchedPlayer==observed then matched[row]=true end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    for row,previous in pairs(self._markedRows) do
-        if not matched[row] or not row.Parent then
-            if previous.overlay then pcall(function() previous.overlay:Destroy() end) end
-            if previous.labelColors then
-                for label,color in pairs(previous.labelColors) do
-                    if label.Parent then pcall(function() label.TextColor3=color end) end
-                end
-            end
-            self._markedRows[row]=nil
-        end
-    end
-    for row in pairs(matched) do
-        if not self._markedRows[row] then
-            local overlay=Instance.new("Frame")
-            overlay.Name="HOLLOWED_ObservedPlayer_color_v1"
-            overlay.Size=UDim2.fromScale(1,1)
-            overlay.Position=UDim2.fromScale(0,0)
-            overlay.BackgroundColor3=Color3.fromRGB(28,186,75)
-            overlay.BackgroundTransparency=0.56
-            overlay.BorderSizePixel=0
-            overlay.Active=false
-            overlay.Selectable=false
-            overlay.ZIndex=math.min(row.ZIndex+5,95)
-            overlay.Parent=row
-            local corner=Instance.new("UICorner")
-            corner.CornerRadius=UDim.new(0,5)
-            corner.Parent=overlay
-            local outline=Instance.new("UIStroke")
-            outline.Color=Color3.fromRGB(75,255,124)
-            outline.Thickness=2
-            outline.Parent=overlay
-            local labelColors={}
-            -- Bring readable row names above the selection overlay.
-            for _,label in ipairs(row:GetDescendants()) do
-                if label:IsA("TextLabel") and (label.Name=="CharacterName" or label.Name=="Username") then
-                    labelColors[label]=label.TextColor3
-                    label.TextColor3=Color3.fromRGB(143,255,161)
-                    label.ZIndex=math.max(label.ZIndex,overlay.ZIndex+1)
-                end
-            end
-            self._markedRows[row]={overlay=overlay,labelColors=labelColors}
-        end
-    end
-end
 function PlayerESP:_customListPlayer(point)
     local players=game:GetService("Players")
     local localPlayer=players.LocalPlayer
-    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
-    -- The supplied PlayerList module creates Frame "Row" children under
-    -- PlayerList, with TextLabels "Username" and "CharacterName".
-    -- Avoid GetGuiObjectsAtPosition: CoreGui/PlayerGui hit-testing and
-    -- top-bar input consumption can differ by executor and custom UI.
+    local guiService=game:GetService("GuiService")
     local inset=Vector2.zero
-    pcall(function() inset=game:GetService("GuiService"):GetGuiInset() end)
-    local candidates={point,point-inset,point+inset}
-    local bestPlayer,bestArea=nil,math.huge
+    pcall(function() inset=guiService:GetGuiInset() end)
+    local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
+    local bestPlayer,bestScore=nil,math.huge
     for _,root in ipairs(roots) do
         if root then
             local ok,descendants=pcall(function() return root:GetDescendants() end)
@@ -1818,44 +1714,45 @@ function PlayerESP:_customListPlayer(point)
                             list=list.Parent
                         end
                         if list and list.Name=="PlayerList" and list:IsA("GuiObject") and list.Visible then
-                            local pos,size=row.AbsolutePosition,row.AbsoluteSize
-                            if size.X>0 and size.Y>0 then
-                                local inside=false
-                                for _,p in ipairs(candidates) do
-                                    if p.X>=pos.X and p.X<=pos.X+size.X
-                                        and p.Y>=pos.Y and p.Y<=pos.Y+size.Y then
-                                        inside=true
-                                        break
+                            local username=row:FindFirstChild("Username",true)
+                            local label=row:FindFirstChild("CharacterName",true)
+                            local target=nil
+                            if username and username:IsA("TextLabel") then
+                                target=players:FindFirstChild(username.Text:gsub("^@",""))
+                            end
+                            if not target and label and label:IsA("TextLabel") then
+                                local unique=nil
+                                local ambiguous=false
+                                for _,candidate in ipairs(players:GetPlayers()) do
+                                    local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+                                    if candidate.DisplayName==label.Text or candidate.Name==label.Text
+                                        or (hum and hum.DisplayName==label.Text) then
+                                        if unique then ambiguous=true;break end
+                                        unique=candidate
                                     end
                                 end
-                                if inside then
-                                    local username=row:FindFirstChild("Username",true)
-                                    local target=nil
-                                    if username and username:IsA("TextLabel") then
-                                        local value=username.Text:gsub("^@","")
-                                        target=players:FindFirstChild(value)
-                                    end
-                                    if not target then
-                                        local charName=row:FindFirstChild("CharacterName",true)
-                                        if charName and charName:IsA("TextLabel") then
-                                            local matched=nil
-                                            for _,candidate in ipairs(players:GetPlayers()) do
-                                                local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
-                                                if candidate~=localPlayer
-                                                    and (candidate.DisplayName==charName.Text
-                                                    or candidate.Name==charName.Text
-                                                    or (hum and hum.DisplayName==charName.Text)) then
-                                                    if matched then matched=nil;break end
-                                                    matched=candidate
-                                                end
-                                            end
-                                            target=matched
-                                        end
-                                    end
-                                    local area=size.X*size.Y
-                                    if target and target:IsA("Player") and target~=localPlayer and area<bestArea then
-                                        bestPlayer,bestArea=target,area
-                                    end
+                                if not ambiguous then target=unique end
+                            end
+                            if target and target~=localPlayer then
+                                -- MouseLocation is in physical viewport coordinates.
+                                -- Use the actual ScreenGui inset mode, not three
+                                -- alternative points that can select adjacent rows.
+                                local screen=row:FindFirstAncestorOfClass("ScreenGui")
+                                local p=point
+                                if screen and not screen.IgnoreGuiInset then p=point-inset end
+                                local rect=label and label:IsA("TextLabel") and label or row
+                                local pos,size=rect.AbsolutePosition,rect.AbsoluteSize
+                                local rowPos,rowSize=row.AbsolutePosition,row.AbsoluteSize
+                                local inRow=p.X>=rowPos.X and p.X<=rowPos.X+rowSize.X
+                                    and p.Y>=rowPos.Y and p.Y<=rowPos.Y+rowSize.Y
+                                -- Use a strict vertical hit near the displayed name,
+                                -- so clicking John cannot select Tyler underneath.
+                                local cy=pos.Y+size.Y/2
+                                local verticalTolerance=math.min(12,math.max(7,size.Y*0.5))
+                                local dy=math.abs(p.Y-cy)
+                                if inRow and dy<=verticalTolerance then
+                                    local score=dy
+                                    if score<bestScore then bestPlayer,bestScore=target,score end
                                 end
                             end
                         end
@@ -1877,6 +1774,34 @@ function PlayerESP:_rightClick(processed)
     if listPlayer then
         self._lastClick="Selected "..listPlayer.Name
         self:Observe(listPlayer)
+        return
+    end
+    -- Do not fall back to another world character if the click was on the
+    -- player-list UI but its row could not be resolved precisely.
+    local inPlayerList=false
+    local mousePos=point
+    local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    for _,container in ipairs({pg,game:GetService("CoreGui")}) do
+        if container then
+            for _,obj in ipairs(container:GetDescendants()) do
+                if obj.Name=="PlayerList" and obj:IsA("GuiObject") and obj.Visible then
+                    local screen=obj:FindFirstAncestorOfClass("ScreenGui")
+                    local inset=Vector2.zero
+                    pcall(function() inset=game:GetService("GuiService"):GetGuiInset() end)
+                    local mouse=(screen and not screen.IgnoreGuiInset) and (mousePos-inset) or mousePos
+                    local pos,size=obj.AbsolutePosition,obj.AbsoluteSize
+                    if mouse.X>=pos.X and mouse.X<=pos.X+size.X
+                        and mouse.Y>=pos.Y and mouse.Y<=pos.Y+size.Y then
+                        inPlayerList=true
+                        break
+                    end
+                end
+            end
+        end
+        if inPlayerList then break end
+    end
+    if inPlayerList then
+        self._lastClick="M2 on player list; no exact player row matched"
         return
     end
     -- Do not accidentally spectate a world player when right-clicking other UI.
@@ -9931,7 +9856,6 @@ function Window.new(manager, placeId)
         if cameraClock<0.25 then return end
         cameraClock=0
         local observed=observeController and observeController:GetObservedPlayer()
-        if observeController then observeController:_refreshObservedRowHighlight() end
         if not observed then return end
         observeController:TryStreamAroundObserved()
         observeController:TryWiderStreamAroundObserved()
@@ -10378,6 +10302,16 @@ if not player then
     return
 end
 player:WaitForChild("PlayerGui")
+-- Remove any leftover green selection overlays from earlier color-v1 runs.
+for _,container in ipairs({player:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
+    if container then
+        for _,item in ipairs(container:GetDescendants()) do
+            if item.Name=="HOLLOWED_ObservedPlayer_color_v1" or item.Name=="HOLLOWED_ObservedPlayerStroke" then
+                pcall(function() item:Destroy() end)
+            end
+        end
+    end
+end
 
 -- Remove stale HOLLOWED windows before creating the new one. Some old builds
 -- gave their ScreenGui a different name, so check the title as a fallback.
