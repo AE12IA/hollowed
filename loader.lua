@@ -1,9 +1,9 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 local EXPECTED_PLACE = 77356854247251
-local MIN_RELEASE = 32
+local MIN_RELEASE = 33
 local REVISION_PREFIX = "JOIN-"
-local PIN = "8f029a2d5e96ee5ed4e4b15aef793989fea19559"
+local PIN = "68116b2d98d72b8367b866f168df36994d6de7ad"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
@@ -27,7 +27,7 @@ for _,root in ipairs(roots) do
 end
 
 local function status(text, failed)
-    warn("[HOLLOWED JOIN-32 loader] " .. tostring(text))
+    warn("[HOLLOWED JOIN-33 loader] " .. tostring(text))
     if not pg then return end
     pcall(function()
         local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
@@ -46,7 +46,7 @@ local function status(text, failed)
         label.TextWrapped = true
         label.Font = Enum.Font.Code
         label.TextSize = 14
-        label.Text = "HOLLOWED loader JOIN-32: " .. tostring(text):sub(1, 330)
+        label.Text = "HOLLOWED loader JOIN-33: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
         -- Success notices vanish quickly; errors stay briefly for diagnosis.
@@ -127,10 +127,10 @@ if game.PlaceId ~= EXPECTED_PLACE then
     status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-status("Permanent loader active: locating latest verified release (minimum JOIN-32)...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-33)...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Latest runtime fetch failed; refusing to load older than JOIN-32. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-33. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
