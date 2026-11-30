@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: backwards-joinplayer-19
--- ReleaseNumber: 19
+-- Revision: joinplayer-diagnostic-20
+-- ReleaseNumber: 20
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10169,8 +10169,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 19)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-19")
+    self._gui:SetAttribute("HOLLOWED_Release", 20)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-20")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10183,7 +10183,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-19")
+    configurationBox:AddLabel("color-v1 / JOIN-20")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10262,7 +10262,7 @@ function Window.new(manager, placeId)
             joinName=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
         end,
     })
-    local joinStatus=joinBox:AddLabel("Enter an exact username.")
+    local joinStatus=joinBox:AddLabel("Username lookup requires server-side access.")
     local joinBusy=false
     joinBox:AddButton("Join Player Server",function()
         if joinBusy or self._closed then return end
@@ -10298,8 +10298,13 @@ function Window.new(manager, placeId)
             end)
             if self._closed then joinBusy=false;return end
             if not ok or not placeId or not instanceId or instanceId=="" then
-                joinStatus:SetText("Server unavailable or not joinable")
-                self:Notify("Join Player: target may be offline, private, or in another game")
+                if not ok then
+                    joinStatus:SetText("Client lookup blocked; see notification")
+                    self:Notify("Join Player lookup failed: "..tostring(current):sub(1,180))
+                else
+                    joinStatus:SetText("Server lookup returned no public instance")
+                    self:Notify("Join Player: "..tostring(errorMsg or "No server identifier returned"):sub(1,180))
+                end
                 joinBusy=false
                 return
             end
@@ -10322,6 +10327,37 @@ function Window.new(manager, placeId)
             end
             joinBusy=false
         end)
+    end)
+    -- Client-side alternative: join a public server when its JobId is already known.
+    -- Username-to-server resolution is server-only and cannot be supplied by this GUI.
+    joinBox:AddLabel("Known public server ID (JobId):")
+    local jobInput=joinBox:AddInput("HOLLOWED_KnownServerJobId",{
+        Text="Server JobId",
+        Default="",
+        Placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        Finished=false,
+        Callback=function() end,
+    })
+    joinBox:AddButton("Join Server ID",function()
+        if self._closed then return end
+        local jobId=tostring(jobInput.Value or ""):gsub("^%s+",""):gsub("%s+$","")
+        if not jobId:match("^[%x]+%-[%x]+%-[%x]+%-[%x]+%-[%x]+$") then
+            joinStatus:SetText("Enter a valid server JobId")
+            return
+        end
+        if jobId==game.JobId then
+            joinStatus:SetText("Already in that server")
+            return
+        end
+        joinStatus:SetText("Joining server ID...")
+        queueHopReload(function(msg) self:Notify(msg) end)
+        local ok,err=pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId,jobId,game:GetService("Players").LocalPlayer)
+        end)
+        if not ok then
+            joinStatus:SetText("Server join failed")
+            self:Notify("Join Server ID: "..tostring(err):sub(1,180))
+        end
     end)
     serverBox:AddLabel("Exclude visited servers for 10 min (RAM).")
     serverBox:AddLabel("Newest/Oldest use first-seen estimates.")
