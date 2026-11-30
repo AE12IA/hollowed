@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: recharge-mp-hold-g-27
--- ReleaseNumber: 27
+-- Revision: hold-g-maintain-mana-28
+-- ReleaseNumber: 28
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10178,8 +10178,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 27)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-27")
+    self._gui:SetAttribute("HOLLOWED_Release", 28)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-28")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10195,7 +10195,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-27")
+    configurationBox:AddLabel("color-v1 / JOIN-28")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10892,13 +10892,15 @@ function Window.new(manager, placeId)
     self._nativeListCleanup=restoreNative
     task.defer(adoptNative)
 
-    -- Better Mana Charge: hold G; respond to RechargeMP pulses under character.
-    -- RechargeMP can be created as a new descendant OR change its Value.
+    -- Better Mana Charge: hold G and monitor actual replicated Mana.
+    -- When mana starts falling from full, request another Charge (server-authorized).
+    -- RechargeMP continues to act as an additional retry hint.
     local betterManaEnabled=false
     local chargeToken=0
     local chargeHolding=false
     local chargeLastSent=0
     local chargeConnections={}
+    local manaLastValue=nil
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
     local function manaRemote()
@@ -10924,7 +10926,7 @@ function Window.new(manager, placeId)
     local function sendCharge(force)
         if not activeCharge() then return end
         local now=os.clock()
-        if now-chargeLastSent<0.12 then return end
+        if now-chargeLastSent<0.25 then return end
         if not force then
             local character=Players.LocalPlayer.Character
             if character and character:FindFirstChild("Charge") then return end
@@ -10938,19 +10940,20 @@ function Window.new(manager, placeId)
         local wasHolding=chargeHolding
         chargeHolding=false
         clearChargeConnections()
+        manaLastValue=nil
         if wasHolding then manaSend("StopCharge") end
     end
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G: re-issues Charge when RechargeMP appears or changes, and stops on release.",
+        Tooltip="Hold G to maintain charging. Retries Charge if Mana drops from 100% (server permitting).",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
                 stopMana()
                 manaStatus:SetText("Better Mana Charge: off (G)")
             else
-                manaStatus:SetText("Hold G to charge (RechargeMP retry)")
+                manaStatus:SetText("Hold G to maintain mana charge")
             end
         end,
     })
@@ -11004,13 +11007,37 @@ function Window.new(manager, placeId)
                 end
             end
         end
+        -- Watch the actual mana value: when it falls below full while held,
+        -- retry the game's charge request without changing displayed/real mana.
+        local mana=character:FindFirstChild("Mana")
+        if not (mana and (mana:IsA("NumberValue") or mana:IsA("IntValue"))) then
+            manaStatus:SetText("Mana value missing; checking Charge/RechargeMP")
+        else
+            manaLastValue=tonumber(mana.Value)
+            chargeConnections[#chargeConnections+1]=mana:GetPropertyChangedSignal("Value"):Connect(function()
+                if not activeCharge() or token~=chargeToken then return end
+                local value=tonumber(mana.Value)
+                if value==nil then return end
+                local previous=manaLastValue
+                manaLastValue=value
+                if value>=100 then
+                    manaStatus:SetText("Mana full (100%) - holding G")
+                elseif previous and value<previous then
+                    manaStatus:SetText("Mana dropping ("..math.floor(value).."%) - retrying Charge")
+                    sendCharge(true)
+                end
+            end)
+        end
         manaStatus:SetText("Charging while G is held")
         sendCharge(true)
         task.spawn(function()
             while token==chargeToken and activeCharge()
                 and Players.LocalPlayer.Character==character do
+                -- Periodic fallback if the normal Charge state disappears.
+                -- Do not repeatedly fire when mana is already at 100 and
+                -- the game is preserving a valid Charge state.
                 sendCharge(false)
-                task.wait(0.18)
+                task.wait(0.25)
             end
             if token==chargeToken then
                 stopMana()
