@@ -9813,7 +9813,7 @@ local function setHopAutoExecute(enabled)
 end
 local HOLLOWED_RELOAD_SCRIPT=[[
 if not game:IsLoaded() then game.Loaded:Wait() end
-loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader.lua",true))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AE12IA/hollowed/main/loader-24.lua?hop="..tostring(os.time()),true))()
 ]]
 local function queueHopReload(notify)
     if not getHopAutoExecute() then return true end
