@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-playerlist-mana-diagnostics-31
--- ReleaseNumber: 31
+-- Revision: direct-spectate-row-input-32
+-- ReleaseNumber: 32
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 31)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-31")
+    self._gui:SetAttribute("HOLLOWED_Release", 32)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-32")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-31")
+    configurationBox:AddLabel("color-v1 / JOIN-32")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10958,11 +10958,107 @@ function Window.new(manager, placeId)
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
-    self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
+    -- Bind right-click to the ACTUAL GUI row, not cursor coordinates.
+    -- The prior hit-test could click June and spectate Niko when screen insets
+    -- or menu layout altered AbsolutePosition. GUI InputBegan solves that.
+    local spectateRowBindings={}
+    local recentSpectateClick=0
+    local function resolveSpectateRow(row)
+        local players=game:GetService("Players")
+        local username=row:FindFirstChild("Username",true)
+        if username and username:IsA("TextLabel") then
+            local raw=username.Text:gsub("^@",""):gsub("^%s+",""):gsub("%s+$","")
+            local exact=players:FindFirstChild(raw)
+            if exact then return exact end
+        end
+        local display=row:FindFirstChild("CharacterName",true)
+        if not (display and display:IsA("TextLabel")) then return nil end
+        local found,number=nil,0
+        for _,candidate in ipairs(players:GetPlayers()) do
+            local humanoid=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+            if display.Text==candidate.Name or display.Text==candidate.DisplayName
+                or (humanoid and humanoid.DisplayName==display.Text) then
+                found=candidate
+                number+=1
+            end
+        end
+        return number==1 and found or nil
+    end
+    local function bindSpectateRow(row)
+        if spectateRowBindings[row] then return end
+        local objects={row}
+        for _,name in ipairs({"CharacterName","Username"}) do
+            local label=row:FindFirstChild(name,true)
+            if label and label:IsA("GuiObject") then
+                table.insert(objects,label)
+            end
+        end
+        local binding={connections={},active={}}
+        spectateRowBindings[row]=binding
+        for _,obj in ipairs(objects) do
+            binding.active[obj]=obj.Active
+            obj.Active=true
+            binding.connections[#binding.connections+1]=obj.InputBegan:Connect(function(input)
+                if self._closed or not observeController then return end
+                if input.UserInputType~=Enum.UserInputType.MouseButton2 then return end
+                if not row.Visible or not row:IsDescendantOf(game) then return end
+                local stamp=os.clock()
+                if stamp-recentSpectateClick<0.08 then return end
+                local chosen=resolveSpectateRow(row)
+                if not chosen or chosen==Players.LocalPlayer then return end
+                recentSpectateClick=stamp
+                observeController._lastClick="Direct GUI row clicked: "..chosen.Name
+                observeController:Observe(chosen)
+            end)
+        end
+    end
+    local function clearSpectateRows()
+        for row,binding in pairs(spectateRowBindings) do
+            for _,connection in ipairs(binding.connections) do
+                pcall(function() connection:Disconnect() end)
+            end
+            for obj,original in pairs(binding.active) do
+                if obj.Parent then pcall(function() obj.Active=original end) end
+            end
+            spectateRowBindings[row]=nil
+        end
+    end
+    local rowRefresh=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        rowRefresh+=dt
+        if rowRefresh<0.4 then return end
+        rowRefresh=0
+        local live={}
+        for _,root in ipairs({Players.LocalPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}) do
+            if root then
+                for _,list in ipairs(root:GetDescendants()) do
+                    if list.Name=="PlayerList" and list:IsA("GuiObject") then
+                        for _,row in ipairs(list:GetDescendants()) do
+                            if row.Name=="Row" and row:IsA("GuiObject") then
+                                live[row]=true
+                                bindSpectateRow(row)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for row,binding in pairs(spectateRowBindings) do
+            if not live[row] then
+                for _,connection in ipairs(binding.connections) do
+                    pcall(function() connection:Disconnect() end)
+                end
+                for obj,original in pairs(binding.active) do
+                    if obj.Parent then pcall(function() obj.Active=original end) end
+                end
+                spectateRowBindings[row]=nil
+            end
+        end
+    end))
+    self._spectateRowCleanup=clearSpectateRows
+    self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input)
         if not observeController then return end
-        if input.UserInputType==Enum.UserInputType.MouseButton2 then
-            observeController:_rightClick(processed)
-        elseif input.KeyCode==Enum.KeyCode.Escape and observeController:GetObservedPlayer() then
+        if input.KeyCode==Enum.KeyCode.Escape and observeController:GetObservedPlayer() then
             observeController:StopObserve()
         end
     end))
@@ -11370,6 +11466,7 @@ function Window:Destroy()
     if self._proximityCleanup then self._proximityCleanup() end
     if self._staffColorsCleanup then self._staffColorsCleanup() end
     if self._menuCameraCleanup then self._menuCameraCleanup() end
+    if self._spectateRowCleanup then self._spectateRowCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     self._maid:Clean()
