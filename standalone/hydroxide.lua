@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hold-g-maintain-mana-28
--- ReleaseNumber: 28
+-- Revision: remove-spectate-brightness-29
+-- ReleaseNumber: 29
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10178,8 +10178,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 28)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-28")
+    self._gui:SetAttribute("HOLLOWED_Release", 29)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-29")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10195,7 +10195,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-28")
+    configurationBox:AddLabel("color-v1 / JOIN-29")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11113,37 +11113,6 @@ function Window.new(manager, placeId)
     self._menuCameraCleanup=function()
         pcall(function() RunService:UnbindFromRenderStep(menuCameraBinding) end)
     end
-    -- Spectate-only brightness; does not bring back global Fullbright.
-    -- A temporary color correction effect is enabled only while observing.
-    local spectateBrightness=0.4
-    local brightnessEffect=Instance.new("ColorCorrectionEffect")
-    brightnessEffect.Name="HOLLOWED_SpectateBrightness"
-    brightnessEffect.Brightness=spectateBrightness
-    brightnessEffect.Contrast=0.08
-    brightnessEffect.Saturation=0
-    brightnessEffect.Enabled=false
-    brightnessEffect.Parent=game:GetService("Lighting")
-    self._maid:Give(brightnessEffect)
-    playerBox:AddSlider("HOLLOWED_SpectateBrightness",{
-        Text="Spectate Brightness",
-        Default=40,Min=0,Max=100,Rounding=0,
-        Suffix="%",
-        Callback=function(level)
-            spectateBrightness=(tonumber(level) or 40)/100
-            brightnessEffect.Brightness=spectateBrightness
-            brightnessEffect.Enabled=spectateBrightness>0 and observeController
-                and observeController:GetObservedPlayer()~=nil
-        end,
-    })
-    local brightnessClock=0
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        brightnessClock+=dt
-        if brightnessClock<0.15 then return end
-        brightnessClock=0
-        if not brightnessEffect.Parent then return end
-        brightnessEffect.Enabled=(not self._closed) and spectateBrightness>0
-            and observeController and observeController:GetObservedPlayer()~=nil
-    end))
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
