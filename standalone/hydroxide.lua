@@ -1628,14 +1628,11 @@ function PlayerESP:_customListPlayer(point)
     local players=game:GetService("Players")
     local localPlayer=players.LocalPlayer
     local roots={localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"),game:GetService("CoreGui")}
-    -- The supplied PlayerList module creates Frame "Row" children under
-    -- PlayerList, with TextLabels "Username" and "CharacterName".
-    -- Avoid GetGuiObjectsAtPosition: CoreGui/PlayerGui hit-testing and
-    -- top-bar input consumption can differ by executor and custom UI.
-    local inset=Vector2.zero
-    pcall(function() inset=game:GetService("GuiService"):GetGuiInset() end)
-    local candidates={point,point-inset,point+inset}
-    local bestPlayer,bestArea=nil,math.huge
+    -- Match exactly one visible Row under the game's custom PlayerList.
+    -- Do not try point +/- GuiInset simultaneously: that could select the row
+    -- immediately ABOVE or BELOW the one that was right-clicked.
+    local matchedRow=nil
+    local matchedArea=math.huge
     for _,root in ipairs(roots) do
         if root then
             local ok,descendants=pcall(function() return root:GetDescendants() end)
@@ -1648,43 +1645,13 @@ function PlayerESP:_customListPlayer(point)
                         end
                         if list and list.Name=="PlayerList" and list:IsA("GuiObject") and list.Visible then
                             local pos,size=row.AbsolutePosition,row.AbsoluteSize
-                            if size.X>0 and size.Y>0 then
-                                local inside=false
-                                for _,p in ipairs(candidates) do
-                                    if p.X>=pos.X and p.X<=pos.X+size.X
-                                        and p.Y>=pos.Y and p.Y<=pos.Y+size.Y then
-                                        inside=true
-                                        break
-                                    end
-                                end
-                                if inside then
-                                    local username=row:FindFirstChild("Username",true)
-                                    local target=nil
-                                    if username and username:IsA("TextLabel") then
-                                        local value=username.Text:gsub("^@","")
-                                        target=players:FindFirstChild(value)
-                                    end
-                                    if not target then
-                                        local charName=row:FindFirstChild("CharacterName",true)
-                                        if charName and charName:IsA("TextLabel") then
-                                            local matched=nil
-                                            for _,candidate in ipairs(players:GetPlayers()) do
-                                                local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
-                                                if candidate~=localPlayer
-                                                    and (candidate.DisplayName==charName.Text
-                                                    or candidate.Name==charName.Text
-                                                    or (hum and hum.DisplayName==charName.Text)) then
-                                                    if matched then matched=nil;break end
-                                                    matched=candidate
-                                                end
-                                            end
-                                            target=matched
-                                        end
-                                    end
-                                    local area=size.X*size.Y
-                                    if target and target:IsA("Player") and target~=localPlayer and area<bestArea then
-                                        bestPlayer,bestArea=target,area
-                                    end
+                            local inRow=size.X>0 and size.Y>0
+                                and point.X>=pos.X and point.X<pos.X+size.X
+                                and point.Y>=pos.Y and point.Y<pos.Y+size.Y
+                            if inRow then
+                                local area=size.X*size.Y
+                                if area<matchedArea then
+                                    matchedRow,matchedArea=row,area
                                 end
                             end
                         end
@@ -1693,7 +1660,34 @@ function PlayerESP:_customListPlayer(point)
             end
         end
     end
-    return bestPlayer
+    if not matchedRow then return nil end
+    -- Hidden Username is the account identity, while CharacterName is the
+    -- game's roleplay name. Never assume row index = Players:GetPlayers index.
+    local username=matchedRow:FindFirstChild("Username",true)
+    if username and username:IsA("TextLabel") then
+        local value=username.Text:gsub("^@",""):match("^%s*(.-)%s*$")
+        local target=players:FindFirstChild(value)
+        if target and target:IsA("Player") and target~=localPlayer then
+            return target
+        end
+        -- An unmatched account name is safer than spectating a wrong player.
+        if value~="" then return nil end
+    end
+    -- Only fall back to a character name when exactly one Player matches.
+    local label=matchedRow:FindFirstChild("CharacterName",true)
+    if not label or not label:IsA("TextLabel") then return nil end
+    local found=nil
+    for _,candidate in ipairs(players:GetPlayers()) do
+        local hum=candidate.Character and candidate.Character:FindFirstChildOfClass("Humanoid")
+        if candidate~=localPlayer and (
+            candidate.DisplayName==label.Text or candidate.Name==label.Text
+            or (hum and hum.DisplayName==label.Text)
+        ) then
+            if found then return nil end
+            found=candidate
+        end
+    end
+    return found
 end
 function PlayerESP:_rightClick(processed)
     self._lastClick="M2 detected; checking list"
@@ -9695,7 +9689,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v8")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v9")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9743,10 +9737,7 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
-    playerBox:AddLabel("Names, boxes, health and highlights for other players.")
-    playerBox:AddLabel("M2 on a name in the game player list to observe.")
-    playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
-    playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
+    playerBox:AddLabel("M2: spectate player | Esc: return")
     local observeController=manager._features.PlayerESP
     playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
         Text="Wider Spectate Terrain (Experimental)",
@@ -9767,9 +9758,6 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
     })
-    playerBox:AddLabel("Extra requests around observed player; may cause lag.")
-    playerBox:AddLabel("Refresh starts on observe and stops when you return.")
-    playerBox:AddLabel("Server can still remove streamed terrain.")
     local streamStatus=playerBox:AddLabel("Terrain: Idle")
     local wideStatus=playerBox:AddLabel("Outer terrain: Off")
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
