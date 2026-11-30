@@ -1,8 +1,8 @@
 -- HOLLOWED permanent loader. Keep using the same main/loader.lua loadstring.
--- Current release: color-v1 / LIGHT-08 with lighting controls in visible World ESP panel.
+-- Current release: color-v1 / STEADY-09, without contested ambient/time overrides.
 -- No silent fallback: show a visible error instead of loading an older version.
 local PLACE_ID=77356854247251
-local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/80479206c30e0e38ed190d090f50e02a300bf7aa/standalone/hydroxide.lua"
+local MAIN="https://raw.githubusercontent.com/AE12IA/hollowed/40350965f3929dc68f933e9cf51072c612adb8a9/standalone/hydroxide.lua"
 local player=game:GetService("Players").LocalPlayer
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -85,11 +85,11 @@ if game.PlaceId~=PLACE_ID then
     message("Wrong game PlaceId: "..tostring(game.PlaceId))
     return
 end
-message("Loading color-v1 / LIGHT-08...")
+message("Loading color-v1 / STEADY-09...")
 local success,err=runVersion(MAIN)
 if success then
     clearErrors()
-    print("[HOLLOWED] Loaded color-v1 / LIGHT-08")
+    print("[HOLLOWED] Loaded color-v1 / STEADY-09")
 else
-    message("LIGHT-08 startup failed; no older build will be loaded. "..tostring(err))
+    message("STEADY-09 startup failed; no older build will be loaded. "..tostring(err))
 end
