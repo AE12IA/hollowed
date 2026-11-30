@@ -1386,10 +1386,11 @@ local PLAYER_ESP_OPTIONS = {
     Range=2000,
 }
 function PlayerESP.new()
-    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0},PlayerESP)
+    return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil},PlayerESP)
 end
 function PlayerESP:Init() end
 function PlayerESP:_remove(player)
+    if self._observed==player then self:StopObserve() end
     local data=self._tracked[player]
     if not data then return end
     if data.gui then data.gui:Destroy() end
@@ -1493,6 +1494,77 @@ function PlayerESP:_update()
         end
     end
 end
+
+function PlayerESP:GetObservedPlayer()
+    return self._observed
+end
+function PlayerESP:StopObserve()
+    local camera=workspace.CurrentCamera
+    self._observed=nil
+    if not camera then return end
+    local localPlayer=game:GetService("Players").LocalPlayer
+    local myCharacter=localPlayer and localPlayer.Character
+    local myHumanoid=myCharacter and myCharacter:FindFirstChildOfClass("Humanoid")
+    if myHumanoid then
+        camera.CameraType=Enum.CameraType.Custom
+        camera.CameraSubject=myHumanoid
+    end
+end
+function PlayerESP:Observe(player)
+    if not self._enabled or not player or player==game:GetService("Players").LocalPlayer then return end
+    if self._observed==player then
+        self:StopObserve()
+        return
+    end
+    local character=player.Character
+    local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+    local camera=workspace.CurrentCamera
+    if not camera or not humanoid or humanoid.Health<=0 then return end
+    self._observed=player
+    camera.CameraType=Enum.CameraType.Custom
+    camera.CameraSubject=humanoid
+end
+function PlayerESP:_rightClick()
+    if not self._enabled then return end
+    local UIS=game:GetService("UserInputService")
+    local camera=workspace.CurrentCamera
+    if not camera then return end
+    local point=UIS:GetMouseLocation()
+    -- Prefer the actual clicked character to avoid targeting an unrelated marker.
+    local localPlayer=game:GetService("Players").LocalPlayer
+    local mouse=localPlayer:GetMouse()
+    local target=mouse and mouse.Target
+    if target then
+        for player in pairs(self._tracked) do
+            local character=player.Character
+            if character and target:IsDescendantOf(character) then
+                self:Observe(player)
+                return
+            end
+        end
+    end
+    -- ESP text floats above the character and doesn't always have a physical hitbox.
+    -- Select a player only if the click is near their on-screen head/root marker.
+    local closest=nil
+    local best=55*55
+    for player in pairs(self._tracked) do
+        local char=player.Character
+        local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+        local head=char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+        if head and head:IsA("BasePart") and humanoid and humanoid.Health>0 then
+            local distance=(head.Position-camera.CFrame.Position).Magnitude
+            if distance<=PLAYER_ESP_OPTIONS.Range then
+                local projected,inView=camera:WorldToViewportPoint(head.Position+Vector3.new(0,1.5,0))
+                if inView and projected.Z>0 then
+                    local dx,dy=point.X-projected.X,point.Y-projected.Y
+                    local square=dx*dx+dy*dy
+                    if square<best then best=square;closest=player end
+                end
+            end
+        end
+    end
+    if closest then self:Observe(closest) end
+end
 function PlayerESP:Enable()
     if self._enabled then return end
     self._enabled=true
@@ -1504,16 +1576,39 @@ function PlayerESP:Enable()
     self._connections[#self._connections+1]=players.PlayerRemoving:Connect(function(player)
         self:_remove(player)
     end)
+    self._connections[#self._connections+1]=game:GetService("UserInputService").InputBegan:Connect(function(input,processed)
+        if processed then return end
+        if input.UserInputType==Enum.UserInputType.MouseButton2 then
+            self:_rightClick()
+        elseif input.KeyCode==Enum.KeyCode.Escape and self._observed then
+            self:StopObserve()
+        end
+    end)
+    self._connections[#self._connections+1]=players.LocalPlayer.CharacterAdded:Connect(function(character)
+        if not self._observed then return end
+        -- Keep observing on local respawn; Return button remains available.
+    end)
     self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
         if self._elapsed>=0.2 then
             self._elapsed=0
+            if self._observed then
+                local char=self._observed.Character
+                local hum=char and char:FindFirstChildOfClass("Humanoid")
+                if not hum or hum.Health<=0 then
+                    self:StopObserve()
+                elseif workspace.CurrentCamera and workspace.CurrentCamera.CameraSubject~=hum then
+                    workspace.CurrentCamera.CameraType=Enum.CameraType.Custom
+                    workspace.CurrentCamera.CameraSubject=hum
+                end
+            end
             self:_update()
         end
     end)
     self:_update()
 end
 function PlayerESP:Disable()
+    self:StopObserve()
     self._enabled=false
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
@@ -9430,7 +9525,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerESP-20261130-v1")
+    configurationBox:AddLabel("Build: PlayerObserve-20261130-v1")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9479,6 +9574,22 @@ function Window.new(manager, placeId)
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
     playerBox:AddLabel("Names, boxes, health and highlights for other players.")
+    playerBox:AddLabel("Right-click a player or their ESP label to observe.")
+    local observedStatus=playerBox:AddLabel("Observing: nobody")
+    playerBox:AddButton("Return to My Character",function()
+        local controller=manager._features.PlayerESP
+        if controller then controller:StopObserve() end
+        observedStatus:SetText("Observing: nobody")
+    end)
+    local observeClock=0
+    self._maid:Give(game:GetService("RunService").Heartbeat:Connect(function(dt)
+        observeClock+=dt
+        if observeClock<0.5 then return end
+        observeClock=0
+        local controller=manager._features.PlayerESP
+        local observed=controller and controller:GetObservedPlayer()
+        observedStatus:SetText("Observing: "..(observed and observed.DisplayName or "nobody"))
+    end))
     progressionBox:AddLabel("Previously interacted locations are hidden.")
     progressionBox:AddLabel("Auto-mark: prompt interaction (not reward verification).")
     local progressStatus=progressionBox:AddLabel("Hidden: "..WorldProgress:Count())
@@ -9964,7 +10075,7 @@ local ok, failure = xpcall(function()
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
-    progress("Ready. HOLLOWED UI: World ESP plus Player ESP and Progression / Config. Key: RightControl.")
+    progress("Ready. HOLLOWED UI: World ESP plus Player Observe and Progression / Config. Key: RightControl.")
 end, function(err)
     return tostring(err) .. "\n" .. debug.traceback()
 end)
