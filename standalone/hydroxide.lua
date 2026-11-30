@@ -1514,6 +1514,7 @@ function PlayerESP:StopObserve()
     self._wideBusy=false
     self._wideLast=0
     self._widePulse=0
+    self._wideLeases={}
     self._wideStep=0
     self._wideStatus="Off"
     self._wideStarted=0
@@ -1551,6 +1552,7 @@ function PlayerESP:Observe(player)
     self._wideBusy=false
     self._wideLast=0
     self._widePulse=0
+    self._wideLeases={}
     self._wideStep=0
     self._wideStatus=PLAYER_ESP_OPTIONS.WiderStream and "Ready" or "Off"
     self._wideStarted=0
@@ -1620,38 +1622,52 @@ function PlayerESP:TryWiderStreamAroundObserved()
         return
     end
     local now=os.clock()
-    -- Automatically repeat the terrain refresh every 1.5 seconds while ON.
+    -- Repeat the refresh pulse that re-enabling the toggle initiates.
     if now-(self._wideLast or 0)<1.5 then return end
-    if (self._widePending or 0)>=3 then
-        self._wideStatus="Waiting for streaming requests ("..self._widePending.." pending)"
-        return
-    end
     self._wideLast=now
-    self._wideStep=((self._wideStep or 0)%4)+1
     self._widePulse=(self._widePulse or 0)+1
     local pulse=self._widePulse
+    self._wideStep=((self._wideStep or 0)%4)+1
+
+    -- Streaming requests sometimes yield indefinitely despite a 1-second
+    -- timeout argument. Expire bookkeeping leases after 4 seconds so one
+    -- hung request cannot leave the automatic loop blocked forever.
+    self._wideLeases=self._wideLeases or {}
+    for id,expires in pairs(self._wideLeases) do
+        if expires<=now then self._wideLeases[id]=nil end
+    end
+    local inflight=0
+    for _ in pairs(self._wideLeases) do inflight+=1 end
+    if inflight>=4 then
+        self._wideStatus="Auto refresh #"..pulse..": waiting for "..inflight.." requests (retrying)"
+        return
+    end
+
     local radius=PLAYER_ESP_OPTIONS.WiderStreamDistance
     local offsets={
         Vector3.new(radius,0,0), Vector3.new(0,0,radius),
         Vector3.new(-radius,0,0), Vector3.new(0,0,-radius)
     }
-    -- Re-request the observed player's current area plus an outer sample.
+    -- Each refresh pulse requests both the player's current vicinity and
+    -- one surrounding point. Keep these separate from the center controller.
     local locations={root.Position,root.Position+offsets[self._wideStep]}
     local token=self._streamToken
-    self._wideStatus="Auto refresh #"..pulse.." (1.5s, outer "..self._wideStep.."/4)"
-    for _,targetPosition in ipairs(locations) do
-        if (self._widePending or 0)>=3 then break end
-        self._widePending=(self._widePending or 0)+1
+    self._wideStatus="Auto refresh #"..pulse.." (every 1.5s)"
+    for index,targetPosition in ipairs(locations) do
+        if inflight>=4 then break end
+        local leaseId=tostring(pulse)..":"..tostring(index)
+        self._wideLeases[leaseId]=now+4
+        inflight+=1
         task.spawn(function()
             local ok,err=pcall(function()
                 game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
             end)
             if token~=self._streamToken or self._observed~=observed then return end
-            self._widePending=math.max(0,(self._widePending or 1)-1)
+            if self._wideLeases then self._wideLeases[leaseId]=nil end
             if not ok then
-                self._wideStatus="Refresh #"..pulse.." failed: "..tostring(err):sub(1,65)
+                self._wideStatus="Auto refresh #"..pulse.." failed: "..tostring(err):sub(1,65)
             elseif pulse==self._widePulse then
-                self._wideStatus="Auto refresh #"..pulse.." complete (1.5s; not pinned)"
+                self._wideStatus="Auto refresh #"..pulse.." requested (not pinned)"
             end
         end)
     end
@@ -9781,7 +9797,7 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
     local observeController=manager._features.PlayerESP
     playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
-        Text="Wider Spectate Terrain (Experimental)",
+        Text="Wider Spectate Terrain (Auto 1.5s)",
         Default=false,
         Callback=function(enabled)
             PLAYER_ESP_OPTIONS.WiderStream=enabled
@@ -9789,6 +9805,7 @@ function Window.new(manager, placeId)
                 observeController._wideStatus=enabled and "Ready" or "Off"
                 observeController._wideLast=0
                 observeController._widePulse=0
+                observeController._wideLeases={}
                 observeController._wideBusy=false
                 observeController._widePending=0
                 observeController._wideStarted=0
@@ -9805,7 +9822,7 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
     })
-    playerBox:AddLabel("Wider terrain auto-refreshes every 1.5s when enabled; may cause lag.")
+    playerBox:AddLabel("Auto re-requests outer terrain every 1.5s while observing.")
 
     local wideStatus=playerBox:AddLabel("Outer terrain: Off")
     playerBox:AddLabel("Refresh starts on observe and stops when you return.")
