@@ -1385,6 +1385,7 @@ local PLAYER_ESP_OPTIONS = {
     Name=true,Box=true,Health=true,Distance=true,Chams=false,
     Range=2000,
     StreamAssist=false,
+    StreamRefreshInterval=1.5,
 }
 function PlayerESP.new()
     return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0},PlayerESP)
@@ -1554,9 +1555,9 @@ function PlayerESP:TryStreamAroundObserved()
     -- This is a soft refresh, not a way to pin server-streamed parts.
     -- The prior 15-second cooldown and 80-stud movement threshold
     -- let stationary targets' terrain stream out after a few seconds.
-    -- Retry every 2.5 seconds regardless of target movement, but
-    -- never start overlapping requests.
-    if now-self._streamLast<2.5 then return end
+    -- Retry at a configurable interval regardless of target movement, but
+    -- never start overlapping requests. The timeout is not a retention time.
+    if now-self._streamLast<PLAYER_ESP_OPTIONS.StreamRefreshInterval then return end
     self._streamLast=now
     self._streamPosition=root.Position
     self._streamBusy=true
@@ -1568,12 +1569,13 @@ function PlayerESP:TryStreamAroundObserved()
         local ok,err=pcall(function()
             -- Experimental client request. Roblox can ignore/reject requests,
             -- and only the server controls actual terrain replication.
-            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,3)
+            game:GetService("Players").LocalPlayer:RequestStreamAroundAsync(targetPosition,1)
         end)
         if token~=self._streamToken or self._observed~=observed then return end
         self._streamBusy=false
         self._streamStatus=ok and ("Refresh "..self._streamCount.." completed (not pinned)")
             or ("Request unavailable: "..tostring(err):sub(1,80))
+        if not ok then self._streamLast=os.clock()+8 end
     end)
 end
 function PlayerESP:_customListPlayer(point)
@@ -9647,7 +9649,7 @@ function Window.new(manager, placeId)
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v5")
+    configurationBox:AddLabel("Build: PlayerListObserve-20261130-v6")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9714,7 +9716,15 @@ function Window.new(manager, placeId)
             end
         end,
     })
-    playerBox:AddLabel("Requests refresh every 2.5s while observing; no overlap.")
+    playerBox:AddSlider("HOLLOWED_ObserveStreamInterval", {
+        Text="Terrain Refresh Interval",
+        Default=1.5,Min=1,Max=5,Rounding=1,
+        Suffix=" sec",
+        Callback=function(value)
+            PLAYER_ESP_OPTIONS.StreamRefreshInterval=value
+        end,
+    })
+    playerBox:AddLabel("Experimental timed refresh; only one request at a time.")
     playerBox:AddLabel("Server can still remove streamed terrain.")
     local streamStatus=playerBox:AddLabel("Terrain: Off")
     local observeController=manager._features.PlayerESP
