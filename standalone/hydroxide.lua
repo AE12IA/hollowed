@@ -1480,61 +1480,61 @@ function PlayerESP:_update()
                 end
                 local stats={}
                 if PLAYER_ESP_OPTIONS.Health then
-                    -- Player-only HP: prefer actual replicated numeric Health
-                    -- and MaxHealth on this player's character (not NPCs,
-                    -- Health Script instances, or Specs/Health configuration).
-                    local function numberStat(parent,name)
-                        local item=parent and parent:FindFirstChild(name)
+                    -- color-v1: do not present Humanoid's 100/100 as the
+                    -- experience's exact combat HP when the game uses its
+                    -- own health system. Only a paired, replicated game value
+                    -- can prove the displayed current/max totals.
+                    local function numericValue(container,key)
+                        if not container then return nil end
+                        local item=container:FindFirstChild(key)
                         if item and (item:IsA("IntValue") or item:IsA("NumberValue"))
                             and item.Value==item.Value then
                             return math.max(0,item.Value)
                         end
+                        local value=container:GetAttribute(key)
+                        if type(value)=="number" and value==value then
+                            return math.max(0,value)
+                        end
                         return nil
                     end
-                    local current,maxHP=nil,nil
-                    -- Check only the *matched player's* character model. Some
-                    -- experiences replicate player data in workspace.Characters;
-                    -- use that folder only for an exact matching character name.
-                    local models={character}
+                    local gameCurrent,gameMaximum=nil,nil
+                    local function checkPair(parent)
+                        local current=numericValue(parent,"Health")
+                        local maximum=numericValue(parent,"MaxHealth")
+                        if current~=nil and maximum~=nil and maximum>0 then
+                            return current,maximum
+                        end
+                        return nil,nil
+                    end
+                    -- Only inspect structures linked to THIS Player; do not
+                    -- borrow similarly named NPC/guard values or Specs.Health.
+                    local candidates={character,player}
                     local characterFolder=workspace:FindFirstChild("Characters")
                     local named=characterFolder and characterFolder:FindFirstChild(character.Name)
                     if named and named:IsA("Model") and named~=character then
-                        models[#models+1]=named
+                        candidates[#candidates+1]=named
                     end
-                    for _,model in ipairs(models) do
-                        local hp=numberStat(model,"Health")
-                        local maximum=numberStat(model,"MaxHealth")
-                        if hp~=nil and maximum~=nil and maximum>0 then
-                            current,maxHP=hp,maximum
-                            break
+                    for _,owner in ipairs(candidates) do
+                        local containers={owner}
+                        for _,folderName in ipairs({"Stats","Data","Values","Status","HealthStats"}) do
+                            local child=owner:FindFirstChild(folderName)
+                            if child then containers[#containers+1]=child end
                         end
-                        local statsFolder=model:FindFirstChild("Stats")
-                        hp=numberStat(statsFolder,"Health")
-                        maximum=numberStat(statsFolder,"MaxHealth")
-                        if hp~=nil and maximum~=nil and maximum>0 then
-                            current,maxHP=hp,maximum
-                            break
+                        for _,container in ipairs(containers) do
+                            gameCurrent,gameMaximum=checkPair(container)
+                            if gameCurrent~=nil then break end
                         end
+                        if gameCurrent~=nil then break end
                     end
-                    if current==nil then
-                        -- Existing fallback when no authoritative player pair
-                        -- is replicated. ExtraHP may represent a modifier; the
-                        -- server's final combat HP is not necessarily exposed.
-                        local extraHP=0
-                        local statsFolder=character:FindFirstChild("Stats")
-                        local extra=statsFolder and statsFolder:FindFirstChild("ExtraHP")
-                        if extra and (extra:IsA("IntValue") or extra:IsA("NumberValue")) then
-                            extraHP=math.max(0,extra.Value)
-                        end
-                        current=math.max(0,humanoid.Health)
-                        maxHP=math.max(0,humanoid.MaxHealth)
-                        if extraHP>0 and maxHP<=100 then
-                            current+=extraHP
-                            maxHP+=extraHP
-                        end
+                    if gameCurrent~=nil then
+                        stats[#stats+1]=string.format("HP %d/%d",
+                            math.ceil(gameCurrent),math.ceil(gameMaximum))
+                    else
+                        -- Avoid an incorrect 100/100 claim: without a
+                        -- replicated game Health/MaxHealth pair, exact
+                        -- combat HP cannot be determined client-side.
+                        stats[#stats+1]="HP ?/?"
                     end
-                    stats[#stats+1]=string.format("HP %d/%d",
-                        math.ceil(current),math.ceil(maxHP))
                 end
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
