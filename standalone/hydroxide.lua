@@ -9798,33 +9798,13 @@ function Window.new(manager, placeId)
     playerBox:AddLabel("Spectating works even when ESP markers are OFF.")
     playerBox:AddLabel("Spectated terrain auto-refresh: 1.5 seconds.")
     local observeController=manager._features.PlayerESP
-    playerBox:AddToggle("HOLLOWED_ObserveWiderTerrain", {
-        Text="Wider Spectate Terrain (Auto 1.5s)",
-        Default=true,
-        Callback=function(enabled)
-            PLAYER_ESP_OPTIONS.WiderStream=enabled
-            if observeController then
-                observeController._wideStatus=enabled and "Ready" or "Off"
-                observeController._wideLast=0
-                observeController._widePulse=0
-                observeController._wideLeases={}
-                observeController._wideBusy=false
-                observeController._widePending=0
-                observeController._wideStarted=0
-                observeController._streamBusy=false
-                observeController._streamPending=0
-                observeController._streamLast=0
-                observeController._streamToken+=1
-            end
-        end,
-    })
     playerBox:AddSlider("HOLLOWED_ObserveWiderDistance", {
         Text="Outer Terrain Distance",
         Default=180,Min=80,Max=350,Rounding=0,
         Suffix=" studs",
         Callback=function(value) PLAYER_ESP_OPTIONS.WiderStreamDistance=value end,
     })
-    playerBox:AddLabel("Auto re-requests outer terrain every 1.5s while observing.")
+    playerBox:AddLabel("Spectating automatically refreshes outer terrain every 1.5s.")
 
     local wideStatus=playerBox:AddLabel("Outer terrain: Off")
     playerBox:AddLabel("Refresh starts on observe and stops when you return.")
