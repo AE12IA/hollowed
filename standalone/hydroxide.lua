@@ -1,6 +1,6 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: list-click-nohp-04
+-- Revision: lighting-05
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9688,6 +9688,102 @@ local originalFactory = ObsidianLibrary
 local Window = {}
 Window.__index = Window
 
+-- Lighting controls are client-local, keep original values and restore
+-- them whenever an option is disabled or HOLLOWED is unloaded.
+local Lighting=game:GetService("Lighting")
+local LightingToggles={}
+LightingToggles.__index=LightingToggles
+function LightingToggles.new()
+    return setmetatable({
+        noFog=false,fullbright=false,
+        originals={},atmospheres={},elapsed=0,
+    },LightingToggles)
+end
+function LightingToggles:_remember(property)
+    if self.originals[property]==nil then
+        self.originals[property]=Lighting[property]
+    end
+end
+function LightingToggles:_set(property,value)
+    self:_remember(property)
+    Lighting[property]=value
+end
+function LightingToggles:_refresh()
+    if self.noFog then
+        self:_set("FogEnd",1000000000)
+        self:_set("FogStart",0)
+        for _,effect in ipairs(Lighting:GetChildren()) do
+            if effect:IsA("Atmosphere") then
+                if not self.atmospheres[effect] then
+                    self.atmospheres[effect]={
+                        Density=effect.Density,
+                        Haze=effect.Haze,
+                        Glare=effect.Glare,
+                    }
+                end
+                effect.Density=0
+                effect.Haze=0
+                effect.Glare=0
+            end
+        end
+    end
+    if self.fullbright then
+        self:_set("Brightness",3)
+        self:_set("Ambient",Color3.new(1,1,1))
+        self:_set("OutdoorAmbient",Color3.new(1,1,1))
+        self:_set("GlobalShadows",false)
+        self:_set("ClockTime",14)
+        self:_set("ExposureCompensation",0)
+    end
+end
+function LightingToggles:_restoreGroup(properties)
+    for _,property in ipairs(properties) do
+        if self.originals[property]~=nil then
+            pcall(function() Lighting[property]=self.originals[property] end)
+            self.originals[property]=nil
+        end
+    end
+end
+function LightingToggles:SetNoFog(value)
+    self.noFog=value==true
+    if self.noFog then
+        self:_refresh()
+    else
+        self:_restoreGroup({"FogStart","FogEnd"})
+        for atmosphere,old in pairs(self.atmospheres) do
+            if atmosphere.Parent then
+                pcall(function()
+                    atmosphere.Density=old.Density
+                    atmosphere.Haze=old.Haze
+                    atmosphere.Glare=old.Glare
+                end)
+            end
+            self.atmospheres[atmosphere]=nil
+        end
+    end
+end
+function LightingToggles:SetFullbright(value)
+    self.fullbright=value==true
+    if self.fullbright then
+        self:_refresh()
+    else
+        self:_restoreGroup({"Brightness","Ambient","OutdoorAmbient",
+            "GlobalShadows","ClockTime","ExposureCompensation"})
+    end
+end
+function LightingToggles:Step(dt)
+    self.elapsed+=dt
+    if self.elapsed<0.5 then return end
+    self.elapsed=0
+    if self.noFog or self.fullbright then
+        pcall(function() self:_refresh() end)
+    end
+end
+function LightingToggles:Cleanup()
+    self:SetNoFog(false)
+    self:SetFullbright(false)
+end
+
 local MAX_EVENTS = 100
 local REFRESH_INTERVAL = 0.20
 
@@ -9726,6 +9822,7 @@ function Window.new(manager, placeId)
         _toggles = {},
         _comparison = nil,
         _results = {},
+        _lightingControls = LightingToggles.new(),
     }, Window)
 
     -- Library is the same dependency used by HYDROXIDE, not a visual imitation.
@@ -9760,9 +9857,10 @@ function Window.new(manager, placeId)
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
+    local lightingBox = visualTab:AddLeftGroupbox("Lighting")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Build: color-v1 | Revision: list-click-nohp-04")
+    configurationBox:AddLabel("Build: color-v1 | Revision: lighting-05")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -9794,6 +9892,21 @@ function Window.new(manager, placeId)
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
+    lightingBox:AddToggle("HOLLOWED_NoFog", {
+        Text="No Fog",Default=false,
+        Callback=function(enabled)
+            if not self._closed then self._lightingControls:SetNoFog(enabled) end
+        end,
+    })
+    lightingBox:AddToggle("HOLLOWED_Fullbright", {
+        Text="Fullbright",Default=false,
+        Callback=function(enabled)
+            if not self._closed then self._lightingControls:SetFullbright(enabled) end
+        end,
+    })
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        self._lightingControls:Step(dt)
+    end))
     for _,setting in ipairs({
         {"Name","Name"},{"Box","Box"},
         {"Distance","Distance"},{"Chams","Player Highlights"},
@@ -9937,6 +10050,13 @@ function Window.new(manager, placeId)
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
             end
+        end
+        self._lightingControls:Cleanup()
+        if library.Toggles and library.Toggles.HOLLOWED_NoFog then
+            library.Toggles.HOLLOWED_NoFog:SetValue(false)
+        end
+        if library.Toggles and library.Toggles.HOLLOWED_Fullbright then
+            library.Toggles.HOLLOWED_Fullbright:SetValue(false)
         end
         self:Notify("All features disabled")
     end)
@@ -10185,6 +10305,7 @@ end
 function Window:Destroy()
     if self._closed then return end
     self._closed = true
+    self._lightingControls:Cleanup()
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
@@ -10340,7 +10461,7 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: list-click-nohp-04 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | Revision: lighting-05 | Checking place ID: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
