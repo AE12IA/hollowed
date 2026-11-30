@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: fogmesh-13
--- ReleaseNumber: 13
+-- Revision: iy-nofog-14
+-- ReleaseNumber: 14
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9715,94 +9715,46 @@ function LightingToggles:_restoreGroup(properties)
         end
     end
 end
-function LightingToggles:_applyFogObject(instance)
-    if not self.noFog or self.hiddenFog[instance]~=nil then return end
-    -- FogHandler was identified in Explorer as a SpecialMesh with asset
-    -- 2936644507. The live world also includes MainPiece/fog, whereas the
-    -- FogMesh prefab under Models/Utilities may never be rendered directly.
-    if instance:IsA("SpecialMesh") and
-        (instance.Name=="FogHandler" or string.lower(instance.Name)=="fog") then
-        local id=tostring(instance.MeshId or "")
-        if id:find("2936644507",1,true) then
-            self.hiddenFog[instance]={kind="mesh",value=instance.Scale}
-            -- Hide the *mesh*, not its parent part (which might be gameplay).
-            instance.Scale=Vector3.zero
-        end
-    elseif instance:IsA("BasePart") and instance.Name=="FogMesh" then
-        self.hiddenFog[instance]={kind="part",value=instance.LocalTransparencyModifier}
-        instance.LocalTransparencyModifier=1
-    end
-end
-function LightingToggles:_scanFogMeshes()
-    -- A few targeted native lookups only; no full-tree Lua traversal.
-    for _,name in ipairs({"FogMesh","FogHandler","fog"}) do
-        local obj=workspace:FindFirstChild(name,true)
-        if obj then pcall(function() self:_applyFogObject(obj) end) end
-    end
-    -- Some worlds expose the fog as workspace.s.MainPiece.fog.
-    local root=workspace:FindFirstChild("s")
-    local piece=root and root:FindFirstChild("MainPiece")
-    local fog=piece and piece:FindFirstChild("fog")
-    if fog then pcall(function() self:_applyFogObject(fog) end) end
+-- No Fog adapted from Infinite Yield's nofog behavior:
+-- Lighting.FogEnd = 100000, and eliminate Atmosphere render effects.
+-- Atmospheres are temporarily unparented rather than destroyed so the
+-- HOLLOWED toggle can restore the scene on disable/unload.
+function LightingToggles:_hideAtmosphere(instance)
+    if not self.noFog or not instance:IsA("Atmosphere") then return end
+    if self.atmospheres[instance] then return end
+    self.atmospheres[instance]=instance.Parent
+    instance.Parent=nil
 end
 function LightingToggles:SetNoFog(value)
     value=value==true
     if self.noFog==value then return end
     self.noFog=value
     if value then
-        self:_setOnce("FogEnd",1000000)
-        self:_setOnce("FogStart",0)
-        for _,effect in ipairs(Lighting:GetChildren()) do
+        self:_setOnce("FogEnd",100000)
+        -- Follow the exact IY scope: Lighting descendants, not workspace.
+        for _,effect in ipairs(Lighting:GetDescendants()) do
             if effect:IsA("Atmosphere") then
-                self.atmospheres[effect]={
-                    Density=effect.Density,Haze=effect.Haze,Glare=effect.Glare,
-                }
-                effect.Density=0
-                effect.Haze=0
-                effect.Glare=0
+                self:_hideAtmosphere(effect)
             end
         end
-        -- Apply newly streamed fog without repeatedly traversing the map.
-        self.fogConnection=workspace.DescendantAdded:Connect(function(instance)
-            if not self.noFog then return end
-            if instance.Name=="FogMesh" or instance.Name=="FogHandler"
-                or string.lower(instance.Name)=="fog" then
-                pcall(function() self:_applyFogObject(instance) end)
+        -- An area controller may insert a replacement Atmosphere later.
+        -- Only respond to additions; never scan on RenderStepped.
+        self.fogConnection=Lighting.DescendantAdded:Connect(function(instance)
+            if self.noFog and instance:IsA("Atmosphere") then
+                self:_hideAtmosphere(instance)
             end
         end)
-        self:_scanFogMeshes()
     else
-        self.fogScanToken=(self.fogScanToken or 0)+1
         if self.fogConnection then
             self.fogConnection:Disconnect()
             self.fogConnection=nil
         end
-        self:_restoreGroup({"FogStart","FogEnd"})
-        for atmosphere,old in pairs(self.atmospheres) do
-            if atmosphere.Parent then
-                pcall(function()
-                    atmosphere.Density=old.Density
-                    atmosphere.Haze=old.Haze
-                    atmosphere.Glare=old.Glare
-                end)
+        self:_restoreGroup({"FogEnd","FogStart"})
+        for atmosphere,parent in pairs(self.atmospheres) do
+            if atmosphere.Parent==nil and parent and parent.Parent then
+                pcall(function() atmosphere.Parent=parent end)
             end
             self.atmospheres[atmosphere]=nil
-        end
-        for object,old in pairs(self.hiddenFog) do
-            if object.Parent then
-                pcall(function()
-                    if old.kind=="part" then
-                        object.LocalTransparencyModifier=old.value
-                    elseif old.kind=="mesh" then
-                        object.Scale=old.value
-                    elseif old.kind=="effect" then
-                        object.Enabled=old.value
-                    elseif old.kind=="texture" then
-                        object.Transparency=old.value
-                    end
-                end)
-            end
-            self.hiddenFog[object]=nil
         end
     end
 end
@@ -9914,8 +9866,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 13)
-    self._gui:SetAttribute("HOLLOWED_Revision", "FOG-13")
+    self._gui:SetAttribute("HOLLOWED_Release", 14)
+    self._gui:SetAttribute("HOLLOWED_Revision", "IYFOG-14")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local configTab = main:AddTab("Config", "save")
@@ -9926,7 +9878,7 @@ function Window.new(manager, placeId)
     local lightingBox=espBox
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / FOG-13")
+    configurationBox:AddLabel("color-v1 / IYFOG-14")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
