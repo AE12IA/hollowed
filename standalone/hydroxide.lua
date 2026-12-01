@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-charge-state-47
--- ReleaseNumber: 47
+-- Revision: directional-run-multikey-48
+-- ReleaseNumber: 48
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9975,7 +9975,7 @@ end
 
 -- Directional Mana Run: adapted from the user's Backwards.ahk:
 -- double-tap within 200ms, tap W and Up, then hold W + directional arrow.
--- A / D extend the original S-only behavior for lateral movement.
+-- S / A / D each support double-tap. Other held directions never cancel an active run.
 -- This uses executor-provided synthetic input only when supported.
 local DirectionalManaRun={}
 DirectionalManaRun.__index=DirectionalManaRun
@@ -9989,9 +9989,13 @@ local manaCodes={
     [Enum.KeyCode.W]=0x57,
     [Enum.KeyCode.Up]=0x26,
     [Enum.KeyCode.Down]=0x28,
+    [Enum.KeyCode.Left]=0x25,
+    [Enum.KeyCode.Right]=0x27,
 }
 local manaDirections={
     [Enum.KeyCode.S]=Enum.KeyCode.Down,
+    [Enum.KeyCode.A]=Enum.KeyCode.Left,
+    [Enum.KeyCode.D]=Enum.KeyCode.Right,
 }
 function DirectionalManaRun:_virtual()
     if self.virtual~=nil then return self.virtual or nil end
@@ -10043,13 +10047,16 @@ function DirectionalManaRun:Stop()
     end
 end
 function DirectionalManaRun:_start(key)
+    -- If a backward/side run is in progress, an additional direction must
+    -- never replace or cancel it until its initiating key is released.
+    if self.active and self.pressed[self.active] then return end
     self:Stop()
     self.active=key
     local seq=self.sequence
     task.spawn(function()
         if not self.enabled or self.sequence~=seq or not self.pressed[key] then return end
-        -- S only: original backward combination. A and D are ignored by
-        -- this controller, so strafing cannot cancel the held backwards run.
+        -- S uses Down, A uses Left, D uses Right. While the initiating
+        -- key is held, other movement keys do not alter this controller.
         if not self:_key(Enum.KeyCode.W,true) then return end
         task.wait(0.01)
         if self.sequence~=seq then return end
@@ -10084,7 +10091,11 @@ function DirectionalManaRun:Enable()
         self.lastTap[key]=now
         if previous and now-previous<=0.20 then
             self.lastTap[key]=nil
-            self:_start(key)
+            -- Do not interrupt an existing S/A/D run when another key is
+            -- double-tapped. Backward running must survive A/D input.
+            if not (self.active and self.pressed[self.active]) then
+                self:_start(key)
+            end
         end
     end)
     self.connections[2]=input.InputEnded:Connect(function(event)
@@ -10177,8 +10188,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 47)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-47")
+    self._gui:SetAttribute("HOLLOWED_Release", 48)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-48")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10204,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-47")
+    configurationBox:AddLabel("color-v1 / JOIN-48")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
