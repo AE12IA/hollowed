@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: physical-g-release-guard-39
--- ReleaseNumber: 39
+-- Revision: bounded-synthetic-g-pulses-40
+-- ReleaseNumber: 40
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 39)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-39")
+    self._gui:SetAttribute("HOLLOWED_Release", 40)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-40")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-39")
+    configurationBox:AddLabel("color-v1 / JOIN-40")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10831,10 +10831,9 @@ function Window.new(manager, placeId)
         chargeToken+=1
         physicalGHeld=false
         clearChargeConnections()
-        if virtualGDown then
-            virtualG(false)
-            virtualGDown=false
-        end
+        -- Release even if a previous runtime lost track of its injected G.
+        virtualG(false)
+        virtualGDown=false
         expectedSyntheticGUp=0
         syntheticGUpUntil=0
         syntheticInput=false
@@ -10925,8 +10924,7 @@ function Window.new(manager, placeId)
             -- Fail closed on loss of physical G. Previously this loop kept
             -- restarting after a release because InputEnded was suppressed.
             -- We cannot use IsKeyDown during our synthetic key-up pulse.
-            if not syntheticInput and not virtualGDown
-                and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+            if not syntheticInput and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
                 stopMana()
                 manaStatus:SetText("G released - charging stopped")
                 return
@@ -10950,27 +10948,34 @@ function Window.new(manager, placeId)
                     syntheticInput=true
                     -- Release/press is a full key cycle. Ignore the synthetic
                     -- key-up as a physical release while this cycle executes.
-                    expectedSyntheticGUp=1
-                    syntheticGUpUntil=os.clock()+0.12
+                    expectedSyntheticGUp+=1
+                    syntheticGUpUntil=os.clock()+0.45
                     local released=virtualG(false)
                     virtualGDown=false
                     if released then
                         task.wait(pingDelay())
                         if activeSession(token,character) then
-                            virtualGDown=virtualG(true)
-                            manaStatus:SetText(virtualGDown
-                                and ("G restarted #"..processedCues.." (ping "..math.floor(getManaPing()).." ms)")
-                                or "RP detected - synthetic G press unavailable")
+                            local pressed=virtualG(true)
+                            virtualGDown=pressed
+                            if pressed then
+                                manaStatus:SetText("G pulse #"..processedCues.." (ping "..math.floor(getManaPing()).." ms)")
+                                -- An indefinitely held synthetic G can mask
+                                -- a real G release. Always release this pulse.
+                                task.wait(0.06)
+                                expectedSyntheticGUp+=1
+                                syntheticGUpUntil=os.clock()+0.45
+                                virtualG(false)
+                                virtualGDown=false
+                            else
+                                manaStatus:SetText("RP detected - synthetic G press unavailable")
+                            end
                         end
                     else
                         manaStatus:SetText("RP detected - synthetic G release unavailable")
                     end
                     syntheticInput=false
-                    -- Real G may have been released while syntheticInput was
-                    -- true; do not allow this worker to outlive the real key.
-                    -- A queued stop invalidates this token before any new press.
-                    if activeSession(token,character) and not virtualGDown
-                        and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                    if activeSession(token,character) and
+                        not UserInputService:IsKeyDown(Enum.KeyCode.G) then
                         stopMana()
                         manaStatus:SetText("G released - charging stopped")
                     end
@@ -10993,7 +10998,8 @@ function Window.new(manager, placeId)
         if input.KeyCode~=Enum.KeyCode.G or not physicalGHeld then return end
         -- Ignore only the ONE key-up event we just synthesized, never all
         -- key-up events for the duration of a whole charging cycle.
-        if expectedSyntheticGUp>0 and os.clock()<=syntheticGUpUntil then
+        if syntheticInput and expectedSyntheticGUp>0
+            and os.clock()<=syntheticGUpUntil then
             expectedSyntheticGUp-=1
             return
         end
