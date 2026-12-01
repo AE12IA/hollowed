@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: sustained-rp-charge-freelook-35
--- ReleaseNumber: 35
+-- Revision: hollowed-chargingmana-observations-36
+-- ReleaseNumber: 36
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 35)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-35")
+    self._gui:SetAttribute("HOLLOWED_Release", 36)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-36")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-35")
+    configurationBox:AddLabel("color-v1 / JOIN-36")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10779,28 +10779,22 @@ function Window.new(manager, placeId)
         end
     end
 
-    -- Better Mana Charge: hold G and monitor actual replicated Mana.
-    -- When mana starts falling from full, request another Charge (server-authorized).
-    -- RechargeMP continues to act as an additional retry hint.
+    -- Better Mana Charge (Hollowed 2): use the game's ChargingMana BoolValue
+    -- instead of HYDROXIDE's unrelated "Charge" instance. The actual Network
+    -- protocol has not been verified from the live Explorer, so this is a
+    -- best-effort client request; it never edits replicated mana/state values.
     local betterManaEnabled=false
     local chargeToken=0
     local chargeHolding=false
-    local chargeLastSent=0
     local chargeConnections={}
-    local manaLastValue=nil
-    local RP_SOUND_ID="5226834046"
-    local lastRpCue=0
+    local chargeLastSent=-math.huge
+    local chargeLastCue=-math.huge
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
-    local function manaRemote()
-        local char=Players.LocalPlayer.Character
-        local network=char and char:FindFirstChild("Network")
+    local RP_SOUND_ID="5226834046"
+    local function manaRemote(character)
+        local network=character and character:FindFirstChild("Network")
         return network and network:IsA("RemoteEvent") and network or nil
-    end
-    local function manaSend(command)
-        local remote=manaRemote()
-        if not remote then return false end
-        return pcall(function() remote:FireServer(command) end)
     end
     local function clearChargeConnections()
         for _,connection in ipairs(chargeConnections) do
@@ -10812,63 +10806,37 @@ function Window.new(manager, placeId)
         return chargeHolding and betterManaEnabled and not self._closed
             and UserInputService:IsKeyDown(Enum.KeyCode.G)
     end
-    local function sendCharge(force)
-        if not activeCharge() then return end
-        local now=os.clock()
-        if now-chargeLastSent<0.25 then return end
-        if not force then
-            local character=Players.LocalPlayer.Character
-            if character and character:FindFirstChild("Charge") then return end
-        end
-        if manaSend("Charge") then
-            chargeLastSent=now
-        else
-            manaStatus:SetText("Charge request failed: Network unavailable")
-        end
+    local function chargeState(character)
+        local state=character and character:FindFirstChild("ChargingMana")
+        if state and state:IsA("BoolValue") then return state end
+        return nil
     end
-    local function restartOnRpCue()
-        if not activeCharge() then return end
+    local function sendCharge(character,force)
+        if not activeCharge() or character~=Players.LocalPlayer.Character then return false end
+        local state=chargeState(character)
+        if not force and state and state.Value then return false end
         local now=os.clock()
-        -- This callback is a cue, not permission to stop charging.
-        -- Never send StopCharge here: that previously ended the held-G cycle.
-        if now-lastRpCue<0.12 then return end
-        lastRpCue=now
-        manaStatus:SetText("RP cue heard - maintaining G charge")
-        -- Keep charging across *every* new cue while the physical G key stays
-        -- held; don't treat the first cue as the end of the charging session.
-        chargeLastSent=-math.huge
-        sendCharge(true)
-        -- If the game's charge marker was torn down during the RP action,
-        -- check again after a short cooldown without requiring a new key press.
-        local currentToken=chargeToken
-        task.delay(0.13,function()
-            if currentToken==chargeToken and activeCharge() then
-                local character=Players.LocalPlayer.Character
-                if character and not character:FindFirstChild("Charge") then
-                    chargeLastSent=-math.huge
-                    sendCharge(true)
-                end
-            end
-        end)
-    end
-    local function isRpSound(sound)
-        if not sound:IsA("Sound") then return false end
-        -- Exact user-confirmed RP audio cue; do not trigger for other mana sounds.
-        local asset=tostring(sound.SoundId):match("(%d+)")
-        return asset==RP_SOUND_ID
+        if now-chargeLastSent<0.24 then return false end
+        local network=manaRemote(character)
+        if not network then return false end
+        local ok=pcall(function() network:FireServer("Charge") end)
+        if ok then chargeLastSent=now end
+        return ok
     end
     local function stopMana()
         chargeToken+=1
         local wasHolding=chargeHolding
         chargeHolding=false
         clearChargeConnections()
-        manaLastValue=nil
-        if wasHolding then manaSend("StopCharge") end
+        if wasHolding then
+            local network=manaRemote(Players.LocalPlayer.Character)
+            if network then pcall(function() network:FireServer("StopCharge") end) end
+        end
     end
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G continuously; on each RP sound (5226834046), retry Charge without stopping the held-G session.",
+        Tooltip="Hold G; monitor ChargingMana BoolValue and retry on RP sound 5226834046. Requires game-supported charge remote.",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
@@ -10880,122 +10848,120 @@ function Window.new(manager, placeId)
         end,
     })
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if self._closed or not betterManaEnabled or processed
-            or input.KeyCode~=Enum.KeyCode.G or chargeHolding then return end
+        if processed or self._closed or not betterManaEnabled or chargeHolding
+            or input.KeyCode~=Enum.KeyCode.G then return end
         local character=Players.LocalPlayer.Character
         if not character then
-            manaStatus:SetText("No character loaded")
+            manaStatus:SetText("No local character")
             return
-        end
-        if not manaRemote() then
-            manaStatus:SetText("No charge RemoteEvent; watching for RP cue to retry G")
         end
         chargeHolding=true
         chargeToken+=1
         local token=chargeToken
         chargeLastSent=-math.huge
-        lastRpCue=0
-        local watched={}
-        local function retryOnRecharge()
-            if token==chargeToken and Players.LocalPlayer.Character==character then
-                sendCharge(true)
+        chargeLastCue=-math.huge
+        local charging=chargeState(character)
+        local mana=character:FindFirstChild("Mana")
+        local lastMana=mana and mana:IsA("NumberValue") and mana.Value or nil
+        local function currentSession()
+            return token==chargeToken and activeCharge()
+                and Players.LocalPlayer.Character==character
+        end
+        local function requestRetry(reason,force)
+            if not currentSession() then return end
+            if sendCharge(character,force) then
+                manaStatus:SetText(reason.." - Charge requested")
+            elseif not manaRemote(character) then
+                manaStatus:SetText("ChargingMana found; game Network RemoteEvent not confirmed")
             end
         end
+        -- These observed values have distinct meanings: ChargingMana is a
+        -- BoolValue, Mana is a NumberValue, and RechargeMP is under Stats.
+        if charging then
+            chargeConnections[#chargeConnections+1]=charging:GetPropertyChangedSignal("Value"):Connect(function()
+                if currentSession() and not charging.Value then
+                    requestRetry("ChargingMana false",false)
+                end
+            end)
+        end
+        if mana and mana:IsA("NumberValue") then
+            chargeConnections[#chargeConnections+1]=mana:GetPropertyChangedSignal("Value"):Connect(function()
+                if not currentSession() then return end
+                local value=mana.Value
+                if lastMana and value<lastMana and (not charging or not charging.Value) then
+                    requestRetry("Mana falling",false)
+                end
+                lastMana=value
+            end)
+        end
+        local watchedRecharge={}
         local function watchRecharge(obj)
-            if obj.Name~="RechargeMP" or watched[obj] then return end
-            watched[obj]=true
-            -- A freshly added RechargeMP object is a recharge pulse.
-            retryOnRecharge()
+            if obj.Name~="RechargeMP" or watchedRecharge[obj] then return end
+            -- Existing instances are not themselves a recharge event.
+            watchedRecharge[obj]=true
             if obj:IsA("ValueBase") then
-                local previous=obj.Value
+                local lastValue=obj.Value
                 chargeConnections[#chargeConnections+1]=obj:GetPropertyChangedSignal("Value"):Connect(function()
-                    if obj.Value~=previous then
-                        previous=obj.Value
-                        retryOnRecharge()
+                    if not currentSession() then return end
+                    local value=obj.Value
+                    if value~=lastValue then
+                        lastValue=value
+                        requestRetry("RechargeMP changed",false)
                     end
                 end)
             end
         end
-        chargeConnections[#chargeConnections+1]=character.DescendantAdded:Connect(watchRecharge)
-        -- Listen to real Sound.Played events, not arbitrary mana timing.
-        -- RP may live in the character or SoundService.
-        local watchedRpSounds={}
-        local function watchSound(instance)
-            if not instance:IsA("Sound") or watchedRpSounds[instance] then return end
-            watchedRpSounds[instance]=true
-            chargeConnections[#chargeConnections+1]=instance.Played:Connect(function()
-                if token==chargeToken and activeCharge() and isRpSound(instance) then
-                    restartOnRpCue()
+        local stats=character:FindFirstChild("Stats")
+        if stats then
+            for _,obj in ipairs(stats:GetDescendants()) do watchRecharge(obj) end
+            chargeConnections[#chargeConnections+1]=stats.DescendantAdded:Connect(function(obj)
+                watchRecharge(obj)
+                if obj.Name=="RechargeMP" then requestRetry("RechargeMP added",false) end
+            end)
+        end
+        -- A cue is a repeatable retry hint, never a StopCharge instruction.
+        local watchedSounds={}
+        local function onRpSound(instance)
+            if not currentSession() then return end
+            local asset=tostring(instance.SoundId):match("(%d+)")
+            if asset~=RP_SOUND_ID then return end
+            local now=os.clock()
+            if now-chargeLastCue<0.12 then return end
+            chargeLastCue=now
+            requestRetry("RP cue",true)
+            task.delay(0.28,function()
+                if currentSession() and (not charging or not charging.Value) then
+                    requestRetry("RP follow-up",false)
                 end
             end)
         end
-        local soundService=game:GetService("SoundService")
-        -- The RP sound can be parented to the character, UI, global sounds,
-        -- or a workspace object.
-        local playerGui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        local soundRoots={character,soundService,workspace}
-        if playerGui then table.insert(soundRoots,playerGui) end
-        for _,container in ipairs(soundRoots) do
-            chargeConnections[#chargeConnections+1]=container.DescendantAdded:Connect(watchSound)
-            for _,instance in ipairs(container:GetDescendants()) do
-                watchSound(instance)
-            end
-        end
-        -- Existing RechargeMP instances are watched for changes, without
-        -- treating their mere existence as a new recharge pulse.
-        for _,obj in ipairs(character:GetDescendants()) do
-            if obj.Name=="RechargeMP" and not watched[obj] then
-                watched[obj]=true
-                if obj:IsA("ValueBase") then
-                    local previous=obj.Value
-                    chargeConnections[#chargeConnections+1]=obj:GetPropertyChangedSignal("Value"):Connect(function()
-                        if obj.Value~=previous then
-                            previous=obj.Value
-                            retryOnRecharge()
-                        end
-                    end)
-                end
-            end
-        end
-        -- Watch the actual mana value: when it falls below full while held,
-        -- retry the game's charge request without changing displayed/real mana.
-        local mana=character:FindFirstChild("Mana")
-        if not (mana and (mana:IsA("NumberValue") or mana:IsA("IntValue"))) then
-            manaStatus:SetText("Mana value missing; checking Charge/RechargeMP")
-        else
-            manaLastValue=tonumber(mana.Value)
-            chargeConnections[#chargeConnections+1]=mana:GetPropertyChangedSignal("Value"):Connect(function()
-                if not activeCharge() or token~=chargeToken then return end
-                local value=tonumber(mana.Value)
-                if value==nil then return end
-                local previous=manaLastValue
-                manaLastValue=value
-                -- Try to renew charge as the bar reaches full, not only
-                -- after a server-authorized drain has already started.
-                if value>=99.5 and (not previous or previous<99.5) then
-                    manaStatus:SetText("Mana at 100% - requesting continued charge")
-                    sendCharge(true)
-                elseif previous and value<previous then
-                    manaStatus:SetText("Mana dropping ("..math.floor(value).."%) - retrying Charge")
-                    sendCharge(true)
-                end
+        local function watchSound(obj)
+            if not obj:IsA("Sound") or watchedSounds[obj] then return end
+            watchedSounds[obj]=true
+            chargeConnections[#chargeConnections+1]=obj.Played:Connect(function()
+                onRpSound(obj)
             end)
         end
-        manaStatus:SetText("Charging while G is held")
-        sendCharge(true)
+        local soundRoots={character,game:GetService("SoundService"),workspace}
+        local gui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if gui then table.insert(soundRoots,gui) end
+        for _,root in ipairs(soundRoots) do
+            chargeConnections[#chargeConnections+1]=root.DescendantAdded:Connect(watchSound)
+            for _,obj in ipairs(root:GetDescendants()) do watchSound(obj) end
+        end
+        manaStatus:SetText(charging and "Monitoring ChargingMana while G held"
+            or "ChargingMana BoolValue missing on local character")
+        requestRetry("G held",false)
         task.spawn(function()
-            while token==chargeToken and activeCharge()
-                and Players.LocalPlayer.Character==character do
-                -- Periodic fallback if the normal Charge state disappears.
-                -- Do not repeatedly fire when mana is already at 100 and
-                -- the game is preserving a valid Charge state.
-                sendCharge(false)
-                task.wait(0.25)
+            while currentSession() do
+                -- Retry only if the observed charging state is not active.
+                requestRetry("ChargingMana inactive",false)
+                task.wait(0.3)
             end
             if token==chargeToken then
                 stopMana()
                 if betterManaEnabled and not self._closed then
-                    manaStatus:SetText("Hold G to charge (RechargeMP retry)")
+                    manaStatus:SetText("Hold G to charge")
                 end
             end
         end)
@@ -11004,7 +10970,7 @@ function Window.new(manager, placeId)
         if input.KeyCode==Enum.KeyCode.G and chargeHolding then
             stopMana()
             if betterManaEnabled and not self._closed then
-                manaStatus:SetText("Hold G to charge (RechargeMP retry)")
+                manaStatus:SetText("Hold G to charge")
             end
         end
     end))
