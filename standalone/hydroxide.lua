@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 44)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-44")
+    self._gui:SetAttribute("HOLLOWED_Release", 45)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-45")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
