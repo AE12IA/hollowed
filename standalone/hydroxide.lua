@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: directional-run-w-handoff-49
--- ReleaseNumber: 49
+-- Revision: staff-audio-custom-id-50
+-- ReleaseNumber: 50
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10221,8 +10221,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 49)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-49")
+    self._gui:SetAttribute("HOLLOWED_Release", 50)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-50")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10237,7 +10237,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-49")
+    configurationBox:AddLabel("color-v1 / JOIN-50")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10660,10 +10660,28 @@ function Window.new(manager, placeId)
     local staffNotice=staffBox:AddLabel("Group 8291158 | scanning current server")
     local staffSound=Instance.new("Sound")
     staffSound.Name="HOLLOWED_StaffAlert"
-    staffSound.SoundId="rbxassetid://1693890393"
-    staffSound.Volume=4
+    -- Roblox cannot stream the user-provided MP4/MP3 from GitHub as SoundId.
+    -- Paste the Roblox asset ID of the uploaded custom clip in the GUI.
+    -- No fallback to the old mod-detection sound is used.
+    local soundEnv=type(getgenv)=="function" and getgenv() or _G
+    local savedStaffAudio=tostring(soundEnv.HOLLOWED_StaffAudioAssetId or "")
+    local function setStaffAudioId(value)
+        local id=tostring(value or ""):match("(%d+)")
+        if not id then
+            staffSound:Stop()
+            staffSound.SoundId=""
+            soundEnv.HOLLOWED_StaffAudioAssetId=""
+            return false
+        end
+        staffSound:Stop()
+        staffSound.SoundId="rbxassetid://"..id
+        soundEnv.HOLLOWED_StaffAudioAssetId=id
+        return true
+    end
+    staffSound.Volume=2
     staffSound.Parent=game:GetService("SoundService")
     self._maid:Give(staffSound)
+    setStaffAudioId(savedStaffAudio)
     local function detectStaff(player)
         if not player or player==Players.LocalPlayer or not staffEnabled then return end
         local token=staffToken
@@ -10684,7 +10702,7 @@ function Window.new(manager, placeId)
             local notice="STAFF DETECTED: "..player.DisplayName.." (@"..player.Name..") - "..role
             warn("[HOLLOWED] "..notice)
             self:Notify(notice)
-            if staffSoundEnabled then
+            if staffSoundEnabled and staffSound.SoundId~="" then
                 pcall(function()
                     staffSound.TimePosition=0
                     staffSound:Play()
@@ -10731,6 +10749,29 @@ function Window.new(manager, placeId)
             if not staffSoundEnabled then staffSound:Stop() end
         end,
     })
+    staffBox:AddInput("HOLLOWED_StaffAudioAssetId",{
+        Text="Tester / Staff Alert Audio ID",
+        Default=savedStaffAudio,
+        Placeholder="Roblox audio asset ID",
+        Finished=true,
+        Callback=function(value)
+            if setStaffAudioId(value) then
+                staffNotice:SetText("Custom staff alert audio configured")
+            else
+                staffNotice:SetText("Upload the MP3 to Roblox, then enter its audio asset ID")
+            end
+        end,
+    })
+    staffBox:AddButton("Test Alert Audio",function()
+        if staffSound.SoundId=="" then
+            staffNotice:SetText("Upload the MP3 to Roblox and enter its audio asset ID first")
+            return
+        end
+        staffSound:Stop()
+        staffSound.TimePosition=0
+        staffSound:Play()
+    end)
+    staffBox:AddLabel("Custom audio requires a Roblox audio asset ID (not MP4 URL).")
     staffBox:AddLabel("Detects selected roles in group 8291158.")
     local bannerGui=Instance.new("ScreenGui")
     bannerGui.Name="HOLLOWED_StaffWarnings"
