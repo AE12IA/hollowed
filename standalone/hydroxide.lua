@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-chargingmana-observations-36
--- ReleaseNumber: 36
+-- Revision: rp-virtual-g-repeat-37
+-- ReleaseNumber: 37
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 36)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-36")
+    self._gui:SetAttribute("HOLLOWED_Release", 37)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-37")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-36")
+    configurationBox:AddLabel("color-v1 / JOIN-37")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10779,22 +10779,36 @@ function Window.new(manager, placeId)
         end
     end
 
-    -- Better Mana Charge (Hollowed 2): use the game's ChargingMana BoolValue
-    -- instead of HYDROXIDE's unrelated "Charge" instance. The actual Network
-    -- protocol has not been verified from the live Explorer, so this is a
-    -- best-effort client request; it never edits replicated mana/state values.
+    -- Better Mana Charge: the real G key remains the session switch.
+    -- The RP sound marks the end of one charge. Restart with a synthetic
+    -- G key-up/key-down edge (not a Charge RemoteEvent guess), every cycle.
     local betterManaEnabled=false
     local chargeToken=0
-    local chargeHolding=false
+    local physicalGHeld=false
+    local syntheticInput=false
+    local virtualGDown=false
     local chargeConnections={}
-    local chargeLastSent=-math.huge
-    local chargeLastCue=-math.huge
+    local lastRpCue=-math.huge
+    local RP_SOUND_ID="5226834046"
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
-    local RP_SOUND_ID="5226834046"
-    local function manaRemote(character)
-        local network=character and character:FindFirstChild("Network")
-        return network and network:IsA("RemoteEvent") and network or nil
+    local function virtualG(pressed)
+        -- Prefer the executor's input bridge when available; fall back to
+        -- Roblox VirtualInputManager when permitted by the client.
+        local send=pressed and keypress or keyrelease
+        if type(send)=="function" then
+            local ok=pcall(function() send(0x47) end)
+            if ok then return true end
+        end
+        local okVim,vim=pcall(function()
+            return game:GetService("VirtualInputManager")
+        end)
+        if okVim and vim then
+            return pcall(function()
+                vim:SendKeyEvent(pressed,Enum.KeyCode.G,false,game)
+            end)
+        end
+        return false
     end
     local function clearChargeConnections()
         for _,connection in ipairs(chargeConnections) do
@@ -10802,176 +10816,122 @@ function Window.new(manager, placeId)
         end
         table.clear(chargeConnections)
     end
-    local function activeCharge()
-        return chargeHolding and betterManaEnabled and not self._closed
-            and UserInputService:IsKeyDown(Enum.KeyCode.G)
-    end
-    local function chargeState(character)
-        local state=character and character:FindFirstChild("ChargingMana")
-        if state and state:IsA("BoolValue") then return state end
-        return nil
-    end
-    local function sendCharge(character,force)
-        if not activeCharge() or character~=Players.LocalPlayer.Character then return false end
-        local state=chargeState(character)
-        if not force and state and state.Value then return false end
-        local now=os.clock()
-        if now-chargeLastSent<0.24 then return false end
-        local network=manaRemote(character)
-        if not network then return false end
-        local ok=pcall(function() network:FireServer("Charge") end)
-        if ok then chargeLastSent=now end
-        return ok
-    end
     local function stopMana()
         chargeToken+=1
-        local wasHolding=chargeHolding
-        chargeHolding=false
+        physicalGHeld=false
         clearChargeConnections()
-        if wasHolding then
-            local network=manaRemote(Players.LocalPlayer.Character)
-            if network then pcall(function() network:FireServer("StopCharge") end) end
+        -- Never leave a simulated G held when the physical key is released.
+        if virtualGDown then
+            virtualG(false)
+            virtualGDown=false
         end
+        syntheticInput=false
+    end
+    local function activeSession(token,character)
+        return token==chargeToken and physicalGHeld and betterManaEnabled
+            and not self._closed and Players.LocalPlayer.Character==character
+    end
+    local function restartHoldingG(token,character)
+        if not activeSession(token,character) or syntheticInput then return end
+        syntheticInput=true
+        manaStatus:SetText("RP cue heard - releasing and re-pressing G")
+        -- A fresh key-up followed by key-down restarts the game's existing
+        -- charging input handler. No server command is guessed.
+        local released=virtualG(false)
+        virtualGDown=false
+        if not released then
+            syntheticInput=false
+            manaStatus:SetText("RP detected, but synthetic keyboard input unavailable")
+            return
+        end
+        task.delay(0.08,function()
+            if activeSession(token,character) then
+                local pressed=virtualG(true)
+                virtualGDown=pressed
+                manaStatus:SetText(pressed and "Holding G - awaiting next RP cue"
+                    or "RP detected, but synthetic G press unavailable")
+            end
+            syntheticInput=false
+        end)
     end
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G; monitor ChargingMana BoolValue and retry on RP sound 5226834046. Requires game-supported charge remote.",
-        Callback=function(value)
-            betterManaEnabled=value==true
+        Tooltip="Hold physical G; each RP cue 5226834046 triggers a new simulated G press. Repeat until G released.",
+        Callback=function(enabled)
+            betterManaEnabled=enabled==true
             if not betterManaEnabled then
                 stopMana()
                 manaStatus:SetText("Better Mana Charge: off (G)")
             else
-                manaStatus:SetText("Hold G to maintain mana charge")
+                manaStatus:SetText("Hold G; RP sound automatically re-presses G")
             end
         end,
     })
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if processed or self._closed or not betterManaEnabled or chargeHolding
-            or input.KeyCode~=Enum.KeyCode.G then return end
+        if self._closed or not betterManaEnabled or processed
+            or input.KeyCode~=Enum.KeyCode.G or physicalGHeld then return end
         local character=Players.LocalPlayer.Character
         if not character then
             manaStatus:SetText("No local character")
             return
         end
-        chargeHolding=true
+        physicalGHeld=true
         chargeToken+=1
         local token=chargeToken
-        chargeLastSent=-math.huge
-        chargeLastCue=-math.huge
-        local charging=chargeState(character)
-        local mana=character:FindFirstChild("Mana")
-        local lastMana=mana and mana:IsA("NumberValue") and mana.Value or nil
-        local function currentSession()
-            return token==chargeToken and activeCharge()
-                and Players.LocalPlayer.Character==character
-        end
-        local function requestRetry(reason,force)
-            if not currentSession() then return end
-            if sendCharge(character,force) then
-                manaStatus:SetText(reason.." - Charge requested")
-            elseif not manaRemote(character) then
-                manaStatus:SetText("ChargingMana found; game Network RemoteEvent not confirmed")
-            end
-        end
-        -- These observed values have distinct meanings: ChargingMana is a
-        -- BoolValue, Mana is a NumberValue, and RechargeMP is under Stats.
-        if charging then
-            chargeConnections[#chargeConnections+1]=charging:GetPropertyChangedSignal("Value"):Connect(function()
-                if currentSession() and not charging.Value then
-                    requestRetry("ChargingMana false",false)
-                end
-            end)
-        end
-        if mana and mana:IsA("NumberValue") then
-            chargeConnections[#chargeConnections+1]=mana:GetPropertyChangedSignal("Value"):Connect(function()
-                if not currentSession() then return end
-                local value=mana.Value
-                if lastMana and value<lastMana and (not charging or not charging.Value) then
-                    requestRetry("Mana falling",false)
-                end
-                lastMana=value
-            end)
-        end
-        local watchedRecharge={}
-        local function watchRecharge(obj)
-            if obj.Name~="RechargeMP" or watchedRecharge[obj] then return end
-            -- Existing instances are not themselves a recharge event.
-            watchedRecharge[obj]=true
-            if obj:IsA("ValueBase") then
-                local lastValue=obj.Value
-                chargeConnections[#chargeConnections+1]=obj:GetPropertyChangedSignal("Value"):Connect(function()
-                    if not currentSession() then return end
-                    local value=obj.Value
-                    if value~=lastValue then
-                        lastValue=value
-                        requestRetry("RechargeMP changed",false)
-                    end
-                end)
-            end
-        end
-        local stats=character:FindFirstChild("Stats")
-        if stats then
-            for _,obj in ipairs(stats:GetDescendants()) do watchRecharge(obj) end
-            chargeConnections[#chargeConnections+1]=stats.DescendantAdded:Connect(function(obj)
-                watchRecharge(obj)
-                if obj.Name=="RechargeMP" then requestRetry("RechargeMP added",false) end
-            end)
-        end
-        -- A cue is a repeatable retry hint, never a StopCharge instruction.
-        local watchedSounds={}
-        local function onRpSound(instance)
-            if not currentSession() then return end
-            local asset=tostring(instance.SoundId):match("(%d+)")
-            if asset~=RP_SOUND_ID then return end
-            local now=os.clock()
-            if now-chargeLastCue<0.12 then return end
-            chargeLastCue=now
-            requestRetry("RP cue",true)
-            task.delay(0.28,function()
-                if currentSession() and (not charging or not charging.Value) then
-                    requestRetry("RP follow-up",false)
-                end
-            end)
+        lastRpCue=-math.huge
+        local watched={}
+        local function onCue(sound)
+            if not activeSession(token,character) then return end
+            if tostring(sound.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
+            if os.clock()-lastRpCue<0.16 then return end
+            lastRpCue=os.clock()
+            restartHoldingG(token,character)
         end
         local function watchSound(obj)
-            if not obj:IsA("Sound") or watchedSounds[obj] then return end
-            watchedSounds[obj]=true
+            if not obj:IsA("Sound") or watched[obj] then return end
+            watched[obj]=true
             chargeConnections[#chargeConnections+1]=obj.Played:Connect(function()
-                onRpSound(obj)
+                onCue(obj)
             end)
         end
-        local soundRoots={character,game:GetService("SoundService"),workspace}
-        local gui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        if gui then table.insert(soundRoots,gui) end
-        for _,root in ipairs(soundRoots) do
+        local roots={character,workspace,game:GetService("SoundService")}
+        local playerGui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if playerGui then table.insert(roots,playerGui) end
+        for _,root in ipairs(roots) do
             chargeConnections[#chargeConnections+1]=root.DescendantAdded:Connect(watchSound)
             for _,obj in ipairs(root:GetDescendants()) do watchSound(obj) end
         end
-        manaStatus:SetText(charging and "Monitoring ChargingMana while G held"
-            or "ChargingMana BoolValue missing on local character")
-        requestRetry("G held",false)
-        task.spawn(function()
-            while currentSession() do
-                -- Retry only if the observed charging state is not active.
-                requestRetry("ChargingMana inactive",false)
-                task.wait(0.3)
-            end
-            if token==chargeToken then
+        manaStatus:SetText("Physical G held - waiting for RP cue")
+        -- Heartbeat also notices a physical key release missed during the
+        -- synthetic edge, and detects repeat playback on an already playing
+        -- Sound instance (TimePosition reset rather than a new Played event).
+        local soundPositions={}
+        chargeConnections[#chargeConnections+1]=RunService.Heartbeat:Connect(function()
+            if not activeSession(token,character) then return end
+            if not syntheticInput and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
                 stopMana()
-                if betterManaEnabled and not self._closed then
-                    manaStatus:SetText("Hold G to charge")
+                manaStatus:SetText("Hold G to charge")
+                return
+            end
+            for sound in pairs(watched) do
+                if sound.Parent and tostring(sound.SoundId):match("(%d+)")==RP_SOUND_ID then
+                    local t=sound.TimePosition
+                    local prior=soundPositions[sound]
+                    if sound.IsPlaying and prior and t+0.12<prior then
+                        onCue(sound)
+                    end
+                    soundPositions[sound]=t
                 end
             end
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G and chargeHolding then
-            stopMana()
-            if betterManaEnabled and not self._closed then
-                manaStatus:SetText("Hold G to charge")
-            end
+        if input.KeyCode~=Enum.KeyCode.G or not physicalGHeld then return end
+        if syntheticInput then return end -- Ignore our synthesized G-up edge.
+        stopMana()
+        if betterManaEnabled and not self._closed then
+            manaStatus:SetText("Hold G to charge")
         end
     end))
     self._betterManaCleanup=stopMana
