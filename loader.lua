@@ -1,7 +1,7 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 local EXPECTED_PLACE = 77356854247251
-local MIN_RELEASE = 44
+local MIN_RELEASE = 46
 local REVISION_PREFIX = "JOIN-"
 local PIN = "58191850f1a4f4cee214f78877b47f73f05a8e41"
 local Players = game:GetService("Players")
@@ -27,7 +27,7 @@ for _,root in ipairs(roots) do
 end
 
 local function status(text, failed)
-    warn("[HOLLOWED JOIN-44 loader] " .. tostring(text))
+    warn("[HOLLOWED JOIN-46 loader] " .. tostring(text))
     if not pg then return end
     pcall(function()
         local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
@@ -46,7 +46,7 @@ local function status(text, failed)
         label.TextWrapped = true
         label.Font = Enum.Font.Code
         label.TextSize = 14
-        label.Text = "HOLLOWED loader JOIN-44: " .. tostring(text):sub(1, 330)
+        label.Text = "HOLLOWED loader JOIN-46: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
         -- Success notices vanish quickly; errors stay briefly for diagnosis.
@@ -107,10 +107,17 @@ local function fetchRuntime()
             if ok and type(body)=="string" then
                 local number=tonumber(body:match("%-%- ReleaseNumber:%s*(%d+)")) or 0
                 local expected="color-v1 / JOIN-"..tostring(number)
+                local guiRelease='self._gui:SetAttribute("HOLLOWED_Release", '..tostring(number)..')'
+                local guiRevision='self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-'..tostring(number)..'")'
                 if number>=MIN_RELEASE and body:find(expected,1,true)
                     and body:find("HOLLOWED_MainWindow",1,true)
+                    and body:find(guiRelease,1,true)
+                    and body:find(guiRevision,1,true)
                     and number>bestNumber then
                     bestSource,bestNumber,bestId=body,number,i
+                elseif number>=MIN_RELEASE and
+                    (not body:find(guiRelease,1,true) or not body:find(guiRevision,1,true)) then
+                    table.insert(problems,"source "..i.." GUI attributes mismatch release "..number)
                 elseif number<MIN_RELEASE then
                     table.insert(problems,"source "..i.." returned stale release "..number)
                 elseif number>bestNumber and not body:find(expected,1,true) then
@@ -127,10 +134,10 @@ if game.PlaceId ~= EXPECTED_PLACE then
     status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-status("Permanent loader active: locating latest verified release (minimum JOIN-44)...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-46)...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Latest runtime fetch failed; refusing to load older than JOIN-44. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-46. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
@@ -159,7 +166,14 @@ if not verified then
         local label = notice and notice:FindFirstChildWhichIsA("TextLabel", true)
         startup = label and label.Text
     end
-    status("Release "..tostring(version).." did not create its matching GUI. "..tostring(startup or "Check runtime startup."), true)
+    local found={}
+    for _,window in ipairs(windows()) do
+        table.insert(found,tostring(releaseOf(window)).."/"..tostring(window:GetAttribute("HOLLOWED_Revision")))
+    end
+    status("Release "..tostring(version).." did not create its matching GUI. "
+        ..tostring(startup or "No runtime error overlay.")
+        .." Found windows: "..(#found>0 and table.concat(found,", ") or "none")
+        .."; source "..tostring(sourceId), true)
     return
 end
 -- Keep only the verified GUI. Older teleport-queued scripts can create
