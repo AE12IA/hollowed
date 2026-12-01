@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hybrid-mana-fallback-42
--- ReleaseNumber: 42
+-- Revision: delayed-rp-watchdog-43
+-- ReleaseNumber: 43
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 42)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-42")
+    self._gui:SetAttribute("HOLLOWED_Release", 43)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-43")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-42")
+    configurationBox:AddLabel("color-v1 / JOIN-43")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10845,7 +10845,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G; retry on RP cue, ChargingMana ending, or mana falling/stalling. HYDROXIDE ping timing and bounded cooldown.",
+        Tooltip="Hold G; retry on RP cue, or after 0.4s without a cue if ChargingMana ended or mana stalled. Ping-aware with a restart cooldown.",
         Callback=function(enabled)
             betterManaEnabled=enabled==true
             if not betterManaEnabled then
@@ -10885,12 +10885,16 @@ function Window.new(manager, placeId)
         local lastMana=mana and mana.Value or nil
         local sawManaRising=false
         local lastManaIncrease=os.clock()
-        local lastManaSample=os.clock()
+        local NO_CUE_GRACE=0.4
         local nextFallbackAllowed=os.clock()+0.8
         -- Never trigger a fallback before seeing real mana increase.
         local function queueFallback(reason)
             if not activeSession(token,character) or syntheticInput then return end
             local now=os.clock()
+            -- Never restart on a missing sound alone. Require a real state
+            -- interruption or a measured mana stall/drop, and wait 400ms
+            -- in case the regular RP cue arrives late.
+            if now-lastRpCue<NO_CUE_GRACE then return end
             if now<nextFallbackAllowed or now-lastQueuedAt<0.7 or queued>0 then return end
             queued=1
             lastQueuedAt=now
@@ -10947,7 +10951,13 @@ function Window.new(manager, placeId)
                     -- RP sounds remain the primary trigger; this protects
                     -- against repeated sound playback without a Played event.
                     seenCharging=false
-                    queueFallback("ChargingMana ended")
+                    local endedAt=os.clock()
+                    task.delay(NO_CUE_GRACE,function()
+                        if activeSession(token,character) and not charging.Value
+                            and lastRpCue<endedAt then
+                            queueFallback("No RP sound after charge ended")
+                        end
+                    end)
                 end
             end)
         end
@@ -10979,8 +10989,9 @@ function Window.new(manager, placeId)
                         lastManaIncrease=now
                     elseif sawManaRising and value<lastMana-0.2 then
                         queueFallback("Mana dropping")
-                    elseif sawManaRising and value<98 and now-lastManaIncrease>1.3 then
-                        queueFallback("Mana stalled")
+                    elseif sawManaRising and value<98
+                        and now-lastManaIncrease>NO_CUE_GRACE then
+                        queueFallback("No RP sound; mana stalled")
                         lastManaIncrease=now
                     end
                 end
