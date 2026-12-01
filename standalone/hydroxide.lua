@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: bounded-synthetic-g-pulses-40
--- ReleaseNumber: 40
+-- Revision: rp-low-overhead-41
+-- ReleaseNumber: 41
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 40)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-40")
+    self._gui:SetAttribute("HOLLOWED_Release", 41)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-41")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-40")
+    configurationBox:AddLabel("color-v1 / JOIN-41")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10780,7 +10780,7 @@ function Window.new(manager, placeId)
     end
 
     -- Better Mana Charge: physical G starts/stops a persistent cycle. Every
-    -- RP cue re-arms a synthetic G press. Never stop after the first cue.
+    -- RP cue re-arms a bounded synthetic G press, no frame-wide scan.
     -- HYDROXIDE timing: 0.1 + (Stats.PerformanceStats.Ping:GetValue()/900).
     local betterManaEnabled=false
     local chargeToken=0
@@ -10876,18 +10876,25 @@ function Window.new(manager, placeId)
         local processedCues=0
         local watched={}
         local soundPositions={}
+        local rpSounds={}
+        local lastSoundPoll=0
         local function queueCue(sound)
             if not activeSession(token,character) then return end
             if tostring(sound.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
             local now=os.clock()
             if now-lastRpCue<0.14 then return end
             lastRpCue=now
-            queued+=1
+            -- Bound queued events so repeated/duplicate playback cannot flood
+            -- the input bridge or stall the client.
+            queued=math.min(queued+1,2)
             manaStatus:SetText("RP cue #"..tostring(queued+processedCues).." - queued G restart")
         end
         local function watchSound(obj)
             if not obj:IsA("Sound") or watched[obj] then return end
+            -- Connect only to the exact RP asset, not every sound in the map.
+            if tostring(obj.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
             watched[obj]=true
+            rpSounds[obj]=true
             chargeConnections[#chargeConnections+1]=obj.Played:Connect(function()
                 queueCue(obj)
             end)
@@ -10897,7 +10904,12 @@ function Window.new(manager, placeId)
         if playerGui then table.insert(roots,playerGui) end
         for _,root in ipairs(roots) do
             chargeConnections[#chargeConnections+1]=root.DescendantAdded:Connect(watchSound)
-            for _,obj in ipairs(root:GetDescendants()) do watchSound(obj) end
+            -- Workspace can contain tens of thousands of dynamic instances.
+            -- Only scan the smaller relevant trees initially; new workspace
+            -- sounds are picked up by DescendantAdded.
+            if root~=workspace then
+                for _,obj in ipairs(root:GetDescendants()) do watchSound(obj) end
+            end
         end
         -- Track a replicated state transition as a backup only if a genuine
         -- ChargingMana=true was observed earlier in this same hold.
@@ -10913,7 +10925,7 @@ function Window.new(manager, placeId)
                     -- RP sounds remain the primary trigger; this protects
                     -- against repeated sound playback without a Played event.
                     seenCharging=false
-                    queued+=1
+                    queued=math.min(queued+1,2)
                     manaStatus:SetText("ChargingMana ended - queued G restart")
                 end
             end)
@@ -10929,8 +10941,17 @@ function Window.new(manager, placeId)
                 manaStatus:SetText("G released - charging stopped")
                 return
             end
-            for sound in pairs(watched) do
-                if sound.Parent and tostring(sound.SoundId):match("(%d+)")==RP_SOUND_ID then
+            -- At most seven lightweight samples/sec, and only for the RP
+            -- sound itself. The old code scanned every workspace sound each
+            -- render frame, which caused severe FPS drops.
+            local now=os.clock()
+            if now-lastSoundPoll<0.15 then return end
+            lastSoundPoll=now
+            for sound in pairs(rpSounds) do
+                if not sound.Parent then
+                    rpSounds[sound]=nil
+                    soundPositions[sound]=nil
+                else
                     local t=sound.TimePosition
                     local prior=soundPositions[sound]
                     if sound.IsPlaying and prior and t+0.12<prior then
@@ -10961,7 +10982,7 @@ function Window.new(manager, placeId)
                                 manaStatus:SetText("G pulse #"..processedCues.." (ping "..math.floor(getManaPing()).." ms)")
                                 -- An indefinitely held synthetic G can mask
                                 -- a real G release. Always release this pulse.
-                                task.wait(0.06)
+                                task.wait(0.1)
                                 expectedSyntheticGUp+=1
                                 syntheticGUpUntil=os.clock()+0.45
                                 virtualG(false)
@@ -10983,7 +11004,7 @@ function Window.new(manager, placeId)
                     -- another queued cycle, rather than a fixed 0.08 seconds.
                     task.wait(pingDelay())
                 else
-                    task.wait(0.03)
+                    task.wait(0.08)
                 end
             end
             if token==chargeToken then
