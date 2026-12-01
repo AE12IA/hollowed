@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: state-driven-mana-charge-46
--- ReleaseNumber: 46
+-- Revision: hydroxide-charge-state-47
+-- ReleaseNumber: 47
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 46)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-46")
+    self._gui:SetAttribute("HOLLOWED_Release", 47)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-47")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-46")
+    configurationBox:AddLabel("color-v1 / JOIN-47")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10779,21 +10779,19 @@ function Window.new(manager, placeId)
         end
     end
 
-    -- Better Mana Charge: physical G starts/stops a persistent cycle. Every
-    -- RP cue re-arms a bounded synthetic G press, no frame-wide scan.
-    -- HYDROXIDE timing: 0.1 + (Stats.PerformanceStats.Ping:GetValue()/900).
+    -- Better Mana Charge: HYDROXIDE's ping-adjusted missing-Charge loop,
+    -- adapted to this game's decompiled ManaLoad RemoteFunction.
+    -- No synthetic key events, periodic sound scans, or blind RP retries.
     local betterManaEnabled=false
     local chargeToken=0
     local physicalGHeld=false
-    local syntheticInput=false
-    local virtualGDown=false
-    local expectedSyntheticGUp=0
-    local syntheticGUpUntil=0
-    local chargeConnections={}
-    local lastRpCue=-math.huge
-    local RP_SOUND_ID="5226834046"
+    local requestInFlight=false
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
+    local askRemote=game:GetService("ReplicatedStorage"):WaitForChild("Functions",5)
+    askRemote=askRemote and askRemote:FindFirstChild("Ask")
+    if askRemote and not askRemote:IsA("RemoteFunction") then askRemote=nil end
+
     local function getManaPing()
         local ok,value=pcall(function()
             local performance=game:GetService("Stats"):FindFirstChild("PerformanceStats")
@@ -10803,310 +10801,126 @@ function Window.new(manager, placeId)
         return ok and math.max(0,tonumber(value) or 0) or 0
     end
     local function pingDelay()
-        return 0.1+(getManaPing()/900)
+        return 0.1+getManaPing()/900
     end
-    local function virtualG(pressed)
-        local fn=pressed and keypress or keyrelease
-        if type(fn)=="function" then
-            local ok=pcall(function() fn(0x47) end)
-            if ok then return true end
+    local function chargeRecognized(character)
+        -- Original HYDROXIDE checks for the replicated Charge instance.
+        -- This experience also exposes a ChargingMana BoolValue.
+        if character:FindFirstChild("Charge") then return true end
+        local state=character:FindFirstChild("ChargingMana")
+        return state and state:IsA("BoolValue") and state.Value==true or false
+    end
+    local function stillHolding(token,character)
+        return betterManaEnabled and physicalGHeld and not self._closed
+            and chargeToken==token and Players.LocalPlayer.Character==character
+            and UserInputService:IsKeyDown(Enum.KeyCode.G)
+    end
+    local function remoteRequest(isCharging,token,character)
+        -- Serializes start attempts; release requests are independent so they
+        -- cannot be blocked by a slow in-flight start InvokeServer.
+        if isCharging then
+            if requestInFlight then return end
+            requestInFlight=true
         end
-        local okVim,vim=pcall(function()
-            return game:GetService("VirtualInputManager")
-        end)
-        if okVim and vim then
-            return pcall(function()
-                vim:SendKeyEvent(pressed,Enum.KeyCode.G,false,game)
+        task.spawn(function()
+            local remote=askRemote
+            if not remote or not remote.Parent then
+                local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
+                remote=folder and folder:FindFirstChild("Ask")
+                if not (remote and remote:IsA("RemoteFunction")) then
+                    if isCharging then requestInFlight=false end
+                    manaStatus:SetText("ManaLoad remote unavailable")
+                    return
+                end
+                askRemote=remote
+            end
+            local ok,err=pcall(function()
+                remote:InvokeServer("ManaLoad",isCharging)
             end)
-        end
-        return false
-    end
-    local function clearChargeConnections()
-        for _,connection in ipairs(chargeConnections) do
-            pcall(function() connection:Disconnect() end)
-        end
-        table.clear(chargeConnections)
+            if isCharging then
+                requestInFlight=false
+                -- If the G key was released while an InvokeServer yielded,
+                -- reassert stop; never leave an orphaned charge request.
+                if not stillHolding(token,character) then
+                    pcall(function() remote:InvokeServer("ManaLoad",false) end)
+                end
+            end
+            if not ok and stillHolding(token,character) then
+                manaStatus:SetText("ManaLoad request failed: "..tostring(err):sub(1,80))
+            end
+        end)
     end
     local function stopMana()
+        local wasHeld=physicalGHeld
         chargeToken+=1
         physicalGHeld=false
-        clearChargeConnections()
-        -- Release even if a previous runtime lost track of its injected G.
-        virtualG(false)
-        virtualGDown=false
-        expectedSyntheticGUp=0
-        syntheticGUpUntil=0
-        syntheticInput=false
-    end
-    local function activeSession(token,character)
-        return token==chargeToken and physicalGHeld and betterManaEnabled
-            and not self._closed and Players.LocalPlayer.Character==character
+        if wasHeld then
+            remoteRequest(false,chargeToken,Players.LocalPlayer.Character)
+        end
     end
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold physical G; react to mana and charging state, using RP sound as backup. No blind periodic G retries.",
+        Tooltip="HYDROXIDE-style: when G is held, retry ManaLoad only when Charge/ChargingMana is absent; ping-adjusted.",
         Callback=function(enabled)
             betterManaEnabled=enabled==true
             if not betterManaEnabled then
                 stopMana()
                 manaStatus:SetText("Better Mana Charge: off (G)")
             else
-                manaStatus:SetText("Hold G to charge; repeat on every RP cue")
+                manaStatus:SetText("Hold G - monitor Charge / ChargingMana")
             end
         end,
     })
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if self._closed or not betterManaEnabled or processed
-            or input.KeyCode~=Enum.KeyCode.G or physicalGHeld or syntheticInput then return end
+        if processed or self._closed or not betterManaEnabled or physicalGHeld
+            or input.KeyCode~=Enum.KeyCode.G then return end
         local character=Players.LocalPlayer.Character
-        if not character then
-            manaStatus:SetText("No local character")
-            return
-        end
+        if not character then return end
         physicalGHeld=true
         chargeToken+=1
         local token=chargeToken
-        lastRpCue=-math.huge
-        expectedSyntheticGUp=0
-        syntheticGUpUntil=0
-        -- Queue events rather than drop cues while a synthetic release/press
-        -- cycle is underway. One worker services the entire physical hold.
-        local queued=0
-        local processedCues=0
-        local watched={}
-        local soundPositions={}
-        local rpSounds={}
-        local lastSoundPoll=0
-        local lastQueuedAt=-math.huge
-        local lastRestartAt=-math.huge
-        local mana=character:FindFirstChild("Mana")
-        if not (mana and mana:IsA("NumberValue")) then mana=nil end
-        local lastMana=mana and mana.Value or nil
-        local sawManaRising=false
-        local lastManaIncrease=os.clock()
-        local NO_CUE_GRACE=0.4
-        local nextFallbackAllowed=os.clock()+0.8
-        local sawFullMana=lastMana~=nil and lastMana>=100
-        local lastStateChange=os.clock()
-        -- Never trigger a fallback before seeing real mana increase.
-        local function queueFallback(reason)
-            if not activeSession(token,character) or syntheticInput then return end
-            local now=os.clock()
-            -- Never restart on a missing sound alone. Require a real state
-            -- interruption or a measured mana stall/drop, and wait 400ms
-            -- in case the regular RP cue arrives late.
-            if now-lastRpCue<NO_CUE_GRACE then return end
-            if now<nextFallbackAllowed or now-lastQueuedAt<0.7 or queued>0 then return end
-            queued=1
-            lastQueuedAt=now
-            nextFallbackAllowed=now+math.max(0.9,pingDelay()*3)
-            manaStatus:SetText(reason.." - queued G restart")
+        manaStatus:SetText("G held - starting ManaLoad")
+        if not chargeRecognized(character) then
+            remoteRequest(true,token,character)
         end
-        local function queueCue(sound)
-            if not activeSession(token,character) then return end
-            if tostring(sound.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
-            local now=os.clock()
-            if now-lastRpCue<0.14 then return end
-            lastRpCue=now
-            -- RP cue is a secondary signal; state transitions remain authoritative.
-            -- Bound queued events so repeated/duplicate playback cannot flood
-            -- the input bridge or stall the client.
-            -- A sound cue wins over the fallback; coalesce duplicates.
-            if queued>0 or now-lastRestartAt<math.max(0.35,pingDelay()*2) then return end
-            queued=1
-            lastQueuedAt=now
-            nextFallbackAllowed=now+math.max(0.9,pingDelay()*3)
-            manaStatus:SetText("RP cue #"..tostring(processedCues+1).." - queued G restart")
-        end
-        local function watchSound(obj)
-            if not obj:IsA("Sound") or watched[obj] then return end
-            -- Connect only to the exact RP asset, not every sound in the map.
-            if tostring(obj.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
-            watched[obj]=true
-            rpSounds[obj]=true
-            chargeConnections[#chargeConnections+1]=obj.Played:Connect(function()
-                queueCue(obj)
-            end)
-        end
-        local roots={character,workspace,game:GetService("SoundService")}
-        local playerGui=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        if playerGui then table.insert(roots,playerGui) end
-        for _,root in ipairs(roots) do
-            chargeConnections[#chargeConnections+1]=root.DescendantAdded:Connect(watchSound)
-            -- Workspace can contain tens of thousands of dynamic instances.
-            -- Only scan the smaller relevant trees initially; new workspace
-            -- sounds are picked up by DescendantAdded.
-            if root~=workspace then
-                for _,obj in ipairs(root:GetDescendants()) do watchSound(obj) end
-            end
-        end
-        -- Track a replicated state transition as a backup only if a genuine
-        -- ChargingMana=true was observed earlier in this same hold.
-        local charging=character:FindFirstChild("ChargingMana")
-        local seenCharging=false
-        if charging and charging:IsA("BoolValue") then
-            seenCharging=charging.Value
-            chargeConnections[#chargeConnections+1]=charging:GetPropertyChangedSignal("Value"):Connect(function()
-                if not activeSession(token,character) then return end
-                lastStateChange=os.clock()
-                if charging.Value then
-                    seenCharging=true
-                elseif seenCharging and os.clock()-lastRpCue>0.14 then
-                    -- RP sounds remain the primary trigger; this protects
-                    -- against repeated sound playback without a Played event.
-                    seenCharging=false
-                    local endedAt=os.clock()
-                    task.delay(NO_CUE_GRACE,function()
-                        if activeSession(token,character) and not charging.Value
-                            and lastRpCue<endedAt then
-                            queueFallback("No RP sound after charge ended")
-                        end
-                    end)
+        task.spawn(function()
+            -- Match original HYDROXIDE timing; check replicated charge state
+            -- rather than constantly injecting G or listening for RP sounds.
+            task.wait(pingDelay())
+            local lastStart=os.clock()
+            while stillHolding(token,character) do
+                local charging=chargeRecognized(character)
+                if charging then
+                    manaStatus:SetText("Charging active - hold G")
+                elseif not requestInFlight and os.clock()-lastStart>=math.max(0.35,pingDelay()) then
+                    remoteRequest(true,token,character)
+                    lastStart=os.clock()
+                    manaStatus:SetText("Charge missing - requested restart")
                 end
-            end)
-        end
-        manaStatus:SetText("Holding physical G - monitoring RP / ping")
-        chargeConnections[#chargeConnections+1]=RunService.Heartbeat:Connect(function()
-            if not activeSession(token,character) then return end
-            -- Fail closed on loss of physical G. Previously this loop kept
-            -- restarting after a release because InputEnded was suppressed.
-            -- We cannot use IsKeyDown during our synthetic key-up pulse.
-            if not syntheticInput and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                task.wait(math.max(0.12,pingDelay()))
+            end
+            if physicalGHeld and token==chargeToken then
                 stopMana()
                 manaStatus:SetText("G released - charging stopped")
-                return
-            end
-            -- At most seven lightweight samples/sec, and only for the RP
-            -- sound itself. The old code scanned every workspace sound each
-            -- render frame, which caused severe FPS drops.
-            local now=os.clock()
-            if now-lastSoundPoll<0.15 then return end
-            lastSoundPoll=now
-            -- No unconditional timed G retrigger: only restart after
-            -- measured mana changes or a replicated charging interruption.
-            -- The sampled value is a safety backup to Changed events.
-            if mana and mana.Parent then
-                local value=mana.Value
-                if lastMana~=nil then
-                    if value>=100 then
-                        sawFullMana=true
-                    elseif value>lastMana+0.05 then
-                        sawManaRising=true
-                        lastManaIncrease=now
-                    elseif value<lastMana-0.2 and (sawManaRising or sawFullMana) then
-                        lastManaIncrease=now
-                        -- After MP creation mana may drop; only retry when
-                        -- the game has actually stopped charging.
-                        if not charging or not charging.Value then
-                            queueFallback("Mana fell after charge")
-                        end
-                        sawFullMana=false
-                    elseif sawManaRising and value<98
-                        and now-lastManaIncrease>0.8
-                        and (not charging or not charging.Value) then
-                        queueFallback("Mana stalled and charging stopped")
-                        lastManaIncrease=now
-                    end
-                end
-                lastMana=value
-            end
-            for sound in pairs(rpSounds) do
-                if not sound.Parent then
-                    rpSounds[sound]=nil
-                    soundPositions[sound]=nil
-                else
-                    local t=sound.TimePosition
-                    local prior=soundPositions[sound]
-                    if sound.IsPlaying and prior and t+0.12<prior then
-                        queueCue(sound)
-                    end
-                    soundPositions[sound]=t
-                end
-            end
-        end)
-        task.spawn(function()
-            while activeSession(token,character) do
-                if queued>0 then
-                    queued-=1
-                    processedCues+=1
-                    lastRestartAt=os.clock()
-                    -- Prevent charging-state notifications and mana changes
-                    -- caused by this restart from creating another restart.
-                    nextFallbackAllowed=lastRestartAt+math.max(0.9,pingDelay()*3)
-                    lastManaIncrease=lastRestartAt
-                    syntheticInput=true
-                    -- Release/press is a full key cycle. Ignore the synthetic
-                    -- key-up as a physical release while this cycle executes.
-                    expectedSyntheticGUp+=1
-                    syntheticGUpUntil=os.clock()+0.45
-                    local released=virtualG(false)
-                    virtualGDown=false
-                    if released then
-                        task.wait(pingDelay())
-                        if activeSession(token,character) then
-                            local pressed=virtualG(true)
-                            virtualGDown=pressed
-                            if pressed then
-                                manaStatus:SetText("G pulse #"..processedCues.." (ping "..math.floor(getManaPing()).." ms)")
-                                -- An indefinitely held synthetic G can mask
-                                -- a real G release. Always release this pulse.
-                                task.wait(0.1)
-                                expectedSyntheticGUp+=1
-                                syntheticGUpUntil=os.clock()+0.45
-                                virtualG(false)
-                                virtualGDown=false
-                            else
-                                manaStatus:SetText("RP detected - synthetic G press unavailable")
-                            end
-                        end
-                    else
-                        manaStatus:SetText("RP detected - synthetic G release unavailable")
-                    end
-                    syntheticInput=false
-                    if activeSession(token,character) and
-                        not UserInputService:IsKeyDown(Enum.KeyCode.G) then
-                        stopMana()
-                        manaStatus:SetText("G released - charging stopped")
-                    end
-                    -- Match HYDROXIDE's ping-adjusted settle time before
-                    -- another queued cycle, rather than a fixed 0.08 seconds.
-                    task.wait(pingDelay())
-                else
-                    task.wait(0.08)
-                end
-            end
-            if token==chargeToken then
-                stopMana()
-                if betterManaEnabled and not self._closed then
-                    manaStatus:SetText("Hold G to charge")
-                end
             end
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
         if input.KeyCode~=Enum.KeyCode.G or not physicalGHeld then return end
-        -- Ignore only the ONE key-up event we just synthesized, never all
-        -- key-up events for the duration of a whole charging cycle.
-        if syntheticInput and expectedSyntheticGUp>0
-            and os.clock()<=syntheticGUpUntil then
-            expectedSyntheticGUp-=1
-            return
-        end
         stopMana()
         if betterManaEnabled and not self._closed then
             manaStatus:SetText("G released - charging stopped")
         end
     end))
-    -- Losing focus must never leave a synthetic G press held.
     self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
-        if physicalGHeld or virtualGDown then
+        if physicalGHeld then
             stopMana()
             manaStatus:SetText("Window unfocused - charging stopped")
         end
     end))
     self._maid:Give(Players.LocalPlayer.CharacterRemoving:Connect(function()
-        if physicalGHeld or virtualGDown then stopMana() end
+        if physicalGHeld then stopMana() end
     end))
     self._betterManaCleanup=stopMana
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
