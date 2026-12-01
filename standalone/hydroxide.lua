@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: directional-run-multikey-48
--- ReleaseNumber: 48
+-- Revision: directional-run-w-handoff-49
+-- ReleaseNumber: 49
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9983,6 +9983,7 @@ function DirectionalManaRun.new(notify)
     return setmetatable({
         enabled=false,active=nil,pressed={},lastTap={},sequence=0,
         connections={},held={},notify=notify,
+        wPhysical=false,syntheticSending=false,
     },DirectionalManaRun)
 end
 local manaCodes={
@@ -10006,20 +10007,24 @@ function DirectionalManaRun:_virtual()
     return self.virtual or nil
 end
 function DirectionalManaRun:_send(key,isDown)
+    -- Avoid mistaking our synthetic W events for the player's W key.
+    self.syntheticSending=true
+    local okSend=false
     local vim=self:_virtual()
     if vim then
-        local ok=pcall(function()
+        okSend=pcall(function()
             vim:SendKeyEvent(isDown,key,false,game)
         end)
-        if ok then return true end
     end
-    local env=type(getgenv)=="function" and getgenv() or _G
-    local fn=isDown and (env.keypress or keypress) or (env.keyrelease or keyrelease)
-    if type(fn)=="function" then
-        local ok=pcall(fn,manaCodes[key])
-        if ok then return true end
+    if not okSend then
+        local env=type(getgenv)=="function" and getgenv() or _G
+        local fn=isDown and (env.keypress or keypress) or (env.keyrelease or keyrelease)
+        if type(fn)=="function" then
+            okSend=pcall(fn,manaCodes[key])
+        end
     end
-    return false
+    self.syntheticSending=false
+    return okSend
 end
 function DirectionalManaRun:CanSend()
     -- Service visibility is not proof of permission, so the first simulated
@@ -10041,6 +10046,7 @@ end
 function DirectionalManaRun:Stop()
     self.sequence+=1
     self.active=nil
+    self.wPhysical=false
     for key in pairs(self.held) do
         self:_send(key,false)
         self.held[key]=nil
@@ -10081,8 +10087,24 @@ function DirectionalManaRun:Enable()
     self.enabled=true
     local input=game:GetService("UserInputService")
     self.connections[1]=input.InputBegan:Connect(function(event,processed)
-        if processed or not self.enabled then return end
+        if processed or not self.enabled or self.syntheticSending then return end
         local key=event.KeyCode
+        if key==Enum.KeyCode.W and self.active
+            and (self.active==Enum.KeyCode.A or self.active==Enum.KeyCode.D) then
+            -- The directional sequence already holds a synthetic W.
+            -- A physical W-down would otherwise be ignored as a duplicate.
+            -- Replay a fresh W-down without touching the active side arrow.
+            if not self.wPhysical then
+                self.wPhysical=true
+                if self.held[Enum.KeyCode.W] then
+                    self:_key(Enum.KeyCode.W,false)
+                    if self.active and self.wPhysical then
+                        self:_key(Enum.KeyCode.W,true)
+                    end
+                end
+            end
+            return
+        end
         if not manaDirections[key] then return end
         if self.pressed[key] then return end
         self.pressed[key]=true
@@ -10099,7 +10121,18 @@ function DirectionalManaRun:Enable()
         end
     end)
     self.connections[2]=input.InputEnded:Connect(function(event)
+        if self.syntheticSending then return end
         local key=event.KeyCode
+        if key==Enum.KeyCode.W and self.wPhysical then
+            self.wPhysical=false
+            -- Release the W press associated with the physical hold, then
+            -- restore the directional run's synthetic W without stopping it.
+            if self.active and self.pressed[self.active] then
+                self:_key(Enum.KeyCode.W,false)
+                self:_key(Enum.KeyCode.W,true)
+            end
+            return
+        end
         if not manaDirections[key] then return end
         self.pressed[key]=nil
         if self.active==key then self:Stop() end
@@ -10188,8 +10221,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 48)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-48")
+    self._gui:SetAttribute("HOLLOWED_Release", 49)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-49")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10204,7 +10237,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-48")
+    configurationBox:AddLabel("color-v1 / JOIN-49")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
