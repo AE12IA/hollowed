@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: ping-adjusted-rp-cycle-38
--- ReleaseNumber: 38
+-- Revision: physical-g-release-guard-39
+-- ReleaseNumber: 39
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 38)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-38")
+    self._gui:SetAttribute("HOLLOWED_Release", 39)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-39")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-38")
+    configurationBox:AddLabel("color-v1 / JOIN-39")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10787,6 +10787,8 @@ function Window.new(manager, placeId)
     local physicalGHeld=false
     local syntheticInput=false
     local virtualGDown=false
+    local expectedSyntheticGUp=0
+    local syntheticGUpUntil=0
     local chargeConnections={}
     local lastRpCue=-math.huge
     local RP_SOUND_ID="5226834046"
@@ -10833,6 +10835,8 @@ function Window.new(manager, placeId)
             virtualG(false)
             virtualGDown=false
         end
+        expectedSyntheticGUp=0
+        syntheticGUpUntil=0
         syntheticInput=false
     end
     local function activeSession(token,character)
@@ -10865,6 +10869,8 @@ function Window.new(manager, placeId)
         chargeToken+=1
         local token=chargeToken
         lastRpCue=-math.huge
+        expectedSyntheticGUp=0
+        syntheticGUpUntil=0
         -- Queue events rather than drop cues while a synthetic release/press
         -- cycle is underway. One worker services the entire physical hold.
         local queued=0
@@ -10916,6 +10922,15 @@ function Window.new(manager, placeId)
         manaStatus:SetText("Holding physical G - monitoring RP / ping")
         chargeConnections[#chargeConnections+1]=RunService.Heartbeat:Connect(function()
             if not activeSession(token,character) then return end
+            -- Fail closed on loss of physical G. Previously this loop kept
+            -- restarting after a release because InputEnded was suppressed.
+            -- We cannot use IsKeyDown during our synthetic key-up pulse.
+            if not syntheticInput and not virtualGDown
+                and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                stopMana()
+                manaStatus:SetText("G released - charging stopped")
+                return
+            end
             for sound in pairs(watched) do
                 if sound.Parent and tostring(sound.SoundId):match("(%d+)")==RP_SOUND_ID then
                     local t=sound.TimePosition
@@ -10935,6 +10950,8 @@ function Window.new(manager, placeId)
                     syntheticInput=true
                     -- Release/press is a full key cycle. Ignore the synthetic
                     -- key-up as a physical release while this cycle executes.
+                    expectedSyntheticGUp=1
+                    syntheticGUpUntil=os.clock()+0.12
                     local released=virtualG(false)
                     virtualGDown=false
                     if released then
@@ -10949,6 +10966,14 @@ function Window.new(manager, placeId)
                         manaStatus:SetText("RP detected - synthetic G release unavailable")
                     end
                     syntheticInput=false
+                    -- Real G may have been released while syntheticInput was
+                    -- true; do not allow this worker to outlive the real key.
+                    -- A queued stop invalidates this token before any new press.
+                    if activeSession(token,character) and not virtualGDown
+                        and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                        stopMana()
+                        manaStatus:SetText("G released - charging stopped")
+                    end
                     -- Match HYDROXIDE's ping-adjusted settle time before
                     -- another queued cycle, rather than a fixed 0.08 seconds.
                     task.wait(pingDelay())
@@ -10966,11 +10991,26 @@ function Window.new(manager, placeId)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
         if input.KeyCode~=Enum.KeyCode.G or not physicalGHeld then return end
-        if syntheticInput then return end
+        -- Ignore only the ONE key-up event we just synthesized, never all
+        -- key-up events for the duration of a whole charging cycle.
+        if expectedSyntheticGUp>0 and os.clock()<=syntheticGUpUntil then
+            expectedSyntheticGUp-=1
+            return
+        end
         stopMana()
         if betterManaEnabled and not self._closed then
-            manaStatus:SetText("Hold G to charge")
+            manaStatus:SetText("G released - charging stopped")
         end
+    end))
+    -- Losing focus must never leave a synthetic G press held.
+    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
+        if physicalGHeld or virtualGDown then
+            stopMana()
+            manaStatus:SetText("Window unfocused - charging stopped")
+        end
+    end))
+    self._maid:Give(Players.LocalPlayer.CharacterRemoving:Connect(function()
+        if physicalGHeld or virtualGDown then stopMana() end
     end))
     self._betterManaCleanup=stopMana
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
