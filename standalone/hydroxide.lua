@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: fixed-rp-cue-34
--- ReleaseNumber: 34
+-- Revision: sustained-rp-charge-freelook-35
+-- ReleaseNumber: 35
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 34)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-34")
+    self._gui:SetAttribute("HOLLOWED_Release", 35)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-35")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-34")
+    configurationBox:AddLabel("color-v1 / JOIN-35")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10789,7 +10789,6 @@ function Window.new(manager, placeId)
     local chargeConnections={}
     local manaLastValue=nil
     local RP_SOUND_ID="5226834046"
-    local suppressSyntheticKey=false
     local lastRpCue=0
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
     local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
@@ -10828,42 +10827,29 @@ function Window.new(manager, placeId)
         end
     end
     local function restartOnRpCue()
-        if not activeCharge() or suppressSyntheticKey then return end
+        if not activeCharge() then return end
         local now=os.clock()
-        if now-lastRpCue<0.35 then return end
+        -- This callback is a cue, not permission to stop charging.
+        -- Never send StopCharge here: that previously ended the held-G cycle.
+        if now-lastRpCue<0.12 then return end
         lastRpCue=now
-        manaStatus:SetText("RP sound detected - restarting G charge")
-        -- Use the game's Charge/StopCharge pathway when available.
-        if manaRemote() then
-            manaSend("StopCharge")
-            task.delay(0.06,function()
-                if activeCharge() then
+        manaStatus:SetText("RP cue heard - maintaining G charge")
+        -- Keep charging across *every* new cue while the physical G key stays
+        -- held; don't treat the first cue as the end of the charging session.
+        chargeLastSent=-math.huge
+        sendCharge(true)
+        -- If the game's charge marker was torn down during the RP action,
+        -- check again after a short cooldown without requiring a new key press.
+        local currentToken=chargeToken
+        task.delay(0.13,function()
+            if currentToken==chargeToken and activeCharge() then
+                local character=Players.LocalPlayer.Character
+                if character and not character:FindFirstChild("Charge") then
                     chargeLastSent=-math.huge
                     sendCharge(true)
                 end
-            end)
-            return
-        end
-        -- Some executors expose synthetic keyboard events instead. These
-        -- reproduce a release/press without permanently changing the user's key.
-        local okVim,vim=pcall(function()
-            return game:GetService("VirtualInputManager")
+            end
         end)
-        if okVim and vim then
-            suppressSyntheticKey=true
-            local okRelease=pcall(function()
-                vim:SendKeyEvent(false,Enum.KeyCode.G,false,game)
-            end)
-            task.delay(0.06,function()
-                pcall(function() vim:SendKeyEvent(true,Enum.KeyCode.G,false,game) end)
-                suppressSyntheticKey=false
-                if not okRelease then
-                    manaStatus:SetText("RP detected, but synthetic G input unavailable")
-                end
-            end)
-        else
-            manaStatus:SetText("RP detected; no supported G restart method")
-        end
     end
     local function isRpSound(sound)
         if not sound:IsA("Sound") then return false end
@@ -10882,7 +10868,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="While holding G, restart charge on RP sound 5226834046.",
+        Tooltip="Hold G continuously; on each RP sound (5226834046), retry Charge without stopping the held-G session.",
         Callback=function(value)
             betterManaEnabled=value==true
             if not betterManaEnabled then
@@ -11015,7 +11001,7 @@ function Window.new(manager, placeId)
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G and chargeHolding and not suppressSyntheticKey then
+        if input.KeyCode==Enum.KeyCode.G and chargeHolding then
             stopMana()
             if betterManaEnabled and not self._closed then
                 manaStatus:SetText("Hold G to charge (RechargeMP retry)")
@@ -11149,12 +11135,23 @@ function Window.new(manager, placeId)
         end
     end))
     -- Override menu cutscene cameras while spectating a loaded player.
-    local forceMenuSpectate=true
+    local forceMenuSpectate=false
     playerBox:AddToggle("HOLLOWED_MenuSpectate",{
         Text="Spectate Through Menu Cutscene",
-        Default=true,
-        Tooltip="Overrides menu camera while observing a loaded character.",
-        Callback=function(enabled) forceMenuSpectate=enabled==true end,
+        Default=false,
+        Tooltip="Optional: lock to observed player in menu cutscenes. Leave off for normal free-look spectating.",
+        Callback=function(enabled)
+            forceMenuSpectate=enabled==true
+            if not forceMenuSpectate then
+                local observed=observeController and observeController:GetObservedPlayer()
+                local camera=workspace.CurrentCamera
+                local hum=observed and observed.Character and observed.Character:FindFirstChildOfClass("Humanoid")
+                if camera and hum then
+                    camera.CameraType=Enum.CameraType.Custom
+                    camera.CameraSubject=hum
+                end
+            end
+        end,
     })
     local menuCameraBinding="HOLLOWED_MenuSpectateCamera"
     RunService:BindToRenderStep(menuCameraBinding,Enum.RenderPriority.Camera.Value+50,function()
