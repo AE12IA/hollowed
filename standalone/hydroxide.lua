@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: state-driven-mana-charge-45
--- ReleaseNumber: 45
+-- Revision: state-driven-mana-charge-46
+-- ReleaseNumber: 46
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 45)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-45")
+    self._gui:SetAttribute("HOLLOWED_Release", 46)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-46")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-45")
+    configurationBox:AddLabel("color-v1 / JOIN-46")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
