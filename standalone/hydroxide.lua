@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-audio-github-51
--- ReleaseNumber: 51
+-- Revision: staff-audio-fresh-cache-52
+-- ReleaseNumber: 52
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10221,8 +10221,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 51)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-51")
+    self._gui:SetAttribute("HOLLOWED_Release", 52)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-52")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10237,7 +10237,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-51")
+    configurationBox:AddLabel("color-v1 / JOIN-52")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10660,13 +10660,16 @@ function Window.new(manager, placeId)
     local staffNotice=staffBox:AddLabel("Group 8291158 | scanning current server")
     local staffSound=Instance.new("Sound")
     staffSound.Name="HOLLOWED_StaffAlert"
-    staffSound.Volume=2
+    -- Moderate playback volume to avoid apparent distortion/clipping.
+    staffSound.Volume=0.65
     staffSound.Parent=game:GetService("SoundService")
     self._maid:Give(staffSound)
     -- Prefer GitHub-hosted custom audio (executor filesystem + getcustomasset).
     -- Roblox SoundId alone cannot resolve an HTTP(S) MP3 URL.
     local STAFF_AUDIO_URL="https://raw.githubusercontent.com/AE12IA/hollowed/main/assets/staff_alert.mp3"
-    local STAFF_AUDIO_FILE="HOLLOWED/staff_alert.mp3"
+    -- Content-hash versioned path prevents previously cached 4.7 KB audio
+    -- from being silently reused after the GitHub asset was replaced.
+    local STAFF_AUDIO_FILE="HOLLOWED/staff_alert_8039efa5_52.mp3"
     local staffAudioReady=false
     local staffAudioLoading=false
     local pendingStaffAlert=false
@@ -10693,7 +10696,7 @@ function Window.new(manager, placeId)
                 -- Cached local file is reused unless explicitly reloading.
                 local cached=type(fileExists)=="function" and fileExists(STAFF_AUDIO_FILE)
                 if force or not cached then
-                    local url=STAFF_AUDIO_URL.."?v=50-"..tostring(os.time())
+                    local url=STAFF_AUDIO_URL.."?v=8039efa5-"..tostring(os.time())
                     local bytes=game:HttpGet(url,true)
                     assert(type(bytes)=="string" and #bytes>512,"MP3 missing or empty on GitHub")
                     local header=bytes:sub(1,3)
@@ -10810,7 +10813,7 @@ function Window.new(manager, placeId)
         staffSound.TimePosition=0
         staffSound:Play()
     end)
-    staffBox:AddLabel("Source: GitHub assets/staff_alert.mp3")
+    staffBox:AddLabel("Source: GitHub assets/staff_alert.mp3 (fresh cache)")
     staffBox:AddLabel("Detects selected roles in group 8291158.")
     local bannerGui=Instance.new("ScreenGui")
     bannerGui.Name="HOLLOWED_StaffWarnings"
