@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: delayed-rp-watchdog-43
--- ReleaseNumber: 43
+-- Revision: repeating-no-cue-watchdog-44
+-- ReleaseNumber: 44
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 43)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-43")
+    self._gui:SetAttribute("HOLLOWED_Release", 44)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-44")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-43")
+    configurationBox:AddLabel("color-v1 / JOIN-44")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10845,7 +10845,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G; retry on RP cue, or after 0.4s without a cue if ChargingMana ended or mana stalled. Ping-aware with a restart cooldown.",
+        Tooltip="While G is held, retry every 0.4s without a detected RP cue, plus RP/state triggers; ping-adjusted, one retry at a time.",
         Callback=function(enabled)
             betterManaEnabled=enabled==true
             if not betterManaEnabled then
@@ -10886,6 +10886,7 @@ function Window.new(manager, placeId)
         local sawManaRising=false
         local lastManaIncrease=os.clock()
         local NO_CUE_GRACE=0.4
+        local nextWatchdogAt=os.clock()+NO_CUE_GRACE
         local nextFallbackAllowed=os.clock()+0.8
         -- Never trigger a fallback before seeing real mana increase.
         local function queueFallback(reason)
@@ -10907,6 +10908,8 @@ function Window.new(manager, placeId)
             local now=os.clock()
             if now-lastRpCue<0.14 then return end
             lastRpCue=now
+            -- Silence timer starts again after every real RP cue.
+            nextWatchdogAt=now+NO_CUE_GRACE
             -- Bound queued events so repeated/duplicate playback cannot flood
             -- the input bridge or stall the client.
             -- A sound cue wins over the fallback; coalesce duplicates.
@@ -10978,6 +10981,18 @@ function Window.new(manager, placeId)
             local now=os.clock()
             if now-lastSoundPoll<0.15 then return end
             lastSoundPoll=now
+            -- Independent 400ms watchdog: does not require the RP audio
+            -- or a ChargingMana/Mana value transition. The prior version
+            -- lacked this actual loop, so silent failed charges could stall.
+            if now>=nextWatchdogAt then
+                if queued==0 and not syntheticInput then
+                    queued=1
+                    manaStatus:SetText("No RP cue for 0.4s - queued G retry")
+                end
+                -- A bounded retry cadence: prevent a backlog and allow
+                -- the ping-adjusted key cycle to complete before retrying.
+                nextWatchdogAt=now+math.max(NO_CUE_GRACE,pingDelay()*2+0.12)
+            end
             -- Sample real NumberValue at the same throttled cadence. Fall
             -- back only if mana rose earlier in this hold and then either
             -- decreased or stalled well short of full.
@@ -11017,6 +11032,7 @@ function Window.new(manager, placeId)
                     queued-=1
                     processedCues+=1
                     lastRestartAt=os.clock()
+                    nextWatchdogAt=lastRestartAt+math.max(NO_CUE_GRACE,pingDelay()*2+0.12)
                     -- Prevent charging-state notifications and mana changes
                     -- caused by this restart from creating another restart.
                     nextFallbackAllowed=lastRestartAt+math.max(0.9,pingDelay()*3)
