@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: rp-low-overhead-41
--- ReleaseNumber: 41
+-- Revision: hybrid-mana-fallback-42
+-- ReleaseNumber: 42
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10177,8 +10177,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 41)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-41")
+    self._gui:SetAttribute("HOLLOWED_Release", 42)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-42")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10193,7 +10193,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-41")
+    configurationBox:AddLabel("color-v1 / JOIN-42")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10845,7 +10845,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="Hold G; every RP cue 5226834046 queues a new G edge. Timing uses HYDROXIDE ping formula.",
+        Tooltip="Hold G; retry on RP cue, ChargingMana ending, or mana falling/stalling. HYDROXIDE ping timing and bounded cooldown.",
         Callback=function(enabled)
             betterManaEnabled=enabled==true
             if not betterManaEnabled then
@@ -10878,6 +10878,25 @@ function Window.new(manager, placeId)
         local soundPositions={}
         local rpSounds={}
         local lastSoundPoll=0
+        local lastQueuedAt=-math.huge
+        local lastRestartAt=-math.huge
+        local mana=character:FindFirstChild("Mana")
+        if not (mana and mana:IsA("NumberValue")) then mana=nil end
+        local lastMana=mana and mana.Value or nil
+        local sawManaRising=false
+        local lastManaIncrease=os.clock()
+        local lastManaSample=os.clock()
+        local nextFallbackAllowed=os.clock()+0.8
+        -- Never trigger a fallback before seeing real mana increase.
+        local function queueFallback(reason)
+            if not activeSession(token,character) or syntheticInput then return end
+            local now=os.clock()
+            if now<nextFallbackAllowed or now-lastQueuedAt<0.7 or queued>0 then return end
+            queued=1
+            lastQueuedAt=now
+            nextFallbackAllowed=now+math.max(0.9,pingDelay()*3)
+            manaStatus:SetText(reason.." - queued G restart")
+        end
         local function queueCue(sound)
             if not activeSession(token,character) then return end
             if tostring(sound.SoundId):match("(%d+)")~=RP_SOUND_ID then return end
@@ -10886,8 +10905,11 @@ function Window.new(manager, placeId)
             lastRpCue=now
             -- Bound queued events so repeated/duplicate playback cannot flood
             -- the input bridge or stall the client.
-            queued=math.min(queued+1,2)
-            manaStatus:SetText("RP cue #"..tostring(queued+processedCues).." - queued G restart")
+            -- A sound cue wins over the fallback; coalesce duplicates.
+            queued=1
+            lastQueuedAt=now
+            nextFallbackAllowed=now+math.max(0.9,pingDelay()*3)
+            manaStatus:SetText("RP cue #"..tostring(processedCues+1).." - queued G restart")
         end
         local function watchSound(obj)
             if not obj:IsA("Sound") or watched[obj] then return end
@@ -10925,8 +10947,7 @@ function Window.new(manager, placeId)
                     -- RP sounds remain the primary trigger; this protects
                     -- against repeated sound playback without a Played event.
                     seenCharging=false
-                    queued=math.min(queued+1,2)
-                    manaStatus:SetText("ChargingMana ended - queued G restart")
+                    queueFallback("ChargingMana ended")
                 end
             end)
         end
@@ -10947,6 +10968,24 @@ function Window.new(manager, placeId)
             local now=os.clock()
             if now-lastSoundPoll<0.15 then return end
             lastSoundPoll=now
+            -- Sample real NumberValue at the same throttled cadence. Fall
+            -- back only if mana rose earlier in this hold and then either
+            -- decreased or stalled well short of full.
+            if mana and mana.Parent then
+                local value=mana.Value
+                if lastMana~=nil then
+                    if value>lastMana+0.05 then
+                        sawManaRising=true
+                        lastManaIncrease=now
+                    elseif sawManaRising and value<lastMana-0.2 then
+                        queueFallback("Mana dropping")
+                    elseif sawManaRising and value<98 and now-lastManaIncrease>1.3 then
+                        queueFallback("Mana stalled")
+                        lastManaIncrease=now
+                    end
+                end
+                lastMana=value
+            end
             for sound in pairs(rpSounds) do
                 if not sound.Parent then
                     rpSounds[sound]=nil
@@ -10966,6 +11005,11 @@ function Window.new(manager, placeId)
                 if queued>0 then
                     queued-=1
                     processedCues+=1
+                    lastRestartAt=os.clock()
+                    -- Prevent charging-state notifications and mana changes
+                    -- caused by this restart from creating another restart.
+                    nextFallbackAllowed=lastRestartAt+math.max(0.9,pingDelay()*3)
+                    lastManaIncrease=lastRestartAt
                     syntheticInput=true
                     -- Release/press is a full key cycle. Ignore the synthetic
                     -- key-up as a physical release while this cycle executes.
