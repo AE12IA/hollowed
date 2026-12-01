@@ -11134,45 +11134,9 @@ function Window.new(manager, placeId)
             workspace.CurrentCamera.CameraSubject=hum
         end
     end))
-    -- Override menu cutscene cameras while spectating a loaded player.
-    local forceMenuSpectate=false
-    playerBox:AddToggle("HOLLOWED_MenuSpectate",{
-        Text="Spectate Through Menu Cutscene",
-        Default=false,
-        Tooltip="Optional: lock to observed player in menu cutscenes. Leave off for normal free-look spectating.",
-        Callback=function(enabled)
-            forceMenuSpectate=enabled==true
-            if not forceMenuSpectate then
-                local observed=observeController and observeController:GetObservedPlayer()
-                local camera=workspace.CurrentCamera
-                local hum=observed and observed.Character and observed.Character:FindFirstChildOfClass("Humanoid")
-                if camera and hum then
-                    camera.CameraType=Enum.CameraType.Custom
-                    camera.CameraSubject=hum
-                end
-            end
-        end,
-    })
-    local menuCameraBinding="HOLLOWED_MenuSpectateCamera"
-    RunService:BindToRenderStep(menuCameraBinding,Enum.RenderPriority.Camera.Value+50,function()
-        if self._closed or not forceMenuSpectate then return end
-        local observed=observeController and observeController:GetObservedPlayer()
-        if not observed then return end
-        local character=observed.Character
-        local root=character and character:FindFirstChild("HumanoidRootPart")
-        local camera=workspace.CurrentCamera
-        if not root or not camera then return end
-        -- Force the follow camera even if menu scripts retain a local humanoid.
-        -- The toggle can be disabled to restore regular interactive spectating.
-        local focus=root.Position+Vector3.new(0,2,0)
-        local behind=root.CFrame.LookVector*(-12)+Vector3.new(0,5,0)
-        camera.CameraType=Enum.CameraType.Scriptable
-        camera.CFrame=CFrame.lookAt(focus+behind,focus)
-        camera.Focus=CFrame.new(focus)
-    end)
-    self._menuCameraCleanup=function()
-        pcall(function() RunService:UnbindFromRenderStep(menuCameraBinding) end)
-    end
+    -- Spectate uses Roblox's standard interactive camera, with no
+    -- per-frame Scriptable CFrame override or forced character orientation.
+    -- The old menu-camera override locked the user's mouse-look direction.
     local observedStatus=playerBox:AddLabel("Observing: nobody")
     playerBox:AddButton("Return to My Character",function()
         local controller=manager._features.PlayerESP
