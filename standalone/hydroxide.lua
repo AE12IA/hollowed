@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: ingredient-esp-77
--- ReleaseNumber: 77
+-- Revision: instant-chest-prompt-test-78
+-- ReleaseNumber: 78
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1672,6 +1672,68 @@ function IngredientESP:Cleanup()
     self:Disable()
     table.clear(self._known)
 end
+
+-- Experimental client-side chest prompt hold shortening.
+-- Only touches ProximityPrompt instances belonging to ChestPreset_ objects.
+-- A custom click-and-hold interaction or server-side timer is not bypassed.
+local InstantChestPickup={}
+InstantChestPickup.__index=InstantChestPickup
+function InstantChestPickup.new()
+    return setmetatable({_enabled=false,_connections={},_original={},_changed=0},InstantChestPickup)
+end
+function InstantChestPickup:Init() end
+function InstantChestPickup:_isChestPrompt(instance)
+    if not instance:IsA("ProximityPrompt") then return false end
+    local ancestor=instance.Parent
+    while ancestor and ancestor~=workspace do
+        if ancestor.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+            return true
+        end
+        ancestor=ancestor.Parent
+    end
+    return false
+end
+function InstantChestPickup:_check(instance)
+    if not self._enabled or not self:_isChestPrompt(instance) then return end
+    if self._original[instance]==nil then
+        self._original[instance]=instance.HoldDuration
+        self._changed+=1
+    end
+    if instance.HoldDuration~=0 then instance.HoldDuration=0 end
+end
+function InstantChestPickup:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._changed=0
+    local workspace=game:GetService("Workspace")
+    self._connections[#self._connections+1]=workspace.DescendantAdded:Connect(function(instance)
+        if instance:IsA("ProximityPrompt") then self:_check(instance) end
+    end)
+    self._connections[#self._connections+1]=game:GetService("ProximityPromptService").PromptShown:Connect(function(prompt)
+        self:_check(prompt)
+    end)
+    task.spawn(function()
+        for index,instance in ipairs(workspace:GetDescendants()) do
+            if not self._enabled then return end
+            if instance:IsA("ProximityPrompt") then self:_check(instance) end
+            if index%350==0 then task.wait() end
+        end
+    end)
+end
+function InstantChestPickup:GetStatus()
+    return tostring(self._changed).." chest prompts shortened (client only)"
+end
+function InstantChestPickup:Disable()
+    if not self._enabled then return end
+    self._enabled=false
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for prompt,duration in pairs(self._original) do
+        if prompt.Parent then pcall(function() prompt.HoldDuration=duration end) end
+        self._original[prompt]=nil
+    end
+end
+function InstantChestPickup:Cleanup() self:Disable() end
 
 -- Player ESP based on HYDROXIDE's core Name / Box / Range / Chams options.
 -- Uses standard client-side player and character objects; game-specific mana,
@@ -10525,8 +10587,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 77)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-77")
+    self._gui:SetAttribute("HOLLOWED_Release", 78)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-78")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10543,7 +10605,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-77")
+    configurationBox:AddLabel("color-v1 / JOIN-78")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10567,6 +10629,22 @@ function Window.new(manager, placeId)
     end
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
+    addToggle(espBox, "InstantChestPickup", "Instant Chest Pickup (Experimental)",
+        "Changes chest ProximityPrompt hold to zero locally; does not affect custom click-hold or server validation")
+    local instantChestStatus=espBox:AddLabel("Instant chest: OFF")
+    local chestStatusElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        chestStatusElapsed+=dt
+        if chestStatusElapsed<2 then return end
+        chestStatusElapsed=0
+        local feature=manager._features and manager._features.InstantChestPickup
+        if feature then
+            instantChestStatus:SetText("Instant chest: "..(manager:GetFeatureState("InstantChestPickup")
+                and feature:GetStatus() or "OFF"))
+        end
+    end))
+
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
@@ -11862,7 +11940,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "SnakeESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12158,6 +12236,7 @@ local PLACE_FEATURES = {
         -- Only require game-specific features after the PlaceId is validated.
         -- ChestESP provided by bundle
         manager:RegisterFeature("ChestESP", ChestESP.new())
+        manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
