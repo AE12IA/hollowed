@@ -1510,6 +1510,9 @@ function PlayerESP.new()
     return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0,_wideBusy=false,_wideLast=0,_wideStep=0,_wideStatus="Off",_wideStarted=0,_widePending=0},PlayerESP)
 end
 function PlayerESP:Init() end
+function PlayerESP:SetHealthEnabled(enabled)
+    PLAYER_ESP_OPTIONS.Health=enabled==true
+end
 function PlayerESP:_remove(player)
     if self._observed==player then self:StopObserve() end
     local data=self._tracked[player]
@@ -10460,7 +10463,10 @@ function Window.new(manager, placeId)
         Tooltip="Show replicated player HP numbers and a live health bar with Player ESP.",
         Callback=function(enabled)
             if self._closed then return end
-            PLAYER_ESP_OPTIONS.Health=enabled==true
+            local controller=manager._features.PlayerESP
+            if controller and controller.SetHealthEnabled then
+                controller:SetHealthEnabled(enabled)
+            end
         end,
     })
     self._manaRun=DirectionalManaRun.new(function(msg)
