@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: one-click-chest-81
--- ReleaseNumber: 81
+-- Revision: defaults-sound-off-chest-on-82
+-- ReleaseNumber: 82
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10727,8 +10727,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 81)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-81")
+    self._gui:SetAttribute("HOLLOWED_Release", 82)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-82")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10745,7 +10745,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-81")
+    configurationBox:AddLabel("color-v1 / JOIN-82")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10769,6 +10769,7 @@ function Window.new(manager, placeId)
     end
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
+    manager:SetFeatureState("InstantChestPickup",true)
     addToggle(espBox, "InstantChestPickup", "Instant Chest Pickup (Experimental)",
         "One click on the chest Collect All button; asks the server to claim items without the local hold timer")
     local instantChestStatus=espBox:AddLabel("Instant chest: OFF")
@@ -11458,7 +11459,7 @@ function Window.new(manager, placeId)
         ["owner"]=true,
     }
     local staffEnabled=true
-    local staffSoundEnabled=true
+    local staffSoundEnabled=false
     local alertedStaff={}
     local staffToken=0
     local staffBannerToken=0
@@ -11602,7 +11603,7 @@ function Window.new(manager, placeId)
         end,
     })
     staffBox:AddToggle("HOLLOWED_StaffDetectionSound",{
-        Text="Sound Cue",Default=true,
+        Text="Sound Cue",Default=false,
         Callback=function(enabled)
             staffSoundEnabled=enabled==true
             if not staffSoundEnabled then
