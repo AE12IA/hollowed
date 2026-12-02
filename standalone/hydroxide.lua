@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-save-config-59
--- ReleaseNumber: 59
+-- Revision: staff-audio-volume-60
+-- ReleaseNumber: 60
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10231,8 +10231,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 59)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-59")
+    self._gui:SetAttribute("HOLLOWED_Release", 60)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-60")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10247,7 +10247,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-59")
+    configurationBox:AddLabel("color-v1 / JOIN-60")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10671,7 +10671,7 @@ function Window.new(manager, placeId)
     local staffSound=Instance.new("Sound")
     staffSound.Name="HOLLOWED_StaffAlert"
     -- Moderate playback volume to avoid apparent distortion/clipping.
-    staffSound.Volume=2.3
+    staffSound.Volume=1.5
     staffSound.Parent=game:GetService("SoundService")
     self._maid:Give(staffSound)
     -- Prefer GitHub-hosted custom audio (executor filesystem + getcustomasset).
