@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: climb-mana-diagnostics-67
--- ReleaseNumber: 67
+-- Revision: climb-mana-client-compat-68
+-- ReleaseNumber: 68
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 67)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-67")
+    self._gui:SetAttribute("HOLLOWED_Release", 68)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-68")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-67")
+    configurationBox:AddLabel("color-v1 / JOIN-68")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10541,10 +10541,52 @@ function Window.new(manager, placeId)
             and climbManaIsClimbing(character)
     end
     local function climbManaStop()
+        if climbManaRestore then climbManaRestore() end
         climbManaToken+=1
         climbManaActive=false
         climbManaPending=false
         climbManaLastRequest=0
+    end
+    -- Try one short, reversible local compatibility window per request.
+    -- The decompiled charge controller requires WalkSpeed > 0 and not Climbing.
+    -- This is strictly local, cannot override server rules, and may briefly
+    -- interrupt climbing. Original values are restored even after cancellation.
+    local climbManaCompatEnabled=false
+    local climbManaRestore=nil
+    local function climbManaPulse(character)
+        if not climbManaCompatEnabled then return end
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        local marker=character:FindFirstChild("Climbing")
+        local root=character:FindFirstChild("HumanoidRootPart")
+        if not (humanoid and marker and marker:IsA("BoolValue")
+            and root and root:FindFirstChild("ClimbingBody")) then return end
+        if climbManaRestore then return end
+        local originalSpeed=humanoid.WalkSpeed
+        local originalClimbing=marker.Value
+        local restored=false
+        local function restore()
+            if restored then return end
+            restored=true
+            if humanoid.Parent and humanoid.WalkSpeed==1 then
+                humanoid.WalkSpeed=originalSpeed
+            end
+            if marker.Parent and marker.Value==false and originalClimbing then
+                marker.Value=true
+            end
+            if climbManaRestore==restore then climbManaRestore=nil end
+        end
+        climbManaRestore=restore
+        local ok=pcall(function()
+            -- Keep nonzero WalkSpeed as small as possible to limit disruption.
+            if originalSpeed<=0 then humanoid.WalkSpeed=1 end
+            if originalClimbing then marker.Value=false end
+        end)
+        if not ok then
+            restore()
+            return
+        end
+        task.delay(0.12,restore)
+        return restore
     end
     local function climbManaAttempt(token,character)
         if climbManaPending or not climbManaCanRequest(token,character)
@@ -10553,6 +10595,7 @@ function Window.new(manager, placeId)
         if now-climbManaLastRequest<1.5 then return end
         climbManaLastRequest=now
         climbManaPending=true
+        local restorePulse=climbManaPulse(character)
         climbManaAttempts+=1
         local attempt=climbManaAttempts
         climbManaStatus:SetText("Climbing Mana: request #"..attempt.." pending")
@@ -10569,6 +10612,7 @@ function Window.new(manager, placeId)
             local ok,response=pcall(function()
                 return ask:InvokeServer("ManaLoad",true)
             end)
+            if restorePulse then restorePulse() end
             if token~=climbManaToken then return end
             climbManaPending=false
             if not ok then
@@ -10633,6 +10677,21 @@ function Window.new(manager, placeId)
             end
         end,
     })
+    movementBox:AddToggle("HOLLOWED_ClimbingManaClientCompat",{
+        Text="Client Climb Mana Compatibility (Experimental)",
+        Default=false,
+        Tooltip="Briefly simulates non-climbing movement locally for mana requests. May interrupt climbing; server acceptance not guaranteed.",
+        Callback=function(enabled)
+            if self._closed then return end
+            climbManaCompatEnabled=enabled==true
+            if not climbManaCompatEnabled and climbManaRestore then climbManaRestore() end
+            if climbManaEnabled then
+                climbManaStatus:SetText(climbManaCompatEnabled
+                    and "Climbing Mana: compatibility pulse enabled"
+                    or "Climbing Mana: standard request mode")
+            end
+        end,
+    })
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
         if not processed and input.KeyCode==Enum.KeyCode.G then climbManaBegin() end
     end))
@@ -10651,6 +10710,7 @@ function Window.new(manager, placeId)
         climbManaStop()
     end))
     self._climbManaCleanup=function()
+        climbManaCompatEnabled=false
         climbManaEnabled=false
         climbManaStop()
     end
