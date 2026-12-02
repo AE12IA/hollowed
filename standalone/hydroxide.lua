@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: snake-stream-debug-64
--- ReleaseNumber: 64
+-- Revision: experimental-client-no-stun-65
+-- ReleaseNumber: 65
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 64)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-64")
+    self._gui:SetAttribute("HOLLOWED_Release", 65)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-65")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-64")
+    configurationBox:AddLabel("color-v1 / JOIN-65")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10433,6 +10433,84 @@ function Window.new(manager, placeId)
             end
         end,
     })
+    -- Experimental client-side No Stun. The decompiled Animate script checks
+    -- Character.Stun.Value == true. This only clears a locally visible BoolValue;
+    -- server-enforced combat/movement locks are not affected.
+    local noStunEnabled=false
+    local noStunConnections={}
+    local noStunWatched=nil
+    local noStunCharacter=nil
+    local noStunClearCount=0
+    local noStunStatus=movementBox:AddLabel("No Stun: off (client-side experiment)")
+    local function clearNoStunConnections()
+        for _,conn in ipairs(noStunConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        table.clear(noStunConnections)
+        noStunWatched=nil
+        noStunCharacter=nil
+    end
+    local function watchStunValue(value)
+        if not noStunEnabled or not value or value.Name~="Stun"
+            or not value:IsA("BoolValue") or value~=noStunCharacter:FindFirstChild("Stun") then return end
+        if noStunWatched==value then return end
+        noStunWatched=value
+        local function clearStun()
+            if not noStunEnabled or noStunWatched~=value or not value.Parent then return end
+            if value.Value then
+                local ok=pcall(function() value.Value=false end)
+                if ok then
+                    noStunClearCount+=1
+                    noStunStatus:SetText("No Stun: local reset #" .. noStunClearCount
+                        .. " (server restrictions may remain)")
+                end
+            end
+        end
+        noStunConnections[#noStunConnections+1]=value:GetPropertyChangedSignal("Value"):Connect(clearStun)
+        clearStun()
+    end
+    local function attachNoStun(character)
+        clearNoStunConnections()
+        if not noStunEnabled or not character then return end
+        noStunCharacter=character
+        noStunConnections[#noStunConnections+1]=character.ChildAdded:Connect(function(child)
+            if child.Name=="Stun" and child:IsA("BoolValue") then
+                watchStunValue(child)
+            end
+        end)
+        noStunConnections[#noStunConnections+1]=character.ChildRemoved:Connect(function(child)
+            if child==noStunWatched then
+                noStunWatched=nil
+            end
+        end)
+        watchStunValue(character:FindFirstChild("Stun"))
+    end
+    local noStunPlayer=game:GetService("Players").LocalPlayer
+    movementBox:AddToggle("HOLLOWED_NoStun",{
+        Text="No Stun (Experimental)",
+        Default=false,
+        Tooltip="Attempts to clear the local character Stun BoolValue. Does not bypass server stun.",
+        Callback=function(enabled)
+            if self._closed then return end
+            noStunEnabled=enabled==true
+            if noStunEnabled then
+                noStunClearCount=0
+                attachNoStun(noStunPlayer and noStunPlayer.Character)
+                noStunStatus:SetText("No Stun: monitoring local Stun BoolValue")
+            else
+                clearNoStunConnections()
+                noStunStatus:SetText("No Stun: off")
+            end
+        end,
+    })
+    local noStunRespawn=noStunPlayer.CharacterAdded:Connect(function(character)
+        if noStunEnabled then attachNoStun(character) end
+    end)
+    self._noStunCleanup=function()
+        noStunEnabled=false
+        clearNoStunConnections()
+        noStunRespawn:Disconnect()
+    end
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
@@ -11685,6 +11763,7 @@ function Window:Destroy()
     if self._spectateRowCleanup then self._spectateRowCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
+    if self._noStunCleanup then self._noStunCleanup() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
