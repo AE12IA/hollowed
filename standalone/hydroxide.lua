@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-player-health-esp-75
--- ReleaseNumber: 75
+-- Revision: heal-plant-chunks-76
+-- ReleaseNumber: 76
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1491,6 +1491,251 @@ function InterestPointESP:Disable()
 end
 function InterestPointESP:Cleanup() self:Disable() end
 
+
+
+-- Heal Plant-only ESP experiment. Discovery uses only replicated Workspace objects.
+-- Streaming requests are hints, not guarantees; cached positions are last sightings.
+local HealPlantESP = {}
+HealPlantESP.__index = HealPlantESP
+function HealPlantESP.new()
+    return setmetatable({
+        _enabled=false,_stream=false,_generation=0,_connections={},
+        _live={},_known={},_markers={},_elapsed=0,_scanElapsed=0,
+        _requestAt=0,_requestBusy=false,_requestStarted=0,_cursor=0,
+        _completed=0,_failed=0,_status="Off",
+    },HealPlantESP)
+end
+function HealPlantESP:Init() end
+local function healPlantName(name)
+    local normalized=name:lower():gsub("[^%a]","")
+    return normalized=="healplant" or normalized:sub(1,9)=="healplant"
+        or normalized=="healingplant"
+end
+function HealPlantESP:_matches(instance)
+    return (instance:IsA("Model") or instance:IsA("BasePart"))
+        and healPlantName(instance.Name)
+        and instance:IsDescendantOf(workspace)
+end
+function HealPlantESP:_part(item)
+    if item:IsA("BasePart") then return item end
+    return item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart",true)
+end
+function HealPlantESP:_key(position)
+    -- Separate nearby plants, but deduplicate streaming/recreated instances.
+    return string.format("%d:%d:%d",math.floor(position.X/5+0.5),
+        math.floor(position.Y/5+0.5),math.floor(position.Z/5+0.5))
+end
+function HealPlantESP:_see(instance)
+    if not self._enabled or not self:_matches(instance) then return end
+    local part=self:_part(instance)
+    if not part or not part:IsDescendantOf(workspace) then return end
+    local key=self:_key(part.Position)
+    local previous=self._live[instance]
+    if previous and previous~=key then
+        local old=self._known[previous]
+        if old and old.instance==instance then old.instance=nil end
+    end
+    self._live[instance]=key
+    local known=self._known[key]
+    if not known then
+        known={position=part.Position,instance=instance,seen=os.clock()}
+        self._known[key]=known
+    else
+        known.position=part.Position
+        known.instance=instance
+        known.seen=os.clock()
+    end
+end
+function HealPlantESP:_forget(instance)
+    local key=self._live[instance]
+    if not key then return end
+    self._live[instance]=nil
+    local known=self._known[key]
+    if known and known.instance==instance then known.instance=nil end
+end
+function HealPlantESP:_marker(key,known,playerGui)
+    local marker=self._markers[key]
+    if marker then return marker end
+    -- A client-only anchor is purely visual; it is not a streamed game chunk.
+    local anchor=Instance.new("Part")
+    anchor.Name="HOLLOWED_HealPlantLastSeenAnchor"
+    anchor.Size=Vector3.new(0.2,0.2,0.2)
+    anchor.Anchored=true
+    anchor.CanCollide=false
+    anchor.CanTouch=false
+    anchor.CanQuery=false
+    anchor.Transparency=1
+    anchor.Position=known.position
+    anchor.Parent=workspace
+    local gui=Instance.new("BillboardGui")
+    gui.Name="HOLLOWED_HealPlantESP"
+    gui.Adornee=anchor
+    gui.AlwaysOnTop=true
+    gui.LightInfluence=0
+    gui.Size=UDim2.fromOffset(190,44)
+    gui.StudsOffsetWorldSpace=Vector3.new(0,2,0)
+    gui.MaxDistance=4000
+    local label=Instance.new("TextLabel")
+    label.Size=UDim2.fromScale(1,1)
+    label.BackgroundTransparency=1
+    label.Font=Enum.Font.GothamBold
+    label.TextSize=12
+    label.TextStrokeTransparency=0.25
+    label.TextWrapped=true
+    label.Parent=gui
+    gui.Parent=playerGui
+    marker={anchor=anchor,gui=gui,label=label}
+    self._markers[key]=marker
+    return marker
+end
+function HealPlantESP:_refresh()
+    if not self._enabled then return end
+    local player=game:GetService("Players").LocalPlayer
+    local pg=player and player:FindFirstChildOfClass("PlayerGui")
+    if not pg then return end
+    for instance in pairs(self._live) do
+        if not instance:IsDescendantOf(workspace) then
+            self:_forget(instance)
+        else
+            self:_see(instance)
+        end
+    end
+    local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    local origin=root and root.Position
+    for key,known in pairs(self._known) do
+        local marker=self:_marker(key,known,pg)
+        marker.anchor.Position=known.position
+        local active=known.instance and known.instance:IsDescendantOf(workspace)
+        local distance=origin and math.floor((origin-known.position).Magnitude+0.5) or nil
+        local distanceText=distance and (" ["..distance.." studs]") or ""
+        marker.label.Text=(active and "Heal Plant" or "Heal Plant (last seen)")..distanceText
+        marker.label.TextColor3=active and Color3.fromRGB(105,245,135)
+            or Color3.fromRGB(185,170,115)
+    end
+end
+function HealPlantESP:_request()
+    if not self._enabled or not self._stream then return end
+    local now=os.clock()
+    if now<self._requestAt then return end
+    if self._requestBusy then
+        if now-self._requestStarted<8 then return end
+        -- The old request might still be running; do not launch another.
+        self._status="Stream request still pending"
+        return
+    end
+    local player=game:GetService("Players").LocalPlayer
+    local root=player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not root then self._status="Waiting for local character";return end
+    self._cursor=(self._cursor%8)+1
+    local center=root.Position
+    local targets={}
+    for _,known in pairs(self._known) do
+        targets[#targets+1]=known.position
+    end
+    table.sort(targets,function(a,b)
+        return a.X==b.X and a.Z<b.Z or a.X<b.X
+    end)
+    local pos
+    if #targets>0 and self._cursor%2==0 then
+        pos=targets[(math.floor(self._cursor/2)-1)%#targets+1]
+        self._status="Requesting last-seen Heal Plant region"
+    else
+        local offsets={
+            Vector3.new(100,0,0),Vector3.new(0,0,100),
+            Vector3.new(-100,0,0),Vector3.new(0,0,-100),
+        }
+        pos=center+offsets[(math.ceil(self._cursor/2)-1)%4+1]
+        self._status="Requesting nearby unexplored region"
+    end
+    -- At most one asynchronous request every 4 seconds; no mass map sweep.
+    self._requestAt=now+4
+    self._requestBusy=true
+    self._requestStarted=now
+    local generation=self._generation
+    task.spawn(function()
+        local ok,err=pcall(function()
+            player:RequestStreamAroundAsync(pos,2)
+        end)
+        if generation~=self._generation then return end
+        self._requestBusy=false
+        if ok then
+            self._completed+=1
+            self._status="Request completed; streaming not guaranteed"
+        else
+            self._failed+=1
+            self._status="Request failed: "..tostring(err):sub(1,65)
+        end
+    end)
+end
+function HealPlantESP:SetChunkLoading(enabled)
+    self._stream=enabled==true
+    self._requestAt=0
+    self._status=self._stream and "Ready (enable Heal Plant ESP)" or "Off"
+end
+function HealPlantESP:GetStatus()
+    local live=0
+    local known=0
+    for instance in pairs(self._live) do
+        if instance:IsDescendantOf(workspace) then live+=1 end
+    end
+    for _ in pairs(self._known) do known+=1 end
+    if not self._enabled then return "Enable Heal Plant ESP first" end
+    return string.format("%s | live %d, known %d | requests %d ok / %d failed",
+        self._status,live,known,self._completed,self._failed)
+end
+function HealPlantESP:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._generation+=1
+    local token=self._generation
+    self._status=self._stream and "Scanning for Heal Plants" or "ESP on; chunks off"
+    self._connections[#self._connections+1]=workspace.DescendantAdded:Connect(function(instance)
+        if self:_matches(instance) then self:_see(instance) end
+        local p=instance.Parent
+        while p and p~=workspace do
+            if self:_matches(p) then self:_see(p);break end
+            p=p.Parent
+        end
+    end)
+    self._connections[#self._connections+1]=workspace.DescendantRemoving:Connect(function(instance)
+        if self._live[instance] then self:_forget(instance) end
+    end)
+    task.spawn(function()
+        for index,instance in ipairs(workspace:GetDescendants()) do
+            if token~=self._generation then return end
+            if self:_matches(instance) then self:_see(instance) end
+            if index%350==0 then task.wait() end
+        end
+        self:_refresh()
+    end)
+    self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed>=0.75 then
+            self._elapsed=0
+            self:_refresh()
+        end
+        if self._stream then self:_request() end
+    end)
+end
+function HealPlantESP:Disable()
+    if not self._enabled then return end
+    self._enabled=false
+    self._generation+=1
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for _,marker in pairs(self._markers) do
+        if marker.gui then marker.gui:Destroy() end
+        if marker.anchor then marker.anchor:Destroy() end
+    end
+    table.clear(self._markers)
+    table.clear(self._live)
+    self._requestBusy=false
+    self._status="Off"
+end
+function HealPlantESP:Cleanup()
+    self:Disable()
+    table.clear(self._known)
+end
 
 -- Player ESP based on HYDROXIDE's core Name / Box / Range / Chams options.
 -- Uses standard client-side player and character objects; game-specific mana,
@@ -10344,8 +10589,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 75)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-75")
+    self._gui:SetAttribute("HOLLOWED_Release", 76)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-76")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10606,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-75")
+    configurationBox:AddLabel("color-v1 / JOIN-76")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10385,6 +10630,30 @@ function Window.new(manager, placeId)
     end
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
+    addToggle(espBox, "HealPlantESP", "Heal Plant ESP (Test)",
+        "Replicated Heal Plant markers; faded labels show last seen, not confirmed current spawns")
+    local healPlantStatus=espBox:AddLabel("Heal Plant chunks: Off")
+    espBox:AddToggle("HOLLOWED_HealPlantChunkLoading",{
+        Text="Load chunks for Heal Plants (Test)",
+        Default=false,
+        Tooltip="One throttled stream request every 4s: nearby region or remembered Heal Plant location. Roblox controls replication.",
+        Callback=function(enabled)
+            if self._closed then return end
+            local plants=manager._features and manager._features.HealPlantESP
+            if plants then plants:SetChunkLoading(enabled) end
+            healPlantStatus:SetText("Heal Plant chunks: "..(plants and plants:GetStatus() or "Not available"))
+        end,
+    })
+    local healPlantStatusElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        healPlantStatusElapsed+=dt
+        if healPlantStatusElapsed<2 then return end
+        healPlantStatusElapsed=0
+        local plants=manager._features and manager._features.HealPlantESP
+        if plants then healPlantStatus:SetText("Heal Plant chunks: "..plants:GetStatus()) end
+    end))
+
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
@@ -11678,7 +11947,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "SnakeESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "SnakeESP", "HealPlantESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -11982,6 +12251,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("WallRootsESP", InterestPointESP.new("WallRoots"))
         manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
         manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
+        manager:RegisterFeature("HealPlantESP", HealPlantESP.new())
         manager:RegisterFeature("PlayerESP", PlayerESP.new())
     end,
 }
