@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-audio-volume-55
--- ReleaseNumber: 55
+-- Revision: directional-side-fps-fix-56
+-- ReleaseNumber: 56
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9973,17 +9973,16 @@ local function startServerHop(mode,notify)
     end
 end
 
--- Directional Mana Run: adapted from the user's Backwards.ahk:
--- double-tap within 200ms, tap W and Up, then hold W + directional arrow.
--- S / A / D each support double-tap. Other held directions never cancel an active run.
--- This uses executor-provided synthetic input only when supported.
+-- Directional Mana Run: physical double-tap S/A/D within 200ms.
+-- Sprint initiation uses a short W/Up pulse; side runs release W before
+-- holding their Left/Right arrow so A/D cannot force diagonal travel.
+-- Synthetic input is event-driven (never per-frame) to avoid FPS stalls.
 local DirectionalManaRun={}
 DirectionalManaRun.__index=DirectionalManaRun
 function DirectionalManaRun.new(notify)
     return setmetatable({
         enabled=false,active=nil,pressed={},lastTap={},sequence=0,
-        connections={},held={},notify=notify,
-        wPhysical=false,syntheticSending=false,
+        connections={},held={},notify=notify,virtual=nil,syntheticSending=false,
     },DirectionalManaRun)
 end
 local manaCodes={
@@ -10007,7 +10006,6 @@ function DirectionalManaRun:_virtual()
     return self.virtual or nil
 end
 function DirectionalManaRun:_send(key,isDown)
-    -- Avoid mistaking our synthetic W events for the player's W key.
     self.syntheticSending=true
     local okSend=false
     local vim=self:_virtual()
@@ -10027,12 +10025,10 @@ function DirectionalManaRun:_send(key,isDown)
     return okSend
 end
 function DirectionalManaRun:CanSend()
-    -- Service visibility is not proof of permission, so the first simulated
-    -- key still has error handling and all later failures stop the feature.
     if self:_virtual() then return true end
     local env=type(getgenv)=="function" and getgenv() or _G
-    return (type(env.keypress or keypress)=="function"
-        and type(env.keyrelease or keyrelease)=="function")
+    return type(env.keypress or keypress)=="function"
+        and type(env.keyrelease or keyrelease)=="function"
 end
 function DirectionalManaRun:_key(key,down)
     if not self:_send(key,down) then
@@ -10046,40 +10042,46 @@ end
 function DirectionalManaRun:Stop()
     self.sequence+=1
     self.active=nil
-    self.wPhysical=false
     for key in pairs(self.held) do
         self:_send(key,false)
         self.held[key]=nil
     end
 end
 function DirectionalManaRun:_start(key)
-    -- If a backward/side run is in progress, an additional direction must
-    -- never replace or cancel it until its initiating key is released.
+    -- Other movement keys (including W) cannot cancel an active run.
     if self.active and self.pressed[self.active] then return end
     self:Stop()
     self.active=key
     local seq=self.sequence
     task.spawn(function()
-        if not self.enabled or self.sequence~=seq or not self.pressed[key] then return end
-        -- S uses Down, A uses Left, D uses Right. While the initiating
-        -- key is held, other movement keys do not alter this controller.
+        local function current()
+            return self.enabled and self.sequence==seq
+                and self.active==key and self.pressed[key]
+        end
+        if not current() then return end
+        -- A single W pulse starts the original sprint sequence. Critically,
+        -- only S retains W: A/D release it to keep movement purely lateral.
         if not self:_key(Enum.KeyCode.W,true) then return end
         task.wait(0.01)
-        if self.sequence~=seq then return end
+        if not current() then return end
         if not self:_key(Enum.KeyCode.W,false) then return end
         task.wait(0.01)
-        if self.sequence~=seq then return end
-        if not self:_key(Enum.KeyCode.W,true) then return end
+        if not current() then return end
+        if key==Enum.KeyCode.S then
+            if not self:_key(Enum.KeyCode.W,true) then return end
+        end
         if not self:_key(Enum.KeyCode.Up,true) then return end
         if not self:_key(Enum.KeyCode.Up,false) then return end
+        if not current() then return end
         local arrow=manaDirections[key]
         if not self:_key(arrow,true) then return end
         if not self:_key(arrow,false) then return end
+        if not current() then return end
         self:_key(arrow,true)
     end)
 end
 function DirectionalManaRun:Enable()
-    if self.enabled then return end
+    if self.enabled then return true end
     if not self:CanSend() then
         if self.notify then self.notify("Directional Mana Run requires executor key input support") end
         return false
@@ -10089,32 +10091,13 @@ function DirectionalManaRun:Enable()
     self.connections[1]=input.InputBegan:Connect(function(event,processed)
         if processed or not self.enabled or self.syntheticSending then return end
         local key=event.KeyCode
-        if key==Enum.KeyCode.W and self.active
-            and (self.active==Enum.KeyCode.A or self.active==Enum.KeyCode.D) then
-            -- The directional sequence already holds a synthetic W.
-            -- A physical W-down would otherwise be ignored as a duplicate.
-            -- Replay a fresh W-down without touching the active side arrow.
-            if not self.wPhysical then
-                self.wPhysical=true
-                if self.held[Enum.KeyCode.W] then
-                    self:_key(Enum.KeyCode.W,false)
-                    if self.active and self.wPhysical then
-                        self:_key(Enum.KeyCode.W,true)
-                    end
-                end
-            end
-            return
-        end
-        if not manaDirections[key] then return end
-        if self.pressed[key] then return end
+        if not manaDirections[key] or self.pressed[key] then return end
         self.pressed[key]=true
         local now=os.clock()
         local previous=self.lastTap[key]
         self.lastTap[key]=now
         if previous and now-previous<=0.20 then
             self.lastTap[key]=nil
-            -- Do not interrupt an existing S/A/D run when another key is
-            -- double-tapped. Backward running must survive A/D input.
             if not (self.active and self.pressed[self.active]) then
                 self:_start(key)
             end
@@ -10123,16 +10106,6 @@ function DirectionalManaRun:Enable()
     self.connections[2]=input.InputEnded:Connect(function(event)
         if self.syntheticSending then return end
         local key=event.KeyCode
-        if key==Enum.KeyCode.W and self.wPhysical then
-            self.wPhysical=false
-            -- Release the W press associated with the physical hold, then
-            -- restore the directional run's synthetic W without stopping it.
-            if self.active and self.pressed[self.active] then
-                self:_key(Enum.KeyCode.W,false)
-                self:_key(Enum.KeyCode.W,true)
-            end
-            return
-        end
         if not manaDirections[key] then return end
         self.pressed[key]=nil
         if self.active==key then self:Stop() end
@@ -10221,8 +10194,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 55)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-55")
+    self._gui:SetAttribute("HOLLOWED_Release", 56)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-56")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10237,7 +10210,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-55")
+    configurationBox:AddLabel("color-v1 / JOIN-56")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10661,7 +10634,7 @@ function Window.new(manager, placeId)
     local staffSound=Instance.new("Sound")
     staffSound.Name="HOLLOWED_StaffAlert"
     -- Moderate playback volume to avoid apparent distortion/clipping.
-    staffSound.Volume=3.5
+    staffSound.Volume=2.3
     staffSound.Parent=game:GetService("SoundService")
     self._maid:Give(staffSound)
     -- Prefer GitHub-hosted custom audio (executor filesystem + getcustomasset).
