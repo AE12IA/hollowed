@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: experimental-client-no-stun-65
--- ReleaseNumber: 65
+-- Revision: climb-mana-companion-66
+-- ReleaseNumber: 66
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 65)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-65")
+    self._gui:SetAttribute("HOLLOWED_Release", 66)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-66")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-65")
+    configurationBox:AddLabel("color-v1 / JOIN-66")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10510,6 +10510,132 @@ function Window.new(manager, placeId)
         noStunEnabled=false
         clearNoStunConnections()
         noStunRespawn:Disconnect()
+    end
+    -- Optional companion to Better Mana Charge; deliberately separate from
+    -- its validated G state machine. Only retries mana start while actually
+    -- climbing, only with the physical G key down, and never pins G down.
+    local climbManaEnabled=false
+    local climbManaActive=false
+    local climbManaToken=0
+    local climbManaLastRequest=0
+    local climbManaPending=false
+    local climbManaStatus=movementBox:AddLabel("Climbing Mana: off")
+    local climbManaPlayer=game:GetService("Players").LocalPlayer
+    local function climbManaIsClimbing(character)
+        if not character then return false end
+        local marker=character:FindFirstChild("Climbing")
+        if marker and marker:IsA("BoolValue") and marker.Value then return true end
+        local root=character:FindFirstChild("HumanoidRootPart")
+        return root and root:FindFirstChild("ClimbingBody")~=nil or false
+    end
+    local function climbManaRecognized(character)
+        if not character then return false end
+        if character:FindFirstChild("Charge") then return true end
+        local state=character:FindFirstChild("ChargingMana")
+        return state and state:IsA("BoolValue") and state.Value or false
+    end
+    local function climbManaCanRequest(token,character)
+        return climbManaEnabled and climbManaActive and not self._closed
+            and climbManaToken==token and climbManaPlayer.Character==character
+            and UserInputService:IsKeyDown(Enum.KeyCode.G)
+            and climbManaIsClimbing(character)
+    end
+    local function climbManaStop()
+        climbManaToken+=1
+        climbManaActive=false
+        climbManaPending=false
+        climbManaLastRequest=0
+    end
+    local function climbManaAttempt(token,character)
+        if climbManaPending or not climbManaCanRequest(token,character)
+            or climbManaRecognized(character) then return end
+        local now=os.clock()
+        if now-climbManaLastRequest<0.7 then return end
+        climbManaLastRequest=now
+        climbManaPending=true
+        task.spawn(function()
+            local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
+            local ask=folder and folder:FindFirstChild("Ask")
+            if not (ask and ask:IsA("RemoteFunction")) then
+                if token==climbManaToken then
+                    climbManaPending=false
+                    climbManaStatus:SetText("Climbing Mana: Ask remote unavailable")
+                end
+                return
+            end
+            local ok,err=pcall(function()
+                ask:InvokeServer("ManaLoad",true)
+            end)
+            if token==climbManaToken then
+                climbManaPending=false
+                climbManaStatus:SetText(ok and "Climbing Mana: charge requested"
+                    or ("Climbing Mana: rejected/error "..tostring(err):sub(1,55)))
+            end
+            -- Do not issue false on G release: the original input controller
+            -- already handles charge release. Preserve Better Mana ownership.
+        end)
+    end
+    local function climbManaBegin()
+        if not climbManaEnabled or climbManaActive or self._closed then return end
+        local character=climbManaPlayer.Character
+        if not character then return end
+        climbManaActive=true
+        climbManaToken+=1
+        local token=climbManaToken
+        task.spawn(function()
+            while climbManaEnabled and climbManaActive and not self._closed
+                and climbManaToken==token and climbManaPlayer.Character==character
+                and UserInputService:IsKeyDown(Enum.KeyCode.G) do
+                if climbManaIsClimbing(character) then
+                    if climbManaRecognized(character) then
+                        climbManaStatus:SetText("Climbing Mana: charge active")
+                    else
+                        climbManaAttempt(token,character)
+                    end
+                else
+                    climbManaStatus:SetText("Climbing Mana: waiting for wall climb")
+                end
+                task.wait(0.18)
+            end
+            if token==climbManaToken then climbManaStop() end
+        end)
+    end
+    movementBox:AddToggle("HOLLOWED_ClimbingManaCharge",{
+        Text="Mana Charge While Climbing (Experimental)",
+        Default=false,
+        Tooltip="While holding physical G, retries charging during a wall climb; server may reject it.",
+        Callback=function(enabled)
+            if self._closed then return end
+            climbManaEnabled=enabled==true
+            if climbManaEnabled then
+                climbManaStatus:SetText("Climbing Mana: hold G while on a wall")
+                if UserInputService:IsKeyDown(Enum.KeyCode.G) then climbManaBegin() end
+            else
+                climbManaStop()
+                climbManaStatus:SetText("Climbing Mana: off")
+            end
+        end,
+    })
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
+        if not processed and input.KeyCode==Enum.KeyCode.G then climbManaBegin() end
+    end))
+    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
+        if input.KeyCode==Enum.KeyCode.G then
+            climbManaStop()
+            if climbManaEnabled and not self._closed then
+                climbManaStatus:SetText("Climbing Mana: G released")
+            end
+        end
+    end))
+    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
+        climbManaStop()
+    end))
+    self._maid:Give(climbManaPlayer.CharacterRemoving:Connect(function()
+        climbManaStop()
+    end))
+    self._climbManaCleanup=function()
+        climbManaEnabled=false
+        climbManaStop()
     end
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
@@ -11764,6 +11890,7 @@ function Window:Destroy()
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
+    if self._climbManaCleanup then self._climbManaCleanup() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
