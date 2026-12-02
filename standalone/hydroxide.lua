@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: player-health-esp-72
--- ReleaseNumber: 72
+-- Revision: player-health-esp-73
+-- ReleaseNumber: 73
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1526,6 +1526,56 @@ function PlayerESP:_track(player)
     if not self._enabled or player==game:GetService("Players").LocalPlayer then return end
     self._tracked[player]=self._tracked[player] or {}
 end
+-- Health in this experience is custom: the local MainUI receives Health/MaxHealth
+-- through UpdateUI, not Humanoid.Health. That event is not evidence that other
+-- players' HP is replicated. Only show values found on the specific player/model.
+local HEALTH_CURRENT_KEYS={"CurrentHealth","CurrentHP","Health","HP","HitPoints","HealthValue"}
+local HEALTH_MAX_KEYS={"MaxHealth","MaximumHealth","MaxHP","MaximumHP","MaxHitPoints","HealthMax"}
+local function playerHealthField(instance,keys)
+    if not instance then return nil end
+    for _,key in ipairs(keys) do
+        local attribute=instance:GetAttribute(key)
+        if type(attribute)=="number" and attribute==attribute and attribute>=0 and attribute<math.huge then
+            return attribute
+        end
+        local child=instance:FindFirstChild(key)
+        if child and (child:IsA("NumberValue") or child:IsA("IntValue")) then
+            local value=child.Value
+            if type(value)=="number" and value==value and value>=0 and value<math.huge then
+                return value
+            end
+        end
+    end
+    return nil
+end
+local function replicatedPlayerHealth(player,character)
+    local containers={character,player}
+    -- Only explicit health fields on a per-character stats container count;
+    -- modifier stats like ExtraHP are NOT an accurate current/max HP source.
+    if character then
+        table.insert(containers,character:FindFirstChild("HealthStats"))
+        table.insert(containers,character:FindFirstChild("Stats"))
+        table.insert(containers,character:FindFirstChild("TemporaryStats"))
+    end
+    for _,container in ipairs(containers) do
+        local current=playerHealthField(container,HEALTH_CURRENT_KEYS)
+        if current~=nil then
+            local maximum=playerHealthField(container,HEALTH_MAX_KEYS)
+            if maximum==nil then
+                for _,other in ipairs(containers) do
+                    maximum=playerHealthField(other,HEALTH_MAX_KEYS)
+                    if maximum~=nil then break end
+                end
+            end
+            -- Do not mix in Roblox's placeholder 100/100 humanoid values.
+            if maximum~=nil and maximum>0 then
+                return math.max(0,current),maximum
+            end
+            return math.max(0,current),nil
+        end
+    end
+    return nil,nil
+end
 function PlayerESP:_update()
     if not self._enabled then return end
     local localPlayer=game:GetService("Players").LocalPlayer
@@ -1629,19 +1679,22 @@ function PlayerESP:_update()
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
                 end
+                local realHealth,realMaxHealth=replicatedPlayerHealth(player,character)
                 if PLAYER_ESP_OPTIONS.Health then
-                    local current=math.max(0,humanoid.Health)
-                    local maximum=humanoid.MaxHealth
-                    if maximum>0 then
+                    if realHealth~=nil and realMaxHealth then
                         stats[#stats+1]=string.format("%d/%d HP",
-                            math.floor(current+0.5),math.floor(maximum+0.5))
+                            math.floor(realHealth+0.5),math.floor(realMaxHealth+0.5))
+                    elseif realHealth~=nil then
+                        stats[#stats+1]=string.format("%d HP (max ?)",math.floor(realHealth+0.5))
+                    else
+                        stats[#stats+1]="HP ?"
                     end
                 end
                 if data.healthBack then
-                    local maxHealth=humanoid.MaxHealth
-                    local healthPercent=maxHealth>0 and math.clamp(humanoid.Health/maxHealth,0,1) or 0
-                    data.healthBack.Visible=PLAYER_ESP_OPTIONS.Health and maxHealth>0
-                    if data.healthFill then
+                    local valid=PLAYER_ESP_OPTIONS.Health and realHealth~=nil and realMaxHealth~=nil and realMaxHealth>0
+                    data.healthBack.Visible=valid and true or false
+                    if valid and data.healthFill then
+                        local healthPercent=math.clamp(realHealth/realMaxHealth,0,1)
                         data.healthFill.Size=UDim2.fromScale(healthPercent,1)
                         data.healthFill.BackgroundColor3=Color3.fromRGB(
                             math.floor(230*(1-healthPercent)+65*healthPercent),
@@ -10386,8 +10439,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 72)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-72")
+    self._gui:SetAttribute("HOLLOWED_Release", 73)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-73")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10403,7 +10456,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-72")
+    configurationBox:AddLabel("color-v1 / JOIN-73")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
