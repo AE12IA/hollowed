@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: clean-feature-labels-80
--- ReleaseNumber: 80
+-- Revision: one-click-chest-81
+-- ReleaseNumber: 81
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1673,65 +1673,138 @@ function IngredientESP:Cleanup()
     table.clear(self._known)
 end
 
--- Experimental client-side chest prompt hold shortening.
--- Only touches ProximityPrompt instances belonging to ChestPreset_ objects.
--- A custom click-and-hold interaction or server-side timer is not bypassed.
+-- One-click ChestView "Collect All" experiment.
+-- ChestView's normal hold is client-side, but the server still authorizes ChestClaimAll.
 local InstantChestPickup={}
 InstantChestPickup.__index=InstantChestPickup
 function InstantChestPickup.new()
-    return setmetatable({_enabled=false,_connections={},_original={},_changed=0},InstantChestPickup)
+    return setmetatable({
+        _enabled=false,_connections={},_buttonConnection=nil,_button=nil,
+        _label=nil,_busy=false,_attempts=0,_confirmed=0,_lastClick=0,
+        _status="Off",
+    },InstantChestPickup)
 end
 function InstantChestPickup:Init() end
-function InstantChestPickup:_isChestPrompt(instance)
-    if not instance:IsA("ProximityPrompt") then return false end
-    local ancestor=instance.Parent
-    while ancestor and ancestor~=workspace do
-        if ancestor.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
-            return true
+function InstantChestPickup:_findChest()
+    local player=game:GetService("Players").LocalPlayer
+    local character=player and player.Character
+    local root=character and character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local nearest,nearestDistance=nil,15
+    -- Only run this scan when the user explicitly clicks Collect All.
+    for _,candidate in ipairs(workspace:GetDescendants()) do
+        if (candidate:IsA("Model") or candidate:IsA("BasePart"))
+            and candidate.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+            local ok,pivot=pcall(function()
+                return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
+            end)
+            if ok and pivot then
+                local distance=(root.Position-pivot).Magnitude
+                if distance<nearestDistance then
+                    nearest=candidate
+                    nearestDistance=distance
+                end
+            end
         end
-        ancestor=ancestor.Parent
     end
-    return false
+    return nearest
 end
-function InstantChestPickup:_check(instance)
-    if not self._enabled or not self:_isChestPrompt(instance) then return end
-    if self._original[instance]==nil then
-        self._original[instance]=instance.HoldDuration
-        self._changed+=1
+function InstantChestPickup:_click(button)
+    if not self._enabled or self._busy then return end
+    local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local main=pg and pg:FindFirstChild("MainUI")
+    local panel=main and main:FindFirstChild("ChestPanel",true)
+    if not panel or not panel.Visible or not button:IsDescendantOf(panel) then return end
+    if os.clock()-self._lastClick<0.7 then return end
+    local chest=self:_findChest()
+    if not chest then
+        self._status="No nearby ChestPreset_ object; request not sent"
+        return
     end
-    if instance.HoldDuration~=0 then instance.HoldDuration=0 end
+    self._lastClick=os.clock()
+    self._busy=true
+    self._attempts+=1
+    self._status="Requesting Collect All..."
+    task.spawn(function()
+        local ok,accepted,count,remaining=pcall(function()
+            local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules")
+            local core=require(modules.UI.UIKit.Core)
+            return core.TryAsk("ChestClaimAll",chest)
+        end)
+        self._busy=false
+        if not self._enabled then return end
+        if not ok then
+            self._status="Collect All error: "..tostring(accepted):sub(1,80)
+        elseif accepted and type(count)=="number" and count>0 then
+            self._confirmed+=1
+            self._status="Server confirmed "..math.floor(count).." items"
+            if type(remaining)=="table" and #remaining==0 then
+                pcall(function()
+                    local modules=game:GetService("ReplicatedStorage").Modules
+                    require(modules.UI.ChestView).Close()
+                end)
+            end
+            -- If the server reports leftovers, do not claim they were collected.
+            -- ChestView's ChestTaken listener can reconcile server updates.
+        else
+            self._status="Server did not confirm collection; normal hold is available"
+        end
+    end)
+end
+function InstantChestPickup:_bind()
+    if not self._enabled then return end
+    local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local main=pg and pg:FindFirstChild("MainUI")
+    local panel=main and main:FindFirstChild("ChestPanel",true)
+    local progress=panel and panel:FindFirstChild("Progress",true)
+    local button=progress and progress.Parent
+    if not (button and button:IsA("GuiButton")) then return end
+    if self._button~=button then
+        if self._buttonConnection then self._buttonConnection:Disconnect() end
+        self._button=button
+        self._buttonConnection=button.Activated:Connect(function()
+            self:_click(button)
+        end)
+        self._label=button:FindFirstChild("Label",true)
+        self._status="Collect All button connected"
+    end
+    if panel.Visible and self._label and self._label:IsA("TextLabel")
+        and not self._busy and self._label.Text:lower():find("hold to collect all",1,true) then
+        self._label.Text="CLICK TO COLLECT ALL"
+    end
 end
 function InstantChestPickup:Enable()
     if self._enabled then return end
     self._enabled=true
-    self._changed=0
-    local workspace=game:GetService("Workspace")
-    self._connections[#self._connections+1]=workspace.DescendantAdded:Connect(function(instance)
-        if instance:IsA("ProximityPrompt") then self:_check(instance) end
+    self._attempts=0
+    self._confirmed=0
+    self._status="Waiting for ChestView..."
+    local elapsed=0
+    self._connections[#self._connections+1]=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        elapsed+=dt
+        if elapsed<0.4 then return end
+        elapsed=0
+        self:_bind()
     end)
-    self._connections[#self._connections+1]=game:GetService("ProximityPromptService").PromptShown:Connect(function(prompt)
-        self:_check(prompt)
-    end)
-    task.spawn(function()
-        for index,instance in ipairs(workspace:GetDescendants()) do
-            if not self._enabled then return end
-            if instance:IsA("ProximityPrompt") then self:_check(instance) end
-            if index%350==0 then task.wait() end
-        end
-    end)
+    self:_bind()
 end
 function InstantChestPickup:GetStatus()
-    return tostring(self._changed).." chest prompts shortened (client only)"
+    return self._status.." | requests "..self._attempts.." / confirmed "..self._confirmed
 end
 function InstantChestPickup:Disable()
     if not self._enabled then return end
     self._enabled=false
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
-    for prompt,duration in pairs(self._original) do
-        if prompt.Parent then pcall(function() prompt.HoldDuration=duration end) end
-        self._original[prompt]=nil
+    if self._buttonConnection then self._buttonConnection:Disconnect() end
+    self._buttonConnection=nil
+    if self._label and self._label.Parent
+        and self._label:IsA("TextLabel") and self._label.Text=="CLICK TO COLLECT ALL" then
+        self._label.Text="Hold to collect all"
     end
+    self._button=nil
+    self._label=nil
+    self._status="Off"
 end
 function InstantChestPickup:Cleanup() self:Disable() end
 
@@ -10654,8 +10727,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 80)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-80")
+    self._gui:SetAttribute("HOLLOWED_Release", 81)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-81")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10672,7 +10745,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-80")
+    configurationBox:AddLabel("color-v1 / JOIN-81")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10697,7 +10770,7 @@ function Window.new(manager, placeId)
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
     addToggle(espBox, "InstantChestPickup", "Instant Chest Pickup (Experimental)",
-        "Changes chest ProximityPrompt hold to zero locally; does not affect custom click-hold or server validation")
+        "One click on the chest Collect All button; asks the server to claim items without the local hold timer")
     local instantChestStatus=espBox:AddLabel("Instant chest: OFF")
     local chestStatusElapsed=0
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
