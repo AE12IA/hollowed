@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: no-fall-cleanup-71
--- ReleaseNumber: 71
+-- Revision: player-health-esp-72
+-- ReleaseNumber: 72
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1499,6 +1499,7 @@ local PlayerESP = {}
 PlayerESP.__index = PlayerESP
 local PLAYER_ESP_OPTIONS = {
     Name=true,Box=true,Distance=true,Chams=false,
+    Health=true,
     Range=2000,
     StreamAssist=true,
     StreamRefreshInterval=1.5,
@@ -1559,13 +1560,31 @@ function PlayerESP:_update()
                     gui.Size=UDim2.fromOffset(215,60)
                     local label=Instance.new("TextLabel")
                     label.BackgroundTransparency=1
-                    label.Size=UDim2.fromScale(1,1)
+                    label.Size=UDim2.new(1,0,0,40)
                     label.Font=Enum.Font.GothamBold
                     label.TextSize=13
                     label.TextWrapped=true
                     label.TextColor3=Color3.fromRGB(255,255,255)
                     label.TextStrokeTransparency=0.25
                     label.Parent=gui
+                    local healthBack=Instance.new("Frame")
+                    healthBack.Name="HealthBarBackground"
+                    healthBack.AnchorPoint=Vector2.new(0.5,0)
+                    healthBack.Position=UDim2.new(0.5,0,0,43)
+                    healthBack.Size=UDim2.fromOffset(154,8)
+                    healthBack.BorderSizePixel=0
+                    healthBack.BackgroundColor3=Color3.fromRGB(28,28,32)
+                    healthBack.Parent=gui
+                    local healthOutline=Instance.new("UIStroke")
+                    healthOutline.Thickness=1
+                    healthOutline.Color=Color3.fromRGB(10,10,14)
+                    healthOutline.Parent=healthBack
+                    local healthFill=Instance.new("Frame")
+                    healthFill.Name="HealthFill"
+                    healthFill.Size=UDim2.fromScale(1,1)
+                    healthFill.BorderSizePixel=0
+                    healthFill.BackgroundColor3=Color3.fromRGB(70,220,90)
+                    healthFill.Parent=healthBack
                     gui.Parent=pg
                     local box=Instance.new("BoxHandleAdornment")
                     box.Name="HOLLOWED_PlayerBox"
@@ -1586,6 +1605,7 @@ function PlayerESP:_update()
                     highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
                     highlight.Parent=pg
                     data.gui,data.label,data.box,data.highlight=gui,label,box,highlight
+                    data.healthBack,data.healthFill=healthBack,healthFill
                 end
                 -- Known group staff use purple for their ESP decorations.
                 local staff=player:GetAttribute("HOLLOWED_StaffRole")~=nil
@@ -1605,6 +1625,25 @@ function PlayerESP:_update()
                 local stats={}
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
+                end
+                if PLAYER_ESP_OPTIONS.Health then
+                    local current=math.max(0,humanoid.Health)
+                    local maximum=humanoid.MaxHealth
+                    if maximum>0 then
+                        stats[#stats+1]=string.format("%d/%d HP",
+                            math.floor(current+0.5),math.floor(maximum+0.5))
+                    end
+                end
+                if data.healthBack then
+                    local maxHealth=humanoid.MaxHealth
+                    local healthPercent=maxHealth>0 and math.clamp(humanoid.Health/maxHealth,0,1) or 0
+                    data.healthBack.Visible=PLAYER_ESP_OPTIONS.Health and maxHealth>0
+                    if data.healthFill then
+                        data.healthFill.Size=UDim2.fromScale(healthPercent,1)
+                        data.healthFill.BackgroundColor3=Color3.fromRGB(
+                            math.floor(230*(1-healthPercent)+65*healthPercent),
+                            math.floor(62*(1-healthPercent)+218*healthPercent),72)
+                    end
                 end
                 if #stats>0 then fragments[#fragments+1]=table.concat(stats," | ") end
                 data.label.Text=table.concat(fragments,"\n")
@@ -10344,8 +10383,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 71)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-71")
+    self._gui:SetAttribute("HOLLOWED_Release", 72)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-72")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10400,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-71")
+    configurationBox:AddLabel("color-v1 / JOIN-72")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10415,6 +10454,15 @@ function Window.new(manager, placeId)
         if snakes then snakeStreamStatus:SetText("Snake chunks: "..snakes:GetSnakeStreamStatus()) end
     end))
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
+    playerBox:AddToggle("HOLLOWED_PlayerHealthESP",{
+        Text="Player Health ESP",
+        Default=true,
+        Tooltip="Show replicated player HP numbers and a live health bar with Player ESP.",
+        Callback=function(enabled)
+            if self._closed then return end
+            PLAYER_ESP_OPTIONS.Health=enabled==true
+        end,
+    })
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
