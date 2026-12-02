@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: directional-movement-vector-57
--- ReleaseNumber: 57
+-- Revision: save-config-manager-58
+-- ReleaseNumber: 58
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10231,8 +10231,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 57)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-57")
+    self._gui:SetAttribute("HOLLOWED_Release", 58)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-58")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10247,7 +10247,286 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-57")
+    configurationBox:AddLabel("color-v1 / JOIN-58")
+
+    -- HYDROXIDE-style named configs: local JSON files, with optional autoload.
+    -- Only HOLLOWED UI controls are serialized; transient join-player input
+    -- and save-manager controls are excluded. Better Mana Charge logic is untouched.
+    local saveBox=configTab:AddRightGroupbox("Save Config")
+    local fsEnv=type(getgenv)=="function" and getgenv() or _G
+    local fsWrite=fsEnv.writefile or writefile
+    local fsRead=fsEnv.readfile or readfile
+    local fsExists=fsEnv.isfile or isfile
+    local fsFolder=fsEnv.makefolder or makefolder
+    local fsIsFolder=fsEnv.isfolder or isfolder
+    local fsList=fsEnv.listfiles or listfiles
+    local fsDelete=fsEnv.delfile or delfile
+    local configRoot="HOLLOWED/configs/settings"
+    local autoloadPath=configRoot.."/autoload.txt"
+    local httpService=game:GetService("HttpService")
+    local saveStatus=saveBox:AddLabel("Saved locally; executor file access required")
+    local function initConfigFolder()
+        assert(type(fsWrite)=="function" and type(fsRead)=="function"
+            and type(fsFolder)=="function","executor file functions unavailable")
+        for _,path in ipairs({"HOLLOWED","HOLLOWED/configs",configRoot}) do
+            local exists=false
+            if type(fsIsFolder)=="function" then
+                local ok,v=pcall(fsIsFolder,path)
+                exists=ok and v==true
+            end
+            if not exists then
+                local ok,err=pcall(fsFolder,path)
+                if not ok and type(fsIsFolder)=="function" then
+                    local check,value=pcall(fsIsFolder,path)
+                    if not check or not value then error(err) end
+                elseif not ok then
+                    -- Existing folders are accepted by some executor APIs.
+                    local probe=pcall(fsWrite,path.."/.hollowed_test","ok")
+                    if not probe then error(err) end
+                end
+            end
+        end
+    end
+    local function configName(value)
+        local name=tostring(value or ""):gsub("^%s+",""):gsub("%s+$")
+        if #name<1 or #name>48 or not name:match("^[%w_ %-]+$") then
+            return nil
+        end
+        return name
+    end
+    local function filePresent(path)
+        if type(fsExists)=="function" then
+            local ok,exists=pcall(fsExists,path)
+            if ok then return exists==true end
+        end
+        if type(fsRead)=="function" then
+            return pcall(fsRead,path)
+        end
+        return false
+    end
+    local function readAutoload()
+        if not filePresent(autoloadPath) then return nil end
+        local ok,raw=pcall(fsRead,autoloadPath)
+        return ok and configName(raw) or nil
+    end
+    local function saveObjects()
+        local objects={}
+        for idx,obj in pairs(library.Toggles or {}) do
+            if type(idx)=="string" and idx:sub(1,9)=="HOLLOWED_"
+                and obj.Type=="Toggle" then
+                table.insert(objects,{idx=idx,type="Toggle",value=obj.Value==true})
+            end
+        end
+        for idx,obj in pairs(library.Options or {}) do
+            if type(idx)=="string" and idx:sub(1,9)=="HOLLOWED_"
+                and idx~="HOLLOWED_JoinUsername"
+                and idx~="HOLLOWED_SaveConfigName"
+                and idx~="HOLLOWED_SaveConfigList" then
+                local t=obj.Type
+                local item={idx=idx,type=t}
+                if t=="Slider" then
+                    item.value=tonumber(obj.Value)
+                elseif t=="Dropdown" then
+                    item.value=obj.Value
+                elseif t=="Input" then
+                    item.value=tostring(obj.Value or "")
+                elseif t=="ColorPicker" and typeof(obj.Value)=="Color3" then
+                    item.value=obj.Value:ToHex()
+                    item.transparency=obj.Transparency
+                elseif t=="KeyPicker" then
+                    item.value=obj.Value
+                    item.mode=obj.Mode
+                    item.modifiers=obj.Modifiers
+                else
+                    item=nil
+                end
+                if item then table.insert(objects,item) end
+            end
+        end
+        return objects
+    end
+    local function saveNamed(name)
+        local valid=configName(name)
+        if not valid then return false,"Invalid config name (letters, numbers, spaces, - or _)" end
+        local ok,err=pcall(function()
+            initConfigFolder()
+            fsWrite(configRoot.."/"..valid..".json",httpService:JSONEncode({
+                format=1,placeId=game.PlaceId,objects=saveObjects(),
+            }))
+        end)
+        return ok,err
+    end
+    local function loadNamed(name)
+        local valid=configName(name)
+        if not valid then return false,"Select a valid config" end
+        local ok,err=pcall(function()
+            initConfigFolder()
+            local path=configRoot.."/"..valid..".json"
+            assert(filePresent(path),"Config file not found")
+            local data=httpService:JSONDecode(fsRead(path))
+            assert(type(data)=="table" and type(data.objects)=="table"
+                and (data.placeId==nil or data.placeId==game.PlaceId),
+                "Invalid config or wrong game")
+            for _,item in ipairs(data.objects) do
+                if type(item)=="table" and type(item.idx)=="string"
+                    and item.idx:sub(1,9)=="HOLLOWED_" then
+                    local obj=(item.type=="Toggle" and library.Toggles
+                        or library.Options)[item.idx]
+                    if obj and obj.Type==item.type and type(obj.SetValue)=="function"
+                        and item.idx~="HOLLOWED_SaveConfigName"
+                        and item.idx~="HOLLOWED_SaveConfigList"
+                        and item.idx~="HOLLOWED_JoinUsername" then
+                        local applied,reason=pcall(function()
+                            if item.type=="Toggle" and type(item.value)=="boolean" then
+                                if obj.Value~=item.value then obj:SetValue(item.value) end
+                            elseif item.type=="Slider" and tonumber(item.value) then
+                                obj:SetValue(tonumber(item.value))
+                            elseif item.type=="Dropdown" and
+                                (type(item.value)=="string" or type(item.value)=="table") then
+                                obj:SetValue(item.value)
+                            elseif item.type=="Input" and type(item.value)=="string" then
+                                obj:SetValue(item.value)
+                            elseif item.type=="ColorPicker" and type(item.value)=="string" then
+                                obj:SetValueRGB(Color3.fromHex(item.value),item.transparency)
+                            elseif item.type=="KeyPicker" and type(item.value)=="string" then
+                                obj:SetValue({item.value,item.mode,item.modifiers})
+                            end
+                        end)
+                        if not applied then
+                            warn("[HOLLOWED] Config item "..item.idx..": "..tostring(reason))
+                        end
+                    end
+                end
+            end
+        end)
+        return ok,err
+    end
+    local function listConfigs()
+        local out={}
+        if type(fsList)~="function" then return out end
+        local ok,files=pcall(function()
+            initConfigFolder()
+            return fsList(configRoot)
+        end)
+        if ok and type(files)=="table" then
+            local seen={}
+            for _,path in ipairs(files) do
+                if type(path)=="string" then
+                    local name=path:gsub("\\","/"):match("([^/]+)%.json$")
+                    if name and configName(name) and not seen[name] then
+                        seen[name]=true
+                        table.insert(out,name)
+                    end
+                end
+            end
+        end
+        table.sort(out)
+        return out
+    end
+    local configInput=saveBox:AddInput("HOLLOWED_SaveConfigName",{
+        Text="Config name",Default="",Placeholder="My config",
+        Finished=true,MaxLength=48,
+    })
+    local configList=saveBox:AddDropdown("HOLLOWED_SaveConfigList",{
+        Text="Saved configs",Values=listConfigs(),AllowNull=true,
+    })
+    local function selectedName()
+        return configName(configList.Value) or configName(configInput.Value)
+    end
+    local function refreshList(selectName)
+        local files=listConfigs()
+        configList:SetValues(files)
+        if selectName and table.find(files,selectName) then
+            configList:SetValue(selectName)
+        elseif not (configList.Value and table.find(files,configList.Value)) then
+            configList:SetValue(nil)
+        end
+    end
+    local function reportSave(action,ok,err)
+        local message=ok and (action.." successful") or
+            (action.." failed: "..tostring(err):sub(1,120))
+        saveStatus:SetText(message)
+        self:Notify(message)
+    end
+    saveBox:AddButton("Create config",function()
+        local name=configName(configInput.Value)
+        if not name then reportSave("Create",false,"Enter a valid config name");return end
+        if filePresent(configRoot.."/"..name..".json") then
+            reportSave("Create",false,"Already exists; use Overwrite")
+            return
+        end
+        local ok,err=saveNamed(name)
+        reportSave("Create",ok,err)
+        if ok then refreshList(name) end
+    end)
+    saveBox:AddButton("Load config",function()
+        local name=selectedName()
+        local ok,err=loadNamed(name)
+        reportSave("Load",ok,err)
+    end)
+    saveBox:AddButton("Overwrite config",function()
+        local name=selectedName()
+        if not name or not filePresent(configRoot.."/"..name..".json") then
+            reportSave("Overwrite",false,"Select an existing config")
+            return
+        end
+        local ok,err=saveNamed(name)
+        reportSave("Overwrite",ok,err)
+        if ok then refreshList(name) end
+    end)
+    saveBox:AddButton("Delete config",function()
+        local name=selectedName()
+        if type(fsDelete)~="function" or not name then
+            reportSave("Delete",false,"Select a config; delfile required")
+            return
+        end
+        local ok,err=pcall(function()
+            assert(filePresent(configRoot.."/"..name..".json"),"Config not found")
+            fsDelete(configRoot.."/"..name..".json")
+            if readAutoload()==name then fsDelete(autoloadPath) end
+        end)
+        reportSave("Delete",ok,err)
+        if ok then refreshList(nil) end
+    end)
+    saveBox:AddButton("Refresh list",function()
+        refreshList()
+        saveStatus:SetText("Config list refreshed")
+    end)
+    local autoloadLabel=saveBox:AddLabel("Autoload: "..(readAutoload() or "none"))
+    saveBox:AddButton("Set as autoload",function()
+        local name=selectedName()
+        if not name or not filePresent(configRoot.."/"..name..".json") then
+            reportSave("Autoload",false,"Select a saved config")
+            return
+        end
+        local ok,err=pcall(function()
+            initConfigFolder()
+            fsWrite(autoloadPath,name)
+        end)
+        reportSave("Autoload",ok,err)
+        if ok then autoloadLabel:SetText("Autoload: "..name) end
+    end)
+    saveBox:AddButton("Reset autoload",function()
+        local ok,err=pcall(function()
+            if filePresent(autoloadPath) then
+                assert(type(fsDelete)=="function","delfile required")
+                fsDelete(autoloadPath)
+            end
+        end)
+        reportSave("Reset autoload",ok,err)
+        if ok then autoloadLabel:SetText("Autoload: none") end
+    end)
+    -- Avoid toggling settings before all controls and callbacks are registered.
+    task.defer(function()
+        task.wait(1)
+        if self._closed then return end
+        local name=readAutoload()
+        if name then
+            local ok,err=loadNamed(name)
+            reportSave("Autoload "..name,ok,err)
+        end
+    end)
+
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
