@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: instant-chest-prompt-test-78
--- ReleaseNumber: 78
+-- Revision: infinite-yield-noclip-79
+-- ReleaseNumber: 79
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1734,6 +1734,73 @@ function InstantChestPickup:Disable()
     end
 end
 function InstantChestPickup:Cleanup() self:Disable() end
+
+-- Infinite Yield-style noclip: continuously disables collision on local character
+-- BaseParts. On disable, restores each part's remembered collision setting.
+local InfiniteYieldNoclip={}
+InfiniteYieldNoclip.__index=InfiniteYieldNoclip
+function InfiniteYieldNoclip.new()
+    return setmetatable({
+        _enabled=false,_connections={},_characterConnections={},
+        _character=nil,_original=setmetatable({},{__mode="k"}),
+    },InfiniteYieldNoclip)
+end
+function InfiniteYieldNoclip:Init() end
+function InfiniteYieldNoclip:_apply(part)
+    if not self._enabled or not part:IsA("BasePart") then return end
+    if self._original[part]==nil then
+        self._original[part]=part.CanCollide
+    end
+    if part.CanCollide then part.CanCollide=false end
+end
+function InfiniteYieldNoclip:_attach(character)
+    for _,connection in ipairs(self._characterConnections) do connection:Disconnect() end
+    table.clear(self._characterConnections)
+    self._character=character
+    if not character then return end
+    -- Apply to newly created limbs/accessories without scanning all Workspace.
+    self._characterConnections[#self._characterConnections+1]=character.DescendantAdded:Connect(function(instance)
+        if instance:IsA("BasePart") then self:_apply(instance) end
+    end)
+    for _,instance in ipairs(character:GetDescendants()) do
+        if instance:IsA("BasePart") then self:_apply(instance) end
+    end
+end
+function InfiniteYieldNoclip:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    local players=game:GetService("Players")
+    local player=players.LocalPlayer
+    if not player then return end
+    self._connections[#self._connections+1]=player.CharacterAdded:Connect(function(character)
+        self:_attach(character)
+    end)
+    self._connections[#self._connections+1]=game:GetService("RunService").Stepped:Connect(function()
+        local character=player.Character
+        if character~=self._character then self:_attach(character) end
+        if not character then return end
+        for _,part in ipairs(character:GetDescendants()) do
+            if part:IsA("BasePart") then self:_apply(part) end
+        end
+    end)
+    self:_attach(player.Character)
+end
+function InfiniteYieldNoclip:Disable()
+    if not self._enabled then return end
+    self._enabled=false
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for _,connection in ipairs(self._characterConnections) do connection:Disconnect() end
+    table.clear(self._characterConnections)
+    self._character=nil
+    for part,wasCollidable in pairs(self._original) do
+        if part.Parent then
+            pcall(function() part.CanCollide=wasCollidable end)
+        end
+        self._original[part]=nil
+    end
+end
+function InfiniteYieldNoclip:Cleanup() self:Disable() end
 
 -- Player ESP based on HYDROXIDE's core Name / Box / Range / Chams options.
 -- Uses standard client-side player and character objects; game-specific mana,
@@ -10587,8 +10654,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 78)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-78")
+    self._gui:SetAttribute("HOLLOWED_Release", 79)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-79")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10605,7 +10672,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-78")
+    configurationBox:AddLabel("color-v1 / JOIN-79")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10682,6 +10749,8 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
+    addToggle(movementBox, "InfiniteYieldNoclip", "Noclip (Infinite Yield)",
+        "Continuously disables collision on your character locally; server collision checks may still apply")
     movementBox:AddToggle("HOLLOWED_DirectionalManaRun", {
         Text="Directional Mana Run",
         Default=false,
@@ -12237,6 +12306,7 @@ local PLACE_FEATURES = {
         -- ChestESP provided by bundle
         manager:RegisterFeature("ChestESP", ChestESP.new())
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
+        manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
