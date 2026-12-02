@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-audio-volume-60
--- ReleaseNumber: 60
+-- Revision: snake-esp-61
+-- ReleaseNumber: 61
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1213,6 +1213,7 @@ local INTEREST_POINT_TYPES = {
     Brazier = {prefix="FireplaceCageInteraction_",label="Brazier",color=Color3.fromRGB(255,137,88)},
     WallRoots = {prefix="WallOfRoots_",label="Wall of Roots",color=Color3.fromRGB(135,232,140)},
     ElementalDoor = {prefix="ElementalDoor_",label="Elemental Door",color=Color3.fromRGB(134,177,255)},
+    Snake = {prefix="Snake",label="Snake",color=Color3.fromRGB(118,245,156)},
 }
 function InterestPointESP.new(kind)
     assert(INTEREST_POINT_TYPES[kind],"Unknown World ESP type")
@@ -1223,6 +1224,16 @@ function InterestPointESP.new(kind)
 end
 function InterestPointESP:Init() end
 function InterestPointESP:_matches(instance)
+    if self._kind=="Snake" then
+        -- Snake rigs are Models. Never track SnakeAttack/SnakeChi Sounds,
+        -- animation assets, or parts whose names merely start with Snake.
+        if not instance:IsA("Model") then return false end
+        local name=instance.Name
+        if name~="Snake" and name:sub(1,6)~="Snake_" and name:sub(1,6)~="Snake-" then
+            return false
+        end
+        return instance:IsDescendantOf(workspace)
+    end
     return (instance:IsA("Model") or instance:IsA("BasePart") or instance:IsA("Folder"))
         and instance.Name:sub(1,#self._def.prefix)==self._def.prefix
 end
@@ -1280,7 +1291,7 @@ function InterestPointESP:_refresh()
             local part=self:_part(item)
             if part and part:IsDescendantOf(workspace) then
                 local distance=(part.Position-cameraPos).Magnitude
-                if distance<=2000 and not WorldProgress:IsCollected(self._kind,item,part) then
+                if distance<=2000 and (self._kind=="Snake" or not WorldProgress:IsCollected(self._kind,item,part)) then
                     candidates[#candidates+1]={item=item,data=data,part=part,distance=distance}
                 else
                     if data.gui then data.gui.Enabled=false end
@@ -1319,7 +1330,7 @@ function InterestPointESP:_refresh()
                 data.part,data.gui,data.label=entry.part,gui,text
             end
             data.gui.Enabled=true
-            data.label.Text=string.format("%s [%dm]",self._def.label,math.floor(entry.distance+0.5))
+            data.label.Text=string.format("%s [%d studs]",self._def.label,math.floor(entry.distance+0.5))
             if index<=30 and not data.outline then
                 local h=Instance.new("Highlight")
                 h.Name="HOLLOWED_WorldOutline_"..self._kind
@@ -10231,8 +10242,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 60)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-60")
+    self._gui:SetAttribute("HOLLOWED_Release", 61)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-61")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10247,7 +10258,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-60")
+    configurationBox:AddLabel("color-v1 / JOIN-61")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10278,6 +10289,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
+    addToggle(espBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
@@ -11281,7 +11293,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "SnakeESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -11581,6 +11593,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("BrazierESP", InterestPointESP.new("Brazier"))
         manager:RegisterFeature("WallRootsESP", InterestPointESP.new("WallRoots"))
         manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
+        manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
         manager:RegisterFeature("PlayerESP", PlayerESP.new())
     end,
 }
