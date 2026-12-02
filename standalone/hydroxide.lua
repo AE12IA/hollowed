@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: climb-speed-boost-69
--- ReleaseNumber: 69
+-- Revision: no-fall-experimental-70
+-- ReleaseNumber: 70
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 69)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-69")
+    self._gui:SetAttribute("HOLLOWED_Release", 70)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-70")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-69")
+    configurationBox:AddLabel("color-v1 / JOIN-70")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10610,6 +10610,130 @@ function Window.new(manager, placeId)
             climbSpeedCharacterConnection=nil
         end
         climbSpeedRestore()
+    end
+    -- Experimental No Fall: exact CharEvent("FallDamage") interception.
+    -- Only one source pathway (water entry) was confirmed in the decompilation.
+    -- Soft Landing is an optional physics experiment for ordinary falls.
+    local noFallPlayer=game:GetService("Players").LocalPlayer
+    local noFallState=nil
+    local noFallSoftEnabled=false
+    local noFallLastStep=0
+    local noFallSoftCount=0
+    local noFallStatus=movementBox:AddLabel("No Fall: off")
+    local noFallSoftStatus=movementBox:AddLabel("Soft Landing: off")
+    local function getNoFallHookState()
+        local environment=_G
+        if type(getgenv)=="function" then
+            local ok,result=pcall(getgenv)
+            if ok and type(result)=="table" then environment=result end
+        end
+        local state=rawget(environment,"HOLLOWED_NoFallHook_v1")
+        if state then return state end
+        state={enabled=false,intercepted=0,installed=false}
+        rawset(environment,"HOLLOWED_NoFallHook_v1",state)
+        return state
+    end
+    local function installNoFallHook()
+        local state=getNoFallHookState()
+        noFallState=state
+        if state.installed then return true end
+        if type(hookmetamethod)~="function" or type(getnamecallmethod)~="function" then
+            return false,"executor does not expose namecall hooks"
+        end
+        local previous
+        local function intercept(target,...)
+            if state.enabled and getnamecallmethod()=="FireServer"
+                and typeof(target)=="Instance" and target.Name=="CharEvent"
+                and target.Parent==noFallPlayer.Character then
+                local action=select(1,...)
+                if action=="FallDamage" then
+                    state.intercepted+=1
+                    return nil
+                end
+            end
+            return previous(target,...)
+        end
+        local wrapper=type(newcclosure)=="function" and newcclosure(intercept) or intercept
+        local ok,result=pcall(function()
+            return hookmetamethod(game,"__namecall",wrapper)
+        end)
+        if not ok or type(result)~="function" then
+            return false,"could not install namecall hook"
+        end
+        previous=result
+        state.installed=true
+        return true
+    end
+    movementBox:AddToggle("HOLLOWED_NoFallDamage",{
+        Text="No Fall Damage (Experimental)",
+        Default=false,
+        Tooltip="Suppresses the exact character FallDamage remote only when namecall hooks are available. Does not guarantee immunity.",
+        Callback=function(enabled)
+            if self._closed then return end
+            local state=getNoFallHookState()
+            noFallState=state
+            if enabled then
+                local ok,reason=installNoFallHook()
+                state.enabled=ok
+                if ok then
+                    noFallStatus:SetText("No Fall: intercepting FallDamage (water pathway)")
+                else
+                    noFallStatus:SetText("No Fall: unavailable - "..tostring(reason))
+                end
+            else
+                state.enabled=false
+                noFallStatus:SetText("No Fall: off ("..tostring(state.intercepted).." blocked)")
+            end
+        end,
+    })
+    local noFallRayParams=RaycastParams.new()
+    noFallRayParams.FilterType=Enum.RaycastFilterType.Exclude
+    noFallRayParams.RespectCanCollide=true
+    movementBox:AddToggle("HOLLOWED_SoftLanding",{
+        Text="Soft Landing (Experimental)",
+        Default=false,
+        Tooltip="Attempts to reduce local impact velocity near the ground; may cause rubberbanding, does not prevent server damage.",
+        Callback=function(enabled)
+            if self._closed then return end
+            noFallSoftEnabled=enabled==true
+            noFallSoftStatus:SetText(noFallSoftEnabled
+                and "Soft Landing: monitoring descent" or "Soft Landing: off")
+        end,
+    })
+    self._maid:Give(RunService.Heartbeat:Connect(function()
+        if self._closed then return end
+        if noFallState and noFallState.enabled and noFallState.intercepted>0 then
+            local count=noFallState.intercepted
+            if count~=self._noFallLastCount then
+                self._noFallLastCount=count
+                noFallStatus:SetText("No Fall: blocked "..count.." FallDamage report(s)")
+            end
+        end
+        if not noFallSoftEnabled then return end
+        local now=os.clock()
+        if now-noFallLastStep<0.06 then return end
+        noFallLastStep=now
+        local character=noFallPlayer.Character
+        if not character then return end
+        local root=character:FindFirstChild("HumanoidRootPart")
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        if not (root and humanoid and humanoid.Health>0) then return end
+        if character:GetAttribute("Ziplining")
+            or (character:FindFirstChild("Swimming") and character.Swimming.Value)
+            or root:FindFirstChild("ClimbingBody")
+            or humanoid:GetState()==Enum.HumanoidStateType.Physics then return end
+        local velocity=root.AssemblyLinearVelocity
+        if velocity.Y>=-38 then return end
+        noFallRayParams.FilterDescendantsInstances={character}
+        local hit=workspace:Raycast(root.Position,Vector3.new(0,-8,0),noFallRayParams)
+        if not hit then return end
+        root.AssemblyLinearVelocity=Vector3.new(velocity.X,-12,velocity.Z)
+        noFallSoftCount+=1
+        noFallSoftStatus:SetText("Soft Landing: slowed "..noFallSoftCount.." descent(s)")
+    end))
+    self._noFallCleanup=function()
+        if noFallState then noFallState.enabled=false end
+        noFallSoftEnabled=false
     end
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
@@ -11865,6 +11989,7 @@ function Window:Destroy()
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
+    if self._noFallCleanup then self._noFallCleanup() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
