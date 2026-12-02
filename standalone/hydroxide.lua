@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: directional-side-fps-fix-56
--- ReleaseNumber: 56
+-- Revision: directional-movement-vector-57
+-- ReleaseNumber: 57
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9974,15 +9974,16 @@ local function startServerHop(mode,notify)
 end
 
 -- Directional Mana Run: physical double-tap S/A/D within 200ms.
--- Sprint initiation uses a short W/Up pulse; side runs release W before
--- holding their Left/Right arrow so A/D cannot force diagonal travel.
--- Synthetic input is event-driven (never per-frame) to avoid FPS stalls.
+-- S retains the existing Backwards.ahk-style combination. A/D keep the
+-- sprint-activating W key but override the local movement vector sideways.
+-- Only one lightweight move update runs per frame; no per-frame key synthesis.
 local DirectionalManaRun={}
 DirectionalManaRun.__index=DirectionalManaRun
 function DirectionalManaRun.new(notify)
     return setmetatable({
         enabled=false,active=nil,pressed={},lastTap={},sequence=0,
         connections={},held={},notify=notify,virtual=nil,syntheticSending=false,
+        sideBound=false,sideBindName="HOLLOWED_ManaSideMove",
     },DirectionalManaRun)
 end
 local manaCodes={
@@ -10039,9 +10040,42 @@ function DirectionalManaRun:_key(key,down)
     if down then self.held[key]=true else self.held[key]=nil end
     return true
 end
+function DirectionalManaRun:_unbindSide()
+    if self.sideBound then
+        self.sideBound=false
+        pcall(function()
+            game:GetService("RunService"):UnbindFromRenderStep(self.sideBindName)
+        end)
+    end
+end
+function DirectionalManaRun:_bindSide(key)
+    self:_unbindSide()
+    local direction=key==Enum.KeyCode.A and -1 or 1
+    local players=game:GetService("Players")
+    local humanoid=nil
+    local lastCharacter=nil
+    local seq=self.sequence
+    self.sideBound=true
+    game:GetService("RunService"):BindToRenderStep(
+        self.sideBindName,Enum.RenderPriority.Input.Value+102,function()
+            if not self.enabled or self.sequence~=seq or self.active~=key
+                or not self.pressed[key] then return end
+            local character=players.LocalPlayer.Character
+            if character~=lastCharacter then
+                lastCharacter=character
+                humanoid=character and character:FindFirstChildOfClass("Humanoid")
+            end
+            if humanoid and humanoid.Parent and humanoid.Health>0 then
+                -- Override the game's combined W + A/D movement after its
+                -- standard player controls, without calling synthetic input.
+                humanoid:Move(Vector3.new(direction,0,0),true)
+            end
+        end)
+end
 function DirectionalManaRun:Stop()
     self.sequence+=1
     self.active=nil
+    self:_unbindSide()
     for key in pairs(self.held) do
         self:_send(key,false)
         self.held[key]=nil
@@ -10059,17 +10093,16 @@ function DirectionalManaRun:_start(key)
                 and self.active==key and self.pressed[key]
         end
         if not current() then return end
-        -- A single W pulse starts the original sprint sequence. Critically,
-        -- only S retains W: A/D release it to keep movement purely lateral.
+        -- Match the backward sprint's original W initiation.
+        -- For A/D, the movement vector is overridden to pure left/right
+        -- rather than releasing W and losing the sprint state.
         if not self:_key(Enum.KeyCode.W,true) then return end
         task.wait(0.01)
         if not current() then return end
         if not self:_key(Enum.KeyCode.W,false) then return end
         task.wait(0.01)
         if not current() then return end
-        if key==Enum.KeyCode.S then
-            if not self:_key(Enum.KeyCode.W,true) then return end
-        end
+        if not self:_key(Enum.KeyCode.W,true) then return end
         if not self:_key(Enum.KeyCode.Up,true) then return end
         if not self:_key(Enum.KeyCode.Up,false) then return end
         if not current() then return end
@@ -10077,7 +10110,11 @@ function DirectionalManaRun:_start(key)
         if not self:_key(arrow,true) then return end
         if not self:_key(arrow,false) then return end
         if not current() then return end
-        self:_key(arrow,true)
+        if not self:_key(arrow,true) then return end
+        if key==Enum.KeyCode.A or key==Enum.KeyCode.D then
+            -- Do not synthesize W release/press on physical W changes.
+            self:_bindSide(key)
+        end
     end)
 end
 function DirectionalManaRun:Enable()
@@ -10194,8 +10231,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 56)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-56")
+    self._gui:SetAttribute("HOLLOWED_Release", 57)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-57")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10210,7 +10247,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-56")
+    configurationBox:AddLabel("color-v1 / JOIN-57")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
