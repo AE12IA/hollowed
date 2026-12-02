@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: snake-chunk-streaming-63
--- ReleaseNumber: 63
+-- Revision: snake-stream-debug-64
+-- ReleaseNumber: 64
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1222,6 +1222,7 @@ function InterestPointESP.new(kind)
         _tracked={},_connections={},_elapsed=0,_generation=0,
         _streamEnabled=false,_streamElapsed=0,_streamIndex=0,
         _streamPending=0,_streamNextRequest=0,_streamRequests={},
+        _streamStatus="Off",_streamCompleted=0,_streamFailed=0,_streamCursor=0,
     },InterestPointESP)
 end
 function InterestPointESP:Init() end
@@ -1357,17 +1358,36 @@ function InterestPointESP:SetSnakeStreaming(enabled)
     if self._kind~="Snake" then return end
     self._streamEnabled=enabled==true
     self._streamElapsed=0
+    self._streamNextRequest=0
+    self._streamStatus=self._streamEnabled and "Waiting for Snake ESP and replicated snakes" or "Off"
+end
+function InterestPointESP:GetSnakeStreamStatus()
+    if self._kind~="Snake" then return "Not a snake controller" end
+    if not self._streamEnabled then return "Off" end
+    if not self._enabled then return "Enable Snake ESP first" end
+    local found=0
+    local positioned=0
+    for model in pairs(self._tracked) do
+        if model:IsDescendantOf(workspace) then
+            found+=1
+            if self:_part(model) then positioned+=1 end
+        end
+    end
+    return tostring(self._streamStatus)
+        .." | detected "..found.." (positioned "..positioned..")"
+        .." | completed "..self._streamCompleted
+        .." / failed "..self._streamFailed
 end
 function InterestPointESP:_requestSnakeChunks()
     if self._kind~="Snake" or not self._enabled or not self._streamEnabled then return end
     local now=os.clock()
-    -- A stalled streaming call must never monopolize updates or queue unbounded work.
+    -- Expire only bookkeeping leases; these are hints, not persistent terrain pins.
     for id,expires in pairs(self._streamRequests) do
         if expires<=now then self._streamRequests[id]=nil end
     end
     local pending=0
     for _ in pairs(self._streamRequests) do pending+=1 end
-    if pending>=2 or now<self._streamNextRequest then return end
+    if pending>=3 or now<self._streamNextRequest then return end
     local candidates={}
     for model in pairs(self._tracked) do
         if model:IsDescendantOf(workspace) then
@@ -1377,25 +1397,49 @@ function InterestPointESP:_requestSnakeChunks()
             end
         end
     end
-    if #candidates==0 then return end
+    if #candidates==0 then
+        self._streamStatus="No replicated snake models with positions"
+        return
+    end
     table.sort(candidates,function(a,b)
         return a.model:GetFullName()<b.model:GetFullName()
     end)
     self._streamIndex=self._streamIndex%#candidates+1
     local target=candidates[self._streamIndex].part.Position
     self._streamNextRequest=now+1.5
+    self._streamCursor=(self._streamCursor%4)+1
+    local radius=120
+    local offsets={
+        Vector3.new(radius,0,0),Vector3.new(0,0,radius),
+        Vector3.new(-radius,0,0),Vector3.new(0,0,-radius)
+    }
+    -- Match observe refresh: request the center and one surrounding chunk.
+    local locations={target,target+offsets[self._streamCursor]}
     local token=self._generation
-    local requestId=tostring(token)..":"..tostring(self._streamIndex)..":"..tostring(now)
-    self._streamRequests[requestId]=now+4
     local player=game:GetService("Players").LocalPlayer
-    task.spawn(function()
-        if player then
-            pcall(function() player:RequestStreamAroundAsync(target,1) end)
-        end
-        if token==self._generation then
+    self._streamStatus="Requesting center + adjacent chunk"
+    for index,position in ipairs(locations) do
+        if pending>=3 then break end
+        local requestId=tostring(token)..":"..tostring(self._streamIndex)
+            ..":"..tostring(index)..":"..tostring(now)
+        self._streamRequests[requestId]=now+4
+        pending+=1
+        task.spawn(function()
+            local ok,err=pcall(function()
+                assert(player,"LocalPlayer unavailable")
+                player:RequestStreamAroundAsync(position,1)
+            end)
+            if token~=self._generation then return end
             self._streamRequests[requestId]=nil
-        end
-    end)
+            if ok then
+                self._streamCompleted+=1
+                self._streamStatus="Requests completed (terrain not guaranteed)"
+            else
+                self._streamFailed+=1
+                self._streamStatus="Request rejected: "..tostring(err):sub(1,90)
+            end
+        end)
+    end
 end
 function InterestPointESP:Enable()
     if self._enabled then return end
@@ -1439,6 +1483,7 @@ function InterestPointESP:Disable()
     self._streamElapsed=0
     self._streamIndex=0
     self._streamNextRequest=0
+    self._streamStatus=self._streamEnabled and "Snake ESP off" or "Off"
     table.clear(self._streamRequests)
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
@@ -10299,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 63)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-63")
+    self._gui:SetAttribute("HOLLOWED_Release", 64)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-64")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10316,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-63")
+    configurationBox:AddLabel("color-v1 / JOIN-64")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10348,16 +10393,27 @@ function Window.new(manager, placeId)
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
+    local snakeStreamStatus=enemyBox:AddLabel("Snake chunks: Off")
     enemyBox:AddToggle("HOLLOWED_SnakeChunkLoading", {
         Text="Load chunks around snakes",
         Default=false,
-        Tooltip="Requests terrain near already-replicated snakes every 1.5s (up to 2 concurrent requests).",
+        Tooltip="Requests center + nearby terrain around known snakes every 1.5s; Roblox controls streaming.",
         Callback=function(enabled)
             if self._closed then return end
             local snakes=manager._features and manager._features.SnakeESP
             if snakes then snakes:SetSnakeStreaming(enabled) end
+            snakeStreamStatus:SetText("Snake chunks: "..(snakes and snakes:GetSnakeStreamStatus() or "Not available"))
         end,
     })
+    local snakeStatusElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        snakeStatusElapsed+=dt
+        if snakeStatusElapsed<1.5 then return end
+        snakeStatusElapsed=0
+        local snakes=manager._features and manager._features.SnakeESP
+        if snakes then snakeStreamStatus:SetText("Snake chunks: "..snakes:GetSnakeStreamStatus()) end
+    end))
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
