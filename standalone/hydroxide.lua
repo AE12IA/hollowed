@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: snake-esp-61
--- ReleaseNumber: 61
+-- Revision: enemy-esp-category-62
+-- ReleaseNumber: 62
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10242,14 +10242,15 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 61)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-61")
+    self._gui:SetAttribute("HOLLOWED_Release", 62)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-62")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
     local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
+    local enemyBox = visualTab:AddLeftGroupbox("Enemy ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
     local proximityBox = visualTab:AddLeftGroupbox("Proximity Notifier")
     local staffBox = utilityTab:AddRightGroupbox("Staff Detection")
@@ -10258,7 +10259,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-61")
+    configurationBox:AddLabel("color-v1 / JOIN-62")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10289,7 +10290,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
-    addToggle(espBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
+    addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
