@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: infinite-yield-noclip-79
--- ReleaseNumber: 79
+-- Revision: clean-feature-labels-80
+-- ReleaseNumber: 80
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10654,8 +10654,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 79)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-79")
+    self._gui:SetAttribute("HOLLOWED_Release", 80)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-80")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10672,7 +10672,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-79")
+    configurationBox:AddLabel("color-v1 / JOIN-80")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10741,7 +10741,7 @@ function Window.new(manager, placeId)
         local snakes=manager._features and manager._features.SnakeESP
         if snakes then snakeStreamStatus:SetText("Snake chunks: "..snakes:GetSnakeStreamStatus()) end
     end))
-    addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
+    addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only replicated Heal Plants; last-seen positions are unconfirmed")
     addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only replicated Reizoko; last-seen positions are unconfirmed")
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only replicated Vanta Black; last-seen positions are unconfirmed")
@@ -10749,7 +10749,7 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
-    addToggle(movementBox, "InfiniteYieldNoclip", "Noclip (Infinite Yield)",
+    addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
     movementBox:AddToggle("HOLLOWED_DirectionalManaRun", {
         Text="Directional Mana Run",
@@ -11728,7 +11728,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_BetterManaCharge",{
         Text="Better Mana Charge",
         Default=false,
-        Tooltip="HYDROXIDE-style: when G is held, retry ManaLoad only when Charge/ChargingMana is absent; ping-adjusted.",
+        Tooltip="When G is held, retry ManaLoad only when Charge/ChargingMana is absent; ping-adjusted.",
         Callback=function(enabled)
             betterManaEnabled=enabled==true
             if not betterManaEnabled then
@@ -12030,7 +12030,7 @@ function Window.new(manager, placeId)
     configurationBox:AddButton("Unload HOLLOWED", function()
         self:Destroy()
     end)
-    configurationBox:AddLabel("GUI license: GPL-3.0-or-later (original HYDROXIDE)")
+    configurationBox:AddLabel("GUI license: GPL-3.0-or-later")
 
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         self:_syncToggle(id)
@@ -12118,7 +12118,7 @@ end
 
 function Window:_diagnosticsText()
     local lines = {
-        "HOLLOWED | ORIGINAL HYDROXIDE STYLE",
+        "HOLLOWED | DIAGNOSTICS",
         "Captured at " .. os.date("%Y-%m-%d %H:%M:%S"),
         "LOCAL CLIENT ONLY - server authority unavailable",
         "Controller: " .. self:_activeController(),
