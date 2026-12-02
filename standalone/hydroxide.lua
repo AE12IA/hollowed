@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: defaults-sound-off-chest-on-82
--- ReleaseNumber: 82
+-- Revision: clean-status-labels-83
+-- ReleaseNumber: 83
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10727,8 +10727,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 82)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-82")
+    self._gui:SetAttribute("HOLLOWED_Release", 83)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-83")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10745,7 +10745,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-82")
+    configurationBox:AddLabel("color-v1 / JOIN-83")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10848,7 +10848,7 @@ function Window.new(manager, placeId)
     local noStunWatched=nil
     local noStunCharacter=nil
     local noStunClearCount=0
-    local noStunStatus=movementBox:AddLabel("No Stun: off (client-side experiment)")
+    local noStunStatus={SetText=function() end}
     local function clearNoStunConnections()
         for _,conn in ipairs(noStunConnections) do
             pcall(function() conn:Disconnect() end)
@@ -10927,7 +10927,7 @@ function Window.new(manager, placeId)
     local climbSpeedOriginals=setmetatable({},{__mode="k"})
     local climbSpeedCharacterConnection=nil
     local climbSpeedValueConnection=nil
-    local climbSpeedStatus=movementBox:AddLabel("Climb Speed Boost: off")
+    local climbSpeedStatus={SetText=function() end}
     local function climbSpeedDisconnectValue()
         if climbSpeedValueConnection then
             climbSpeedValueConnection:Disconnect()
@@ -11022,7 +11022,7 @@ function Window.new(manager, placeId)
     -- Only one source pathway (water entry) was confirmed in the decompilation.
     local noFallPlayer=game:GetService("Players").LocalPlayer
     local noFallState=nil
-    local noFallStatus=movementBox:AddLabel("No Fall: off")
+    local noFallStatus={SetText=function() end}
     local function getNoFallHookState()
         local environment=_G
         if type(getgenv)=="function" then
@@ -11266,8 +11266,6 @@ function Window.new(manager, placeId)
             self:Notify("Join Server ID: "..tostring(err):sub(1,180))
         end
     end)
-    serverBox:AddLabel("Exclude visited servers for 10 min (RAM).")
-    serverBox:AddLabel("Newest/Oldest use first-seen estimates.")
     serverBox:AddToggle("HOLLOWED_HopAutoExecute", {
         Text="Auto Execute After Server Hop",
         Default=getHopAutoExecute(),
@@ -11728,7 +11726,7 @@ function Window.new(manager, placeId)
     local physicalGHeld=false
     local requestInFlight=false
     local manaControls=utilityTab:AddLeftGroupbox("Mana")
-    local manaStatus=manaControls:AddLabel("Better Mana Charge: off (G)")
+    local manaStatus={SetText=function() end}
     local askRemote=game:GetService("ReplicatedStorage"):WaitForChild("Functions",5)
     askRemote=askRemote and askRemote:FindFirstChild("Ask")
     if askRemote and not askRemote:IsA("RemoteFunction") then askRemote=nil end
