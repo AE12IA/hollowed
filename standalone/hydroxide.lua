@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: climb-mana-client-compat-68
--- ReleaseNumber: 68
+-- Revision: climb-speed-boost-69
+-- ReleaseNumber: 69
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 68)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-68")
+    self._gui:SetAttribute("HOLLOWED_Release", 69)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-69")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-68")
+    configurationBox:AddLabel("color-v1 / JOIN-69")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10511,208 +10511,105 @@ function Window.new(manager, placeId)
         clearNoStunConnections()
         noStunRespawn:Disconnect()
     end
-    -- Experimental climbing mana compatibility diagnostic. Does not alter
-    -- Better Mana Charge and does not misreport successful RPC as charging.
-    local climbManaEnabled=false
-    local climbManaActive=false
-    local climbManaToken=0
-    local climbManaLastRequest=0
-    local climbManaPending=false
-    local climbManaAttempts=0
-    local climbManaStatus=movementBox:AddLabel("Climbing Mana: off")
-    local climbManaPlayer=game:GetService("Players").LocalPlayer
-    local function climbManaIsClimbing(character)
-        if not character then return false end
-        local marker=character:FindFirstChild("Climbing")
-        if marker and marker:IsA("BoolValue") and marker.Value then return true end
-        local root=character:FindFirstChild("HumanoidRootPart")
-        return root and root:FindFirstChild("ClimbingBody")~=nil or false
-    end
-    local function climbManaRecognized(character)
-        if not character then return false end
-        if character:FindFirstChild("Charge") then return true end
-        local state=character:FindFirstChild("ChargingMana")
-        return state and state:IsA("BoolValue") and state.Value==true or false
-    end
-    local function climbManaCanRequest(token,character)
-        return climbManaEnabled and climbManaActive and not self._closed
-            and climbManaToken==token and climbManaPlayer.Character==character
-            and UserInputService:IsKeyDown(Enum.KeyCode.G)
-            and climbManaIsClimbing(character)
-    end
-    local function climbManaStop()
-        if climbManaRestore then climbManaRestore() end
-        climbManaToken+=1
-        climbManaActive=false
-        climbManaPending=false
-        climbManaLastRequest=0
-    end
-    -- Try one short, reversible local compatibility window per request.
-    -- The decompiled charge controller requires WalkSpeed > 0 and not Climbing.
-    -- This is strictly local, cannot override server rules, and may briefly
-    -- interrupt climbing. Original values are restored even after cancellation.
-    local climbManaCompatEnabled=false
-    local climbManaRestore=nil
-    local function climbManaPulse(character)
-        if not climbManaCompatEnabled then return end
-        local humanoid=character:FindFirstChildOfClass("Humanoid")
-        local marker=character:FindFirstChild("Climbing")
-        local root=character:FindFirstChild("HumanoidRootPart")
-        if not (humanoid and marker and marker:IsA("BoolValue")
-            and root and root:FindFirstChild("ClimbingBody")) then return end
-        if climbManaRestore then return end
-        local originalSpeed=humanoid.WalkSpeed
-        local originalClimbing=marker.Value
-        local restored=false
-        local function restore()
-            if restored then return end
-            restored=true
-            if humanoid.Parent and humanoid.WalkSpeed==1 then
-                humanoid.WalkSpeed=originalSpeed
-            end
-            if marker.Parent and marker.Value==false and originalClimbing then
-                marker.Value=true
-            end
-            if climbManaRestore==restore then climbManaRestore=nil end
+    -- Climb Speed Boost uses the live character's ClimbSpeed NumberValue.
+    -- The template in StarterCharacterScripts provides the default (10),
+    -- but only the live character value can influence its local controller.
+    local climbSpeedPlayer=game:GetService("Players").LocalPlayer
+    local climbSpeedEnabled=false
+    local climbSpeedAmount=10
+    local climbSpeedOriginals=setmetatable({},{__mode="k"})
+    local climbSpeedCharacterConnection=nil
+    local climbSpeedValueConnection=nil
+    local climbSpeedStatus=movementBox:AddLabel("Climb Speed Boost: off")
+    local function climbSpeedDisconnectValue()
+        if climbSpeedValueConnection then
+            climbSpeedValueConnection:Disconnect()
+            climbSpeedValueConnection=nil
         end
-        climbManaRestore=restore
-        local ok=pcall(function()
-            -- Keep nonzero WalkSpeed as small as possible to limit disruption.
-            if originalSpeed<=0 then humanoid.WalkSpeed=1 end
-            if originalClimbing then marker.Value=false end
-        end)
-        if not ok then
-            restore()
-            return
-        end
-        task.delay(0.12,restore)
-        return restore
     end
-    local function climbManaAttempt(token,character)
-        if climbManaPending or not climbManaCanRequest(token,character)
-            or climbManaRecognized(character) then return end
-        local now=os.clock()
-        if now-climbManaLastRequest<1.5 then return end
-        climbManaLastRequest=now
-        climbManaPending=true
-        local restorePulse=climbManaPulse(character)
-        climbManaAttempts+=1
-        local attempt=climbManaAttempts
-        climbManaStatus:SetText("Climbing Mana: request #"..attempt.." pending")
-        task.spawn(function()
-            local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
-            local ask=folder and folder:FindFirstChild("Ask")
-            if not (ask and ask:IsA("RemoteFunction")) then
-                if token==climbManaToken then
-                    climbManaPending=false
-                    climbManaStatus:SetText("Climbing Mana: Ask remote unavailable")
+    local function climbSpeedRestore()
+        climbSpeedDisconnectValue()
+        for value,original in pairs(climbSpeedOriginals) do
+            if value.Parent and value:IsA("NumberValue") then
+                pcall(function() value.Value=original end)
+            end
+            climbSpeedOriginals[value]=nil
+        end
+    end
+    local function climbSpeedAttach(character)
+        climbSpeedDisconnectValue()
+        if climbSpeedCharacterConnection then
+            climbSpeedCharacterConnection:Disconnect()
+            climbSpeedCharacterConnection=nil
+        end
+        if not climbSpeedEnabled or not character then return end
+        local function apply(value)
+            if not climbSpeedEnabled or not value or value.Name~="ClimbSpeed"
+                or not value:IsA("NumberValue") then return end
+            if climbSpeedOriginals[value]==nil then
+                climbSpeedOriginals[value]=value.Value
+            end
+            value.Value=climbSpeedAmount
+            climbSpeedStatus:SetText("Climb Speed Boost: "..tostring(climbSpeedAmount)
+                .." (local value applied)")
+            climbSpeedDisconnectValue()
+            -- Follow server/template resets without creating a polling loop.
+            climbSpeedValueConnection=value:GetPropertyChangedSignal("Value"):Connect(function()
+                if not climbSpeedEnabled or not value.Parent then return end
+                if value.Value~=climbSpeedAmount then
+                    climbSpeedOriginals[value]=value.Value
+                    value.Value=climbSpeedAmount
                 end
-                return
-            end
-            local ok,response=pcall(function()
-                return ask:InvokeServer("ManaLoad",true)
             end)
-            if restorePulse then restorePulse() end
-            if token~=climbManaToken then return end
-            climbManaPending=false
-            if not ok then
-                climbManaStatus:SetText("Climbing Mana: RPC error "..tostring(response):sub(1,65))
-                return
-            end
-            if response==false then
-                climbManaStatus:SetText("Climbing Mana: server replied false")
-                return
-            end
-            -- A returned nil/true only confirms RPC completion, never actual
-            -- activation. Check the replicated status after its normal delay.
-            task.wait(0.35)
-            if token~=climbManaToken or not climbManaCanRequest(token,character) then return end
-            if climbManaRecognized(character) then
-                climbManaStatus:SetText("Climbing Mana: CHARGING while climbing")
-            else
-                climbManaStatus:SetText("Climbing Mana: RPC returned "
-                    ..tostring(response):sub(1,22).." but no charge detected")
-            end
-        end)
-    end
-    local function climbManaBegin()
-        if not climbManaEnabled or climbManaActive or self._closed then return end
-        local character=climbManaPlayer.Character
-        if not character then return end
-        climbManaActive=true
-        climbManaToken+=1
-        local token=climbManaToken
-        task.spawn(function()
-            while climbManaEnabled and climbManaActive and not self._closed
-                and climbManaToken==token and climbManaPlayer.Character==character
-                and UserInputService:IsKeyDown(Enum.KeyCode.G) do
-                if climbManaIsClimbing(character) then
-                    if climbManaRecognized(character) then
-                        climbManaStatus:SetText("Climbing Mana: CHARGING while climbing")
-                    else
-                        climbManaAttempt(token,character)
-                    end
-                else
-                    climbManaStatus:SetText("Climbing Mana: waiting for wall climb")
-                end
-                task.wait(0.35)
-            end
-            if token==climbManaToken then climbManaStop() end
-        end)
-    end
-    movementBox:AddToggle("HOLLOWED_ClimbingManaCharge",{
-        Text="Mana Charge While Climbing (Experimental)",
-        Default=false,
-        Tooltip="Checks if mana can actually charge during a climb; server may disallow it.",
-        Callback=function(enabled)
-            if self._closed then return end
-            climbManaEnabled=enabled==true
-            if climbManaEnabled then
-                climbManaAttempts=0
-                climbManaStatus:SetText("Climbing Mana: hold G while on a wall")
-                if UserInputService:IsKeyDown(Enum.KeyCode.G) then climbManaBegin() end
-            else
-                climbManaStop()
-                climbManaStatus:SetText("Climbing Mana: off")
-            end
-        end,
-    })
-    movementBox:AddToggle("HOLLOWED_ClimbingManaClientCompat",{
-        Text="Client Climb Mana Compatibility (Experimental)",
-        Default=false,
-        Tooltip="Briefly simulates non-climbing movement locally for mana requests. May interrupt climbing; server acceptance not guaranteed.",
-        Callback=function(enabled)
-            if self._closed then return end
-            climbManaCompatEnabled=enabled==true
-            if not climbManaCompatEnabled and climbManaRestore then climbManaRestore() end
-            if climbManaEnabled then
-                climbManaStatus:SetText(climbManaCompatEnabled
-                    and "Climbing Mana: compatibility pulse enabled"
-                    or "Climbing Mana: standard request mode")
-            end
-        end,
-    })
-    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if not processed and input.KeyCode==Enum.KeyCode.G then climbManaBegin() end
-    end))
-    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G then
-            climbManaStop()
-            if climbManaEnabled and not self._closed then
-                climbManaStatus:SetText("Climbing Mana: G released")
-            end
         end
+        climbSpeedCharacterConnection=character.ChildAdded:Connect(function(child)
+            if child.Name=="ClimbSpeed" then apply(child) end
+        end)
+        local existing=character:FindFirstChild("ClimbSpeed")
+        if existing then apply(existing) else
+            climbSpeedStatus:SetText("Climb Speed Boost: waiting for character value")
+        end
+    end
+    movementBox:AddToggle("HOLLOWED_ClimbSpeedBoost",{
+        Text="Climb Speed Boost",
+        Default=false,
+        Tooltip="Overrides your local character ClimbSpeed NumberValue. Server may correct movement.",
+        Callback=function(enabled)
+            if self._closed then return end
+            climbSpeedEnabled=enabled==true
+            if climbSpeedEnabled then
+                climbSpeedAttach(climbSpeedPlayer.Character)
+            else
+                if climbSpeedCharacterConnection then
+                    climbSpeedCharacterConnection:Disconnect()
+                    climbSpeedCharacterConnection=nil
+                end
+                climbSpeedRestore()
+                climbSpeedStatus:SetText("Climb Speed Boost: off")
+            end
+        end,
+    })
+    movementBox:AddSlider("HOLLOWED_ClimbSpeedValue",{
+        Text="Climb Speed",
+        Default=10,Min=1,Max=100,Rounding=0,
+        Tooltip="Default 10. Applies while Climb Speed Boost is enabled.",
+        Callback=function(value)
+            climbSpeedAmount=math.clamp(tonumber(value) or 10,1,100)
+            if climbSpeedEnabled and not self._closed then
+                climbSpeedAttach(climbSpeedPlayer.Character)
+            end
+        end,
+    })
+    self._maid:Give(climbSpeedPlayer.CharacterAdded:Connect(function(character)
+        if climbSpeedEnabled then climbSpeedAttach(character) end
     end))
-    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
-        climbManaStop()
-    end))
-    self._maid:Give(climbManaPlayer.CharacterRemoving:Connect(function()
-        climbManaStop()
-    end))
-    self._climbManaCleanup=function()
-        climbManaCompatEnabled=false
-        climbManaEnabled=false
-        climbManaStop()
+    self._climbSpeedCleanup=function()
+        climbSpeedEnabled=false
+        if climbSpeedCharacterConnection then
+            climbSpeedCharacterConnection:Disconnect()
+            climbSpeedCharacterConnection=nil
+        end
+        climbSpeedRestore()
     end
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
@@ -11967,7 +11864,7 @@ function Window:Destroy()
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
-    if self._climbManaCleanup then self._climbManaCleanup() end
+    if self._climbSpeedCleanup then self._climbSpeedCleanup() end
     self._maid:Clean()
     pcall(function() self._library:Unload() end)
 end
