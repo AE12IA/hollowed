@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: staff-volume-74
--- ReleaseNumber: 74
+-- Revision: remove-player-health-esp-75
+-- ReleaseNumber: 75
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1492,14 +1492,13 @@ end
 function InterestPointESP:Cleanup() self:Disable() end
 
 
--- Player ESP based on HYDROXIDE's core Name / Box / Health / Range / Chams options.
+-- Player ESP based on HYDROXIDE's core Name / Box / Range / Chams options.
 -- Uses standard client-side player and character objects; game-specific mana,
 -- intent, racial/class and status effect sources are intentionally not fabricated.
 local PlayerESP = {}
 PlayerESP.__index = PlayerESP
 local PLAYER_ESP_OPTIONS = {
     Name=true,Box=true,Distance=true,Chams=false,
-    Health=true,
     Range=2000,
     StreamAssist=true,
     StreamRefreshInterval=1.5,
@@ -1510,9 +1509,6 @@ function PlayerESP.new()
     return setmetatable({_enabled=false,_connections={},_tracked={},_elapsed=0,_observed=nil,_cameraBefore=nil,_lastClick="No M2 attempted",_streamStatus="Off",_streamBusy=false,_streamLast=0,_streamPosition=nil,_streamToken=0,_streamCount=0,_wideBusy=false,_wideLast=0,_wideStep=0,_wideStatus="Off",_wideStarted=0,_widePending=0},PlayerESP)
 end
 function PlayerESP:Init() end
-function PlayerESP:SetHealthEnabled(enabled)
-    PLAYER_ESP_OPTIONS.Health=enabled==true
-end
 function PlayerESP:_remove(player)
     if self._observed==player then self:StopObserve() end
     local data=self._tracked[player]
@@ -1525,56 +1521,6 @@ end
 function PlayerESP:_track(player)
     if not self._enabled or player==game:GetService("Players").LocalPlayer then return end
     self._tracked[player]=self._tracked[player] or {}
-end
--- Health in this experience is custom: the local MainUI receives Health/MaxHealth
--- through UpdateUI, not Humanoid.Health. That event is not evidence that other
--- players' HP is replicated. Only show values found on the specific player/model.
-local HEALTH_CURRENT_KEYS={"CurrentHealth","CurrentHP","Health","HP","HitPoints","HealthValue"}
-local HEALTH_MAX_KEYS={"MaxHealth","MaximumHealth","MaxHP","MaximumHP","MaxHitPoints","HealthMax"}
-local function playerHealthField(instance,keys)
-    if not instance then return nil end
-    for _,key in ipairs(keys) do
-        local attribute=instance:GetAttribute(key)
-        if type(attribute)=="number" and attribute==attribute and attribute>=0 and attribute<math.huge then
-            return attribute
-        end
-        local child=instance:FindFirstChild(key)
-        if child and (child:IsA("NumberValue") or child:IsA("IntValue")) then
-            local value=child.Value
-            if type(value)=="number" and value==value and value>=0 and value<math.huge then
-                return value
-            end
-        end
-    end
-    return nil
-end
-local function replicatedPlayerHealth(player,character)
-    local containers={character,player}
-    -- Only explicit health fields on a per-character stats container count;
-    -- modifier stats like ExtraHP are NOT an accurate current/max HP source.
-    if character then
-        table.insert(containers,character:FindFirstChild("HealthStats"))
-        table.insert(containers,character:FindFirstChild("Stats"))
-        table.insert(containers,character:FindFirstChild("TemporaryStats"))
-    end
-    for _,container in ipairs(containers) do
-        local current=playerHealthField(container,HEALTH_CURRENT_KEYS)
-        if current~=nil then
-            local maximum=playerHealthField(container,HEALTH_MAX_KEYS)
-            if maximum==nil then
-                for _,other in ipairs(containers) do
-                    maximum=playerHealthField(other,HEALTH_MAX_KEYS)
-                    if maximum~=nil then break end
-                end
-            end
-            -- Do not mix in Roblox's placeholder 100/100 humanoid values.
-            if maximum~=nil and maximum>0 then
-                return math.max(0,current),maximum
-            end
-            return math.max(0,current),nil
-        end
-    end
-    return nil,nil
 end
 function PlayerESP:_update()
     if not self._enabled then return end
@@ -1620,24 +1566,6 @@ function PlayerESP:_update()
                     label.TextColor3=Color3.fromRGB(255,255,255)
                     label.TextStrokeTransparency=0.25
                     label.Parent=gui
-                    local healthBack=Instance.new("Frame")
-                    healthBack.Name="HealthBarBackground"
-                    healthBack.AnchorPoint=Vector2.new(0.5,0)
-                    healthBack.Position=UDim2.new(0.5,0,0,43)
-                    healthBack.Size=UDim2.fromOffset(154,8)
-                    healthBack.BorderSizePixel=0
-                    healthBack.BackgroundColor3=Color3.fromRGB(28,28,32)
-                    healthBack.Parent=gui
-                    local healthOutline=Instance.new("UIStroke")
-                    healthOutline.Thickness=1
-                    healthOutline.Color=Color3.fromRGB(10,10,14)
-                    healthOutline.Parent=healthBack
-                    local healthFill=Instance.new("Frame")
-                    healthFill.Name="HealthFill"
-                    healthFill.Size=UDim2.fromScale(1,1)
-                    healthFill.BorderSizePixel=0
-                    healthFill.BackgroundColor3=Color3.fromRGB(70,220,90)
-                    healthFill.Parent=healthBack
                     gui.Parent=pg
                     local box=Instance.new("BoxHandleAdornment")
                     box.Name="HOLLOWED_PlayerBox"
@@ -1658,7 +1586,6 @@ function PlayerESP:_update()
                     highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
                     highlight.Parent=pg
                     data.gui,data.label,data.box,data.highlight=gui,label,box,highlight
-                    data.healthBack,data.healthFill=healthBack,healthFill
                 end
                 -- Known group staff use purple for their ESP decorations.
                 local staff=player:GetAttribute("HOLLOWED_StaffRole")~=nil
@@ -1678,28 +1605,6 @@ function PlayerESP:_update()
                 local stats={}
                 if PLAYER_ESP_OPTIONS.Distance then
                     stats[#stats+1]=string.format("%d studs",math.floor(distance+0.5))
-                end
-                local realHealth,realMaxHealth=replicatedPlayerHealth(player,character)
-                if PLAYER_ESP_OPTIONS.Health then
-                    if realHealth~=nil and realMaxHealth then
-                        stats[#stats+1]=string.format("%d/%d HP",
-                            math.floor(realHealth+0.5),math.floor(realMaxHealth+0.5))
-                    elseif realHealth~=nil then
-                        stats[#stats+1]=string.format("%d HP (max ?)",math.floor(realHealth+0.5))
-                    else
-                        stats[#stats+1]="HP ?"
-                    end
-                end
-                if data.healthBack then
-                    local valid=PLAYER_ESP_OPTIONS.Health and realHealth~=nil and realMaxHealth~=nil and realMaxHealth>0
-                    data.healthBack.Visible=valid and true or false
-                    if valid and data.healthFill then
-                        local healthPercent=math.clamp(realHealth/realMaxHealth,0,1)
-                        data.healthFill.Size=UDim2.fromScale(healthPercent,1)
-                        data.healthFill.BackgroundColor3=Color3.fromRGB(
-                            math.floor(230*(1-healthPercent)+65*healthPercent),
-                            math.floor(62*(1-healthPercent)+218*healthPercent),72)
-                    end
                 end
                 if #stats>0 then fragments[#fragments+1]=table.concat(stats," | ") end
                 data.label.Text=table.concat(fragments,"\n")
@@ -10439,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 74)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-74")
+    self._gui:SetAttribute("HOLLOWED_Release", 75)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-75")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10456,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-74")
+    configurationBox:AddLabel("color-v1 / JOIN-75")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10510,18 +10415,6 @@ function Window.new(manager, placeId)
         if snakes then snakeStreamStatus:SetText("Snake chunks: "..snakes:GetSnakeStreamStatus()) end
     end))
     addToggle(playerBox, "PlayerESP", "Player ESP", "HYDROXIDE-style player markers")
-    playerBox:AddToggle("HOLLOWED_PlayerHealthESP",{
-        Text="Player Health ESP",
-        Default=true,
-        Tooltip="Show replicated player HP numbers and a live health bar with Player ESP.",
-        Callback=function(enabled)
-            if self._closed then return end
-            local controller=manager._features.PlayerESP
-            if controller and controller.SetHealthEnabled then
-                controller:SetHealthEnabled(enabled)
-            end
-        end,
-    })
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
