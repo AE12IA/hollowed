@@ -1,10 +1,10 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
--- JOIN-68 recovery: pin the confirmed release as a cache-independent fallback.
+-- JOIN-69 recovery: pin the confirmed release as a cache-independent fallback.
 local EXPECTED_PLACE = 77356854247251
-local MIN_RELEASE = 68
+local MIN_RELEASE = 69
 local REVISION_PREFIX = "JOIN-"
-local PIN = "aa16b4eb7d6344a77c9f86cf4a6ab15c95dfccde"
+local PIN = "e349c86d9b1d26cdb6c9164f019d4b27b3c7287f"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
@@ -28,7 +28,7 @@ for _,root in ipairs(roots) do
 end
 
 local function status(text, failed)
-    warn("[HOLLOWED JOIN-68 loader] " .. tostring(text))
+    warn("[HOLLOWED JOIN-69 loader] " .. tostring(text))
     if not pg then return end
     pcall(function()
         local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
@@ -47,7 +47,7 @@ local function status(text, failed)
         label.TextWrapped = true
         label.Font = Enum.Font.Code
         label.TextSize = 14
-        label.Text = "HOLLOWED loader JOIN-68: " .. tostring(text):sub(1, 330)
+        label.Text = "HOLLOWED loader JOIN-69: " .. tostring(text):sub(1, 330)
         label.Parent = gui
         gui.Parent = pg
         -- Success notices vanish quickly; errors stay briefly for diagnosis.
@@ -135,10 +135,10 @@ if game.PlaceId ~= EXPECTED_PLACE then
     status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
     return
 end
-status("Permanent loader active: locating latest verified release (minimum JOIN-68)...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-69)...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Latest runtime fetch failed; refusing to load older than JOIN-68. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-69. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
