@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: no-fall-experimental-70
--- ReleaseNumber: 70
+-- Revision: no-fall-cleanup-71
+-- ReleaseNumber: 71
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10344,8 +10344,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 70)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-70")
+    self._gui:SetAttribute("HOLLOWED_Release", 71)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-71")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10361,7 +10361,7 @@ function Window.new(manager, placeId)
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-70")
+    configurationBox:AddLabel("color-v1 / JOIN-71")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10613,14 +10613,9 @@ function Window.new(manager, placeId)
     end
     -- Experimental No Fall: exact CharEvent("FallDamage") interception.
     -- Only one source pathway (water entry) was confirmed in the decompilation.
-    -- Soft Landing is an optional physics experiment for ordinary falls.
     local noFallPlayer=game:GetService("Players").LocalPlayer
     local noFallState=nil
-    local noFallSoftEnabled=false
-    local noFallLastStep=0
-    local noFallSoftCount=0
     local noFallStatus=movementBox:AddLabel("No Fall: off")
-    local noFallSoftStatus=movementBox:AddLabel("Soft Landing: off")
     local function getNoFallHookState()
         local environment=_G
         if type(getgenv)=="function" then
@@ -10686,20 +10681,6 @@ function Window.new(manager, placeId)
             end
         end,
     })
-    local noFallRayParams=RaycastParams.new()
-    noFallRayParams.FilterType=Enum.RaycastFilterType.Exclude
-    noFallRayParams.RespectCanCollide=true
-    movementBox:AddToggle("HOLLOWED_SoftLanding",{
-        Text="Soft Landing (Experimental)",
-        Default=false,
-        Tooltip="Attempts to reduce local impact velocity near the ground; may cause rubberbanding, does not prevent server damage.",
-        Callback=function(enabled)
-            if self._closed then return end
-            noFallSoftEnabled=enabled==true
-            noFallSoftStatus:SetText(noFallSoftEnabled
-                and "Soft Landing: monitoring descent" or "Soft Landing: off")
-        end,
-    })
     self._maid:Give(RunService.Heartbeat:Connect(function()
         if self._closed then return end
         if noFallState and noFallState.enabled and noFallState.intercepted>0 then
@@ -10709,31 +10690,9 @@ function Window.new(manager, placeId)
                 noFallStatus:SetText("No Fall: blocked "..count.." FallDamage report(s)")
             end
         end
-        if not noFallSoftEnabled then return end
-        local now=os.clock()
-        if now-noFallLastStep<0.06 then return end
-        noFallLastStep=now
-        local character=noFallPlayer.Character
-        if not character then return end
-        local root=character:FindFirstChild("HumanoidRootPart")
-        local humanoid=character:FindFirstChildOfClass("Humanoid")
-        if not (root and humanoid and humanoid.Health>0) then return end
-        if character:GetAttribute("Ziplining")
-            or (character:FindFirstChild("Swimming") and character.Swimming.Value)
-            or root:FindFirstChild("ClimbingBody")
-            or humanoid:GetState()==Enum.HumanoidStateType.Physics then return end
-        local velocity=root.AssemblyLinearVelocity
-        if velocity.Y>=-38 then return end
-        noFallRayParams.FilterDescendantsInstances={character}
-        local hit=workspace:Raycast(root.Position,Vector3.new(0,-8,0),noFallRayParams)
-        if not hit then return end
-        root.AssemblyLinearVelocity=Vector3.new(velocity.X,-12,velocity.Z)
-        noFallSoftCount+=1
-        noFallSoftStatus:SetText("Soft Landing: slowed "..noFallSoftCount.." descent(s)")
     end))
     self._noFallCleanup=function()
         if noFallState then noFallState.enabled=false end
-        noFallSoftEnabled=false
     end
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
