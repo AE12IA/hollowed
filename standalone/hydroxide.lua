@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-temp-request-94
--- ReleaseNumber: 94
+-- Revision: biome-rescan-lock-95
+-- ReleaseNumber: 95
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1847,17 +1847,15 @@ function InstantChestPickup:Disable()
 end
 function InstantChestPickup:Cleanup() self:Disable() end
 
--- Experimental client-side biome temperature override.
--- Changes only locally replicated configuration NumberValues, not server-owned state.
+-- Experimental client-side biome temperature override (JOIN-95).
+-- Does not change server-owned values or guarantee cold-damage immunity.
 local TemperatureLock={}
 TemperatureLock.__index=TemperatureLock
 function TemperatureLock.new()
     return setmetatable({
-        _enabled=false,
-        _original=setmetatable({},{__mode="k"}),
-        _listeners=setmetatable({},{__mode="k"}),
-        _roots=setmetatable({},{__mode="k"}),
-        _connections={},_generation=0,
+        _enabled=false,_original=setmetatable({},{__mode="k"}),
+        _listeners=setmetatable({},{__mode="k"}),_roots=setmetatable({},{__mode="k"}),
+        _connections={},_generation=0,_writes=0,_rescans=0,_failures=0,
     },TemperatureLock)
 end
 function TemperatureLock:Init() end
@@ -1867,62 +1865,72 @@ function TemperatureLock:_eligible(value)
     local config=value.Parent
     if not config or config.Name~="Configuration" then return false end
     for root in pairs(self._roots) do
-        if config:IsDescendantOf(root) then return true end
+        if config==root or config:IsDescendantOf(root) then return true end
     end
     return false
+end
+function TemperatureLock:_force(value)
+    if not self._enabled or not self:_eligible(value) or value.Value==0 then return end
+    local ok=pcall(function() value.Value=0 end)
+    if ok then self._writes+=1 else self._failures+=1 end
 end
 function TemperatureLock:_watch(value)
     if not self._enabled or not self:_eligible(value) then return end
     if self._original[value]==nil then self._original[value]=value.Value end
     if not self._listeners[value] then
         self._listeners[value]=value:GetPropertyChangedSignal("Value"):Connect(function()
-            if self._enabled and self:_eligible(value) and value.Value~=0 then
-                value.Value=0
-            end
+            self:_force(value)
         end)
     end
-    if value.Value~=0 then value.Value=0 end
+    self:_force(value)
+end
+function TemperatureLock:_scan(root,generation)
+    if not root or not root.Parent then return end
+    for i,instance in ipairs(root:GetDescendants()) do
+        if generation~=self._generation or not self._enabled then return end
+        self:_watch(instance)
+        if i%250==0 then task.wait() end
+    end
+    self._rescans+=1
 end
 function TemperatureLock:_attachRoot(root)
-    if not self._enabled or self._roots[root] then return end
+    if not self._enabled or not root or self._roots[root] then return end
     self._roots[root]=true
     self._connections[#self._connections+1]=root.DescendantAdded:Connect(function(instance)
         self:_watch(instance)
+        if instance.Name=="Configuration" then
+            for _,child in ipairs(instance:GetChildren()) do self:_watch(child) end
+        end
     end)
     local generation=self._generation
-    task.spawn(function()
-        for i,instance in ipairs(root:GetDescendants()) do
-            if generation~=self._generation or not self._enabled then return end
-            self:_watch(instance)
-            if i%250==0 then task.wait() end
-        end
-    end)
-end
-function TemperatureLock:_attachWorkspaceAreas(areas)
-    if not self._enabled then return end
-    local temperature=areas:FindFirstChild("Temperature")
-    if temperature then self:_attachRoot(temperature) end
-    self._connections[#self._connections+1]=areas.ChildAdded:Connect(function(child)
-        if self._enabled and child.Name=="Temperature" then
-            self:_attachRoot(child)
-        end
-    end)
+    task.spawn(function() self:_scan(root,generation) end)
 end
 function TemperatureLock:Enable()
     if self._enabled then return end
     self._enabled=true
     self._generation+=1
-    local replicated=game:GetService("ReplicatedStorage")
-    local replicatedAreas=replicated:FindFirstChild("Areas")
-    if replicatedAreas then self:_attachRoot(replicatedAreas) end
-    self._connections[#self._connections+1]=replicated.ChildAdded:Connect(function(child)
-        if self._enabled and child.Name=="Areas" then self:_attachRoot(child) end
-    end)
-    local areas=workspace:FindFirstChild("Areas")
-    if areas then self:_attachWorkspaceAreas(areas) end
-    self._connections[#self._connections+1]=workspace.ChildAdded:Connect(function(child)
-        if self._enabled and child.Name=="Areas" then
-            self:_attachWorkspaceAreas(child)
+    self._writes=0
+    self._rescans=0
+    self._failures=0
+    local generation=self._generation
+    local rs=game:GetService("ReplicatedStorage")
+    local function attach(container)
+        local areas=container:FindFirstChild("Areas")
+        if areas then self:_attachRoot(areas) end
+        self._connections[#self._connections+1]=container.ChildAdded:Connect(function(child)
+            if self._enabled and child.Name=="Areas" then self:_attachRoot(child) end
+        end)
+    end
+    attach(rs)
+    attach(workspace)
+    -- Bounded periodic rescan for late-streamed biomes and other client changes.
+    task.spawn(function()
+        while self._enabled and generation==self._generation do
+            task.wait(2)
+            if not self._enabled or generation~=self._generation then break end
+            for root in pairs(self._roots) do
+                if root.Parent then self:_scan(root,generation) end
+            end
         end
     end)
 end
@@ -1950,8 +1958,10 @@ function TemperatureLock:GetLocalStatus()
             if value.Value==0 then zeroed+=1 end
         end
     end
-    return string.format("%s | local biome values %d/%d zero",
-        self._enabled and "ON" or "OFF",zeroed,count)
+    return string.format("%s | %d/%d zero | roots %d | writes %d | errors %d",
+        self._enabled and "ON" or "OFF",zeroed,count,
+        (function() local n=0 for root in pairs(self._roots) do if root.Parent then n+=1 end end return n end)(),
+        self._writes,self._failures)
 end
 function TemperatureLock:Cleanup() self:Disable() end
 
@@ -11062,8 +11072,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 94)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-94")
+    self._gui:SetAttribute("HOLLOWED_Release", 95)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-95")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11081,7 +11091,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-94")
+    configurationBox:AddLabel("color-v1 / JOIN-95")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
