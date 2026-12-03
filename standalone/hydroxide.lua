@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: temperature-hud-mask-93
--- ReleaseNumber: 93
+-- Revision: hydroxide-temp-request-94
+-- ReleaseNumber: 94
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -2068,6 +2068,80 @@ function TemperatureVisualLock:Disable()
     self._gui=nil
 end
 function TemperatureVisualLock:Cleanup() self:Disable() end
+
+-- HYDROXIDE-style experiment: the original Rogue code hooks FireServer
+-- and skips one-string requests under ReplicatedStorage.Requests, other
+-- than ClearTrinket. This is NOT a verified cold-protection mechanic here.
+local TemperatureRequestLock={}
+TemperatureRequestLock.__index=TemperatureRequestLock
+function TemperatureRequestLock.new()
+    return setmetatable({_enabled=false,_state=nil,_status="OFF"},TemperatureRequestLock)
+end
+function TemperatureRequestLock:Init() end
+local function getTemperatureRequestHookState()
+    local env=type(getgenv)=="function" and getgenv() or _G
+    if type(env)~="table" then env=_G end
+    if not env.HOLLOWED_TemperatureRequestHook then
+        env.HOLLOWED_TemperatureRequestHook={
+            enabled=false,installed=false,intercepted=0,previous=nil,
+        }
+    end
+    return env.HOLLOWED_TemperatureRequestHook
+end
+function TemperatureRequestLock:Enable()
+    if self._enabled then return end
+    local rs=game:GetService("ReplicatedStorage")
+    local requests=rs:FindFirstChild("Requests")
+    if not requests then
+        self._status="Unavailable: ReplicatedStorage.Requests missing"
+        return
+    end
+    if type(hookfunction)~="function" then
+        self._status="Unavailable: executor lacks hookfunction"
+        return
+    end
+    local state=getTemperatureRequestHookState()
+    if not state.installed then
+        local previous
+        local function intercept(event,...)
+            if state.enabled and typeof(event)=="Instance" and event:IsA("RemoteEvent")
+                and event.Parent==rs:FindFirstChild("Requests") and event.Name~="ClearTrinket"
+                and select("#",...)==1 and type(select(1,...))=="string" then
+                state.intercepted+=1
+                return "Oresfall"
+            end
+            return previous(event,...)
+        end
+        local wrapper=type(newcclosure)=="function" and newcclosure(intercept) or intercept
+        local ok,result=pcall(function()
+            return hookfunction(Instance.new("RemoteEvent").FireServer,wrapper)
+        end)
+        if not ok or type(result)~="function" then
+            self._status="Unavailable: FireServer hook failed"
+            return
+        end
+        previous=result
+        state.previous=result
+        state.installed=true
+    end
+    state.enabled=true
+    self._state=state
+    self._enabled=true
+    self._status="ON (HYDROXIDE request filter; unverified here)"
+end
+function TemperatureRequestLock:Disable()
+    if self._state then self._state.enabled=false end
+    self._enabled=false
+    self._status="OFF"
+end
+function TemperatureRequestLock:GetStatus()
+    local state=self._state
+    if self._enabled and state then
+        return "ON | blocked "..tostring(state.intercepted).." request(s)"
+    end
+    return self._status
+end
+function TemperatureRequestLock:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10988,8 +11062,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 93)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-93")
+    self._gui:SetAttribute("HOLLOWED_Release", 94)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-94")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11007,7 +11081,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-93")
+    configurationBox:AddLabel("color-v1 / JOIN-94")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11373,6 +11447,9 @@ function Window.new(manager, placeId)
         "Read-only: logs updates the game sends to your HUD; does not change temperature")
     addToggle(lightingBox,"TemperatureVisualLock","Temperature HUD Lock (Visual Only)",
         "Hides ColdTemp and Frostbite HUD indicators. Does NOT stop temperature or damage.")
+    addToggle(lightingBox,"TemperatureRequestLock","Temperature Lock (HYDROXIDE Test)",
+        "Experimental: blocks HYDROXIDE-shaped one-string Requests.FireServer calls. Can break interactions/trinkets; no guarantee it stops cold.")
+    local temperatureRequestLabel=lightingBox:AddLabel("HYDROXIDE temp test: OFF")
     local temperatureDiagnosticLabel=lightingBox:AddLabel("Temperature diagnostics: OFF")
     local temperatureBiomeLabel=lightingBox:AddLabel("Temperature lock: OFF")
     local temperatureDiagnosticElapsed=0
@@ -11383,6 +11460,10 @@ function Window.new(manager, placeId)
         temperatureDiagnosticElapsed=0
         local diagnostic=manager._features and manager._features.TemperatureDiagnostics
         local lock=manager._features and manager._features.TemperatureLock
+        local requestLock=manager._features and manager._features.TemperatureRequestLock
+        if requestLock then
+            temperatureRequestLabel:SetText("HYDROXIDE temp test: "..requestLock:GetStatus())
+        end
         if diagnostic then
             temperatureDiagnosticLabel:SetText("Temperature diagnostics: "..diagnostic:GetStatus())
         end
@@ -12370,7 +12451,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "TemperatureRequestLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12671,6 +12752,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
         manager:RegisterFeature("TemperatureDiagnostics", TemperatureDiagnostics.new())
         manager:RegisterFeature("TemperatureVisualLock", TemperatureVisualLock.new())
+        manager:RegisterFeature("TemperatureRequestLock", TemperatureRequestLock.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
