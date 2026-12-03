@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: cowl-character-lookup-100
--- ReleaseNumber: 100
+-- Revision: cowl-rp-character-lookup-101
+-- ReleaseNumber: 101
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1970,19 +1970,53 @@ function CowlSpoof:_step()
         add(characters:FindFirstChild(player.Name))
         add(characters:FindFirstChild(player.DisplayName))
     end
-    local facewear=nil
-    for _,model in ipairs(candidates) do
+    local function getFacewear(model)
+        if not model then return nil end
         local equipment=model:FindFirstChild("Equipment")
         local stats=equipment and equipment:FindFirstChild("Stats")
-        local candidate=stats and stats:FindFirstChild("Facewear")
-        if candidate and candidate:IsA("StringValue") then
-            facewear=candidate
-            break
+        local value=stats and stats:FindFirstChild("Facewear")
+        return value and value:IsA("StringValue") and value or nil
+    end
+    local facewear=nil
+    for _,model in ipairs(candidates) do
+        facewear=getFacewear(model)
+        if facewear then break end
+    end
+    -- Character model names can be roleplay names unrelated to Roblox
+    -- usernames. Match its root to our real character's root spatially;
+    -- require one unambiguous nearby match so another player is never edited.
+    if not facewear and characters and character then
+        local root=character:FindFirstChild("HumanoidRootPart")
+        if root and root:IsA("BasePart") then
+            local nearest,nearestDistance,secondDistance=nil,math.huge,math.huge
+            for _,model in ipairs(characters:GetChildren()) do
+                if model:IsA("Model") then
+                    local candidate=getFacewear(model)
+                    local candidateRoot=model:FindFirstChild("HumanoidRootPart")
+                    if candidate and candidateRoot and candidateRoot:IsA("BasePart") then
+                        local distance=(candidateRoot.Position-root.Position).Magnitude
+                        if distance<nearestDistance then
+                            secondDistance=nearestDistance
+                            nearestDistance=distance
+                            nearest=candidate
+                        elseif distance<secondDistance then
+                            secondDistance=distance
+                        end
+                    end
+                end
+            end
+            if nearest and nearestDistance<=5 and secondDistance-nearestDistance>3 then
+                facewear=nearest
+            else
+                self:_restore()
+                self._status="No unambiguous nearby Facewear (closest "..(nearest and string.format("%.1f",nearestDistance) or "none").." studs)"
+                return
+            end
         end
     end
     if not facewear then
         self:_restore()
-        self._status="Facewear not found (checked "..tostring(#candidates).." character model(s))"
+        self._status="Facewear missing from local character (checked "..tostring(#candidates).." model(s))"
         return
     end
     if self._value~=facewear then
@@ -10938,8 +10972,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 100)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-100")
+    self._gui:SetAttribute("HOLLOWED_Release", 101)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-101")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10957,7 +10991,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-100")
+    configurationBox:AddLabel("color-v1 / JOIN-101")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
