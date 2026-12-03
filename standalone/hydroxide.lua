@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: cowl-facewear-test-99
--- ReleaseNumber: 99
+-- Revision: cowl-character-lookup-100
+-- ReleaseNumber: 100
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1954,15 +1954,35 @@ function CowlSpoof:_step()
     local player=game:GetService("Players").LocalPlayer
     local character=player and player.Character
     local characters=workspace:FindFirstChild("Characters")
-    if not character and characters and player then
-        character=characters:FindFirstChild(player.Name)
+    -- Some experiences put the equipped stats on a separate character model
+    -- inside Workspace.Characters, not the player.Character model.
+    local candidates={}
+    local seen={}
+    local function add(model)
+        if model and not seen[model] then
+            seen[model]=true
+            table.insert(candidates,model)
+        end
     end
-    local equipment=character and character:FindFirstChild("Equipment")
-    local stats=equipment and equipment:FindFirstChild("Stats")
-    local facewear=stats and stats:FindFirstChild("Facewear")
-    if not facewear or not facewear:IsA("StringValue") then
+    add(character)
+    if characters and player then
+        add(character and characters:FindFirstChild(character.Name))
+        add(characters:FindFirstChild(player.Name))
+        add(characters:FindFirstChild(player.DisplayName))
+    end
+    local facewear=nil
+    for _,model in ipairs(candidates) do
+        local equipment=model:FindFirstChild("Equipment")
+        local stats=equipment and equipment:FindFirstChild("Stats")
+        local candidate=stats and stats:FindFirstChild("Facewear")
+        if candidate and candidate:IsA("StringValue") then
+            facewear=candidate
+            break
+        end
+    end
+    if not facewear then
         self:_restore()
-        self._status="Stats.Facewear unavailable (game-specific)"
+        self._status="Facewear not found (checked "..tostring(#candidates).." character model(s))"
         return
     end
     if self._value~=facewear then
@@ -10918,8 +10938,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 99)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-99")
+    self._gui:SetAttribute("HOLLOWED_Release", 100)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-100")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10937,7 +10957,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-99")
+    configurationBox:AddLabel("color-v1 / JOIN-100")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
