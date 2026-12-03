@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: boxbutton-esp-85
--- ReleaseNumber: 85
+-- Revision: npc-esp-86
+-- ReleaseNumber: 86
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1216,6 +1216,7 @@ local INTEREST_POINT_TYPES = {
     FrozenDoor = {prefix="FrozenDoor_",label="Frozen Door",color=Color3.fromRGB(140,225,255)},
     FrozenHoarder = {prefix="FrozenHoarderInteraction_",label="Frozen Hoarder",color=Color3.fromRGB(116,180,255)},
     Snake = {prefix="Snake",label="Snake",color=Color3.fromRGB(118,245,156)},
+    NPC = {prefix="",label="NPC",color=Color3.fromRGB(255,185,105)},
 }
 function InterestPointESP.new(kind)
     assert(INTEREST_POINT_TYPES[kind],"Unknown World ESP type")
@@ -1229,6 +1230,13 @@ function InterestPointESP.new(kind)
 end
 function InterestPointESP:Init() end
 function InterestPointESP:_matches(instance)
+    if self._kind=="NPC" then
+        if not instance:IsA("Model") or not instance:IsDescendantOf(workspace) then return false end
+        if not game:GetService("CollectionService"):HasTag(instance,"NPCVisuals") then return false end
+        if game:GetService("Players"):GetPlayerFromCharacter(instance) then return false end
+        return instance:FindFirstChildOfClass("Humanoid")~=nil
+            and instance:FindFirstChild("Torso")~=nil
+    end
     if self._kind=="Snake" then
         -- Snake rigs are Models. Never track SnakeAttack/SnakeChi Sounds,
         -- animation assets, or parts whose names merely start with Snake.
@@ -1249,6 +1257,10 @@ function InterestPointESP:_matches(instance)
     return false
 end
 function InterestPointESP:_part(item)
+    if self._kind=="NPC" and item:IsA("Model") then
+        local root=item:FindFirstChild("HumanoidRootPart")
+        if root and root:IsA("BasePart") then return root end
+    end
     if item:IsA("BasePart") then return item end
     if item:IsA("Model") and item.PrimaryPart then return item.PrimaryPart end
     local child=item:FindFirstChildWhichIsA("BasePart",true)
@@ -1302,7 +1314,7 @@ function InterestPointESP:_refresh()
             local part=self:_part(item)
             if part and part:IsDescendantOf(workspace) then
                 local distance=(part.Position-cameraPos).Magnitude
-                if distance<=2000 and (self._kind=="Snake" or not WorldProgress:IsCollected(self._kind,item,part)) then
+                if distance<=2000 and (self._kind=="Snake" or self._kind=="NPC" or not WorldProgress:IsCollected(self._kind,item,part)) then
                     candidates[#candidates+1]={item=item,data=data,part=part,distance=distance}
                 else
                     if data.gui then data.gui.Enabled=false end
@@ -1341,7 +1353,15 @@ function InterestPointESP:_refresh()
                 data.part,data.gui,data.label=entry.part,gui,text
             end
             data.gui.Enabled=true
-            data.label.Text=string.format("%s [%d studs]",self._def.label,math.floor(entry.distance+0.5))
+            local displayName=self._def.label
+            if self._kind=="NPC" then
+                displayName=entry.item.Name
+                local currentAnim=entry.item:GetAttribute("CurrentAnim")
+                if type(currentAnim)=="string" and currentAnim~="" then
+                    displayName=displayName.." ("..currentAnim..")"
+                end
+            end
+            data.label.Text=string.format("%s [%d studs]",displayName,math.floor(entry.distance+0.5))
             if index<=30 and not data.outline then
                 local h=Instance.new("Highlight")
                 h.Name="HOLLOWED_WorldOutline_"..self._kind
@@ -1460,6 +1480,15 @@ function InterestPointESP:Enable()
     self._connections[#self._connections+1]=workspace.DescendantRemoving:Connect(function(instance)
         if self._tracked[instance] then self:_remove(instance) end
     end)
+    if self._kind=="NPC" then
+        local collection=game:GetService("CollectionService")
+        self._connections[#self._connections+1]=collection:GetInstanceAddedSignal("NPCVisuals"):Connect(function(instance)
+            self:_onAdded(instance)
+        end)
+        self._connections[#self._connections+1]=collection:GetInstanceRemovedSignal("NPCVisuals"):Connect(function(instance)
+            self:_remove(instance)
+        end)
+    end
     -- One initial, batched scan. No repeated GetDescendants() loop.
     task.spawn(function()
         local descendants=workspace:GetDescendants()
@@ -10735,8 +10764,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 85)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-85")
+    self._gui:SetAttribute("HOLLOWED_Release", 86)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-86")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10754,7 +10783,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-85")
+    configurationBox:AddLabel("color-v1 / JOIN-86")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10788,6 +10817,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "FrozenDoorESP", "Frozen Door ESP", "FrozenDoor_ markers")
     addToggle(espBox, "FrozenHoarderESP", "Frozen Hoarder ESP", "FrozenHoarderInteraction_ markers")
     addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
+    addToggle(enemyBox, "NPCESP", "NPC ESP", "Replicated NPCVisuals-tagged NPCs: names, distances and animation states")
     local snakeStreamStatus=enemyBox:AddLabel("Snake chunks: Off")
     enemyBox:AddToggle("HOLLOWED_SnakeChunkLoading", {
         Text="Load chunks around snakes",
@@ -12094,7 +12124,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "NPCESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -12402,6 +12432,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("FrozenDoorESP", InterestPointESP.new("FrozenDoor"))
         manager:RegisterFeature("FrozenHoarderESP", InterestPointESP.new("FrozenHoarder"))
         manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
+        manager:RegisterFeature("NPCESP", InterestPointESP.new("NPC"))
         manager:RegisterFeature("HealPlantESP", IngredientESP.new("HealPlant"))
         manager:RegisterFeature("ReizokoESP", IngredientESP.new("Reizoko"))
         manager:RegisterFeature("VantaBlackESP", IngredientESP.new("VantaBlack"))
