@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: workspace-biome-lock-92
--- ReleaseNumber: 92
+-- Revision: temperature-hud-mask-93
+-- ReleaseNumber: 93
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -2012,6 +2012,62 @@ function TemperatureDiagnostics:Disable()
     if self._connection then self._connection:Disconnect();self._connection=nil end
 end
 function TemperatureDiagnostics:Cleanup() self:Disable() end
+
+-- Client-only visual experiment. This does NOT intercept server temperature
+-- updates or prevent cold/heat damage; it masks the HUD indicators only.
+local TemperatureVisualLock={}
+TemperatureVisualLock.__index=TemperatureVisualLock
+function TemperatureVisualLock.new()
+    return setmetatable({
+        _enabled=false,_connections={},
+        _tracked=setmetatable({},{__mode="k"}),_gui=nil,
+    },TemperatureVisualLock)
+end
+function TemperatureVisualLock:Init() end
+function TemperatureVisualLock:_isIndicator(instance)
+    if not instance:IsA("GuiObject") then return false end
+    if instance.Name~="ColdTemp" and instance.Name~="Frostbite" then return false end
+    local health=instance.Parent
+    if not health or health.Name~="HealthBar" then return false end
+    local bar=health.Parent
+    return bar and bar.Name=="MainBar" and bar.Parent and bar.Parent.Name=="MainUI"
+end
+function TemperatureVisualLock:_hide(instance)
+    if not self._enabled or not self:_isIndicator(instance) then return end
+    if self._tracked[instance] then return end
+    local original=instance.Visible
+    local connection=instance:GetPropertyChangedSignal("Visible"):Connect(function()
+        if self._enabled and instance.Visible then instance.Visible=false end
+    end)
+    self._tracked[instance]={original=original,connection=connection}
+    instance.Visible=false
+end
+function TemperatureVisualLock:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    local gui=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not gui then return end
+    self._gui=gui
+    self._connections[#self._connections+1]=gui.DescendantAdded:Connect(function(instance)
+        self:_hide(instance)
+    end)
+    for _,instance in ipairs(gui:GetDescendants()) do
+        self:_hide(instance)
+    end
+end
+function TemperatureVisualLock:Disable()
+    if not self._enabled then return end
+    self._enabled=false
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for instance,data in pairs(self._tracked) do
+        data.connection:Disconnect()
+        if instance.Parent then instance.Visible=data.original end
+        self._tracked[instance]=nil
+    end
+    self._gui=nil
+end
+function TemperatureVisualLock:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10932,8 +10988,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 92)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-92")
+    self._gui:SetAttribute("HOLLOWED_Release", 93)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-93")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10951,7 +11007,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-92")
+    configurationBox:AddLabel("color-v1 / JOIN-93")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11315,6 +11371,8 @@ function Window.new(manager, placeId)
         "Tests local biome overrides in Workspace and ReplicatedStorage; server-side cold/heat may still apply")
     addToggle(lightingBox,"TemperatureDiagnostics","Temperature Diagnostics",
         "Read-only: logs updates the game sends to your HUD; does not change temperature")
+    addToggle(lightingBox,"TemperatureVisualLock","Temperature HUD Lock (Visual Only)",
+        "Hides ColdTemp and Frostbite HUD indicators. Does NOT stop temperature or damage.")
     local temperatureDiagnosticLabel=lightingBox:AddLabel("Temperature diagnostics: OFF")
     local temperatureBiomeLabel=lightingBox:AddLabel("Temperature lock: OFF")
     local temperatureDiagnosticElapsed=0
@@ -12312,7 +12370,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12612,6 +12670,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
         manager:RegisterFeature("TemperatureDiagnostics", TemperatureDiagnostics.new())
+        manager:RegisterFeature("TemperatureVisualLock", TemperatureVisualLock.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
