@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hippo-crocodile-esp-89
--- ReleaseNumber: 89
+-- Revision: temperature-lock-test-90
+-- ReleaseNumber: 90
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1846,6 +1846,91 @@ function InstantChestPickup:Disable()
     self._status="Off"
 end
 function InstantChestPickup:Cleanup() self:Disable() end
+
+-- Experimental client-side biome temperature override.
+-- Changes only locally replicated configuration NumberValues, not server-owned state.
+local TemperatureLock={}
+TemperatureLock.__index=TemperatureLock
+function TemperatureLock.new()
+    return setmetatable({
+        _enabled=false,_original=setmetatable({},{__mode="k"}),
+        _listeners=setmetatable({},{__mode="k"}),_connections={},
+        _areas=nil,_generation=0,
+    },TemperatureLock)
+end
+function TemperatureLock:Init() end
+function TemperatureLock:_eligible(value)
+    if not value:IsA("NumberValue") then return false end
+    if value.Name~="Temperature" and value.Name~="AmbientTemperature" then return false end
+    local config=value.Parent
+    if not config or config.Name~="Configuration" then return false end
+    local areas=self._areas
+    return areas~=nil and config:IsDescendantOf(areas)
+end
+function TemperatureLock:_watch(value)
+    if not self._enabled or not self:_eligible(value) then return end
+    if self._original[value]==nil then
+        self._original[value]=value.Value
+    end
+    if not self._listeners[value] then
+        self._listeners[value]=value:GetPropertyChangedSignal("Value"):Connect(function()
+            if self._enabled and self:_eligible(value) and value.Value~=0 then
+                value.Value=0
+            end
+        end)
+    end
+    if value.Value~=0 then value.Value=0 end
+end
+function TemperatureLock:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._generation+=1
+    local token=self._generation
+    local replicated=game:GetService("ReplicatedStorage")
+    local areas=replicated:FindFirstChild("Areas")
+    if not areas then
+        -- A later-replicated Areas folder will be picked up automatically.
+        self._connections[#self._connections+1]=replicated.ChildAdded:Connect(function(child)
+            if child.Name=="Areas" and self._enabled then
+                self:_attachAreas(child)
+            end
+        end)
+    else
+        self:_attachAreas(areas)
+    end
+end
+function TemperatureLock:_attachAreas(areas)
+    if not self._enabled or self._areas==areas then return end
+    self._areas=areas
+    self._connections[#self._connections+1]=areas.DescendantAdded:Connect(function(instance)
+        self:_watch(instance)
+    end)
+    local token=self._generation
+    task.spawn(function()
+        for index,instance in ipairs(areas:GetDescendants()) do
+            if token~=self._generation or not self._enabled then return end
+            self:_watch(instance)
+            if index%250==0 then task.wait() end
+        end
+    end)
+end
+function TemperatureLock:Disable()
+    if not self._enabled then return end
+    self._enabled=false
+    self._generation+=1
+    for _,connection in ipairs(self._connections) do connection:Disconnect() end
+    table.clear(self._connections)
+    for value,connection in pairs(self._listeners) do
+        connection:Disconnect()
+        self._listeners[value]=nil
+    end
+    for value,original in pairs(self._original) do
+        if value.Parent then pcall(function() value.Value=original end) end
+        self._original[value]=nil
+    end
+    self._areas=nil
+end
+function TemperatureLock:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10766,8 +10851,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 89)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-89")
+    self._gui:SetAttribute("HOLLOWED_Release", 90)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-90")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10785,7 +10870,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-89")
+    configurationBox:AddLabel("color-v1 / JOIN-90")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11145,6 +11230,8 @@ function Window.new(manager, placeId)
     self._noFallCleanup=function()
         if noFallState then noFallState.enabled=false end
     end
+    addToggle(lightingBox,"TemperatureLock","Temperature Lock (Experimental)",
+        "Sets local biome Temperature and AmbientTemperature to 0; server-side cold/heat may still apply")
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
@@ -12125,7 +12212,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12423,6 +12510,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ChestESP", ChestESP.new())
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
+        manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
