@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: frozen-esp-chest-utilities-84
--- ReleaseNumber: 84
+-- Revision: boxbutton-esp-85
+-- ReleaseNumber: 85
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1209,7 +1209,7 @@ local InterestPointESP = {}
 InterestPointESP.__index = InterestPointESP
 local INTEREST_POINT_TYPES = {
     LightningField = {prefix="LightningField_",label="Lightning Field",color=Color3.fromRGB(255,235,105)},
-    Box = {prefix="TinyMovableBlock_",label="Box",color=Color3.fromRGB(225,172,105)},
+    Box = {prefix="TinyMovableBlock_",additionalPrefixes={"BoxButton_"},label="Box",color=Color3.fromRGB(225,172,105)},
     Brazier = {prefix="FireplaceCageInteraction_",label="Brazier",color=Color3.fromRGB(255,137,88)},
     WallRoots = {prefix="WallOfRoots_",label="Wall of Roots",color=Color3.fromRGB(135,232,140)},
     ElementalDoor = {prefix="ElementalDoor_",label="Elemental Door",color=Color3.fromRGB(134,177,255)},
@@ -1239,8 +1239,14 @@ function InterestPointESP:_matches(instance)
         end
         return instance:IsDescendantOf(workspace)
     end
-    return (instance:IsA("Model") or instance:IsA("BasePart") or instance:IsA("Folder"))
-        and instance.Name:sub(1,#self._def.prefix)==self._def.prefix
+    if not (instance:IsA("Model") or instance:IsA("BasePart") or instance:IsA("Folder")) then
+        return false
+    end
+    if instance.Name:sub(1,#self._def.prefix)==self._def.prefix then return true end
+    for _,prefix in ipairs(self._def.additionalPrefixes or {}) do
+        if instance.Name:sub(1,#prefix)==prefix then return true end
+    end
+    return false
 end
 function InterestPointESP:_part(item)
     if item:IsA("BasePart") then return item end
@@ -10729,8 +10735,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 84)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-84")
+    self._gui:SetAttribute("HOLLOWED_Release", 85)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-85")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10748,7 +10754,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-84")
+    configurationBox:AddLabel("color-v1 / JOIN-85")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10775,7 +10781,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
-    addToggle(espBox, "BoxESP", "Boxes ESP", "TinyMovableBlock_ markers")
+    addToggle(espBox, "BoxESP", "Boxes ESP", "TinyMovableBlock_ and BoxButton_ markers")
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
