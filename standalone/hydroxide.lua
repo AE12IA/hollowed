@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: renamed-biome-temp-lock-97
--- ReleaseNumber: 97
+-- Revision: universal-place-support-98
+-- ReleaseNumber: 98
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10847,8 +10847,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 97)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-97")
+    self._gui:SetAttribute("HOLLOWED_Release", 98)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-98")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10866,7 +10866,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-97")
+    configurationBox:AddLabel("color-v1 / JOIN-98")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12561,18 +12561,12 @@ local PLACE_FEATURES = {
 }
 
 function GameLoader.IsSupported(placeId)
-    return placeId == Config.TargetPlaceId or RunService:IsStudio()
-        or table.find(Config.AdditionalTestPlaceIds or {}, placeId) ~= nil
+    -- HOLLOWED can initialize in any Roblox experience.
+    -- Individual features may require objects unique to the original game.
+    return true
 end
 
 function GameLoader.Load(placeId, reportProgress)
-    if not GameLoader.IsSupported(placeId) then
-        error(string.format(
-            "Unsupported place: expected %d, received %d",
-            Config.TargetPlaceId, placeId
-        ))
-    end
-
     local manager = FeatureManager.new()
     local ok, err = pcall(function()
         if reportProgress then
@@ -12597,14 +12591,6 @@ local SESSION_KEY = "HOLLOWED_StudioEdition_Session"
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
-end
-
-if game.PlaceId ~= Config.TargetPlaceId then
-    warn(string.format(
-        "[HOLLOWED] Unsupported game. PlaceId %d required; current PlaceId is %d.",
-        Config.TargetPlaceId, game.PlaceId
-    ))
-    return
 end
 
 local player = Players.LocalPlayer
@@ -12679,12 +12665,12 @@ local ok, failure = xpcall(function()
     local function progress(message)
         print("[HOLLOWED] " .. tostring(message))
     end
-    progress("Build: color-v1 | Revision: steady-light-10 | Checking place ID: " .. tostring(game.PlaceId))
+    progress("Build: color-v1 | JOIN-98 | Initializing on PlaceId: " .. tostring(game.PlaceId))
     session.Manager = GameLoader.Load(game.PlaceId, progress)
     progress("Initializing HOLLOWED interface...")
     session.Window = MainWindow.new(session.Manager, game.PlaceId)
     session.Window:SetStatus("Ready")
-    session.Window:Notify("HOLLOWED ready - Chest ESP is OFF")
+    session.Window:Notify("HOLLOWED ready - some features are game-specific")
     session.Window._gui.Destroying:Connect(function()
         session:Cleanup()
     end)
