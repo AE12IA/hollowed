@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: clean-status-labels-83
--- ReleaseNumber: 83
+-- Revision: frozen-esp-chest-utilities-84
+-- ReleaseNumber: 84
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1213,6 +1213,8 @@ local INTEREST_POINT_TYPES = {
     Brazier = {prefix="FireplaceCageInteraction_",label="Brazier",color=Color3.fromRGB(255,137,88)},
     WallRoots = {prefix="WallOfRoots_",label="Wall of Roots",color=Color3.fromRGB(135,232,140)},
     ElementalDoor = {prefix="ElementalDoor_",label="Elemental Door",color=Color3.fromRGB(134,177,255)},
+    FrozenDoor = {prefix="FrozenDoor_",label="Frozen Door",color=Color3.fromRGB(140,225,255)},
+    FrozenHoarder = {prefix="FrozenHoarderInteraction_",label="Frozen Hoarder",color=Color3.fromRGB(116,180,255)},
     Snake = {prefix="Snake",label="Snake",color=Color3.fromRGB(118,245,156)},
 }
 function InterestPointESP.new(kind)
@@ -10727,8 +10729,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 83)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-83")
+    self._gui:SetAttribute("HOLLOWED_Release", 84)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-84")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10743,9 +10745,10 @@ function Window.new(manager, placeId)
     local lightingBox=utilityTab:AddLeftGroupbox("Environment")
     local movementBox=utilityTab:AddLeftGroupbox("Movement")
     local serverBox=utilityTab:AddRightGroupbox("Server Hop")
+    local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-83")
+    configurationBox:AddLabel("color-v1 / JOIN-84")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10769,23 +10772,6 @@ function Window.new(manager, placeId)
     end
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
-    manager:SetFeatureState("InstantChestPickup",true)
-    addToggle(espBox, "InstantChestPickup", "Instant Chest Pickup (Experimental)",
-        "One click on the chest Collect All button; asks the server to claim items without the local hold timer")
-    local instantChestStatus=espBox:AddLabel("Instant chest: OFF")
-    local chestStatusElapsed=0
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        if self._closed then return end
-        chestStatusElapsed+=dt
-        if chestStatusElapsed<2 then return end
-        chestStatusElapsed=0
-        local feature=manager._features and manager._features.InstantChestPickup
-        if feature then
-            instantChestStatus:SetText("Instant chest: "..(manager:GetFeatureState("InstantChestPickup")
-                and feature:GetStatus() or "OFF"))
-        end
-    end))
-
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
@@ -10793,6 +10779,8 @@ function Window.new(manager, placeId)
     addToggle(espBox, "BrazierESP", "Braziers ESP", "FireplaceCageInteraction_ markers")
     addToggle(espBox, "WallRootsESP", "Wall of Roots ESP", "WallOfRoots_ markers")
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
+    addToggle(espBox, "FrozenDoorESP", "Frozen Door ESP", "FrozenDoor_ markers")
+    addToggle(espBox, "FrozenHoarderESP", "Frozen Hoarder ESP", "FrozenHoarderInteraction_ markers")
     addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
     local snakeStreamStatus=enemyBox:AddLabel("Snake chunks: Off")
     enemyBox:AddToggle("HOLLOWED_SnakeChunkLoading", {
@@ -10815,6 +10803,23 @@ function Window.new(manager, placeId)
         local snakes=manager._features and manager._features.SnakeESP
         if snakes then snakeStreamStatus:SetText("Snake chunks: "..snakes:GetSnakeStreamStatus()) end
     end))
+    manager:SetFeatureState("InstantChestPickup",true)
+    addToggle(chestUtilityBox, "InstantChestPickup", "Instant Chest Pickup (Experimental)",
+        "One click on the chest Collect All button; asks the server to claim items without the local hold timer")
+    local instantChestStatus=chestUtilityBox:AddLabel("Instant chest: OFF")
+    local chestStatusElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        chestStatusElapsed+=dt
+        if chestStatusElapsed<2 then return end
+        chestStatusElapsed=0
+        local feature=manager._features and manager._features.InstantChestPickup
+        if feature then
+            instantChestStatus:SetText("Instant chest: "..(manager:GetFeatureState("InstantChestPickup")
+                and feature:GetStatus() or "OFF"))
+        end
+    end))
+
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only replicated Heal Plants; last-seen positions are unconfirmed")
     addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only replicated Reizoko; last-seen positions are unconfirmed")
@@ -12083,7 +12088,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "SnakeESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -12388,6 +12393,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("BrazierESP", InterestPointESP.new("Brazier"))
         manager:RegisterFeature("WallRootsESP", InterestPointESP.new("WallRoots"))
         manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
+        manager:RegisterFeature("FrozenDoorESP", InterestPointESP.new("FrozenDoor"))
+        manager:RegisterFeature("FrozenHoarderESP", InterestPointESP.new("FrozenHoarder"))
         manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
         manager:RegisterFeature("HealPlantESP", IngredientESP.new("HealPlant"))
         manager:RegisterFeature("ReizokoESP", IngredientESP.new("Reizoko"))
