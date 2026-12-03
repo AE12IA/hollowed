@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: universal-place-support-98
--- ReleaseNumber: 98
+-- Revision: cowl-facewear-test-99
+-- ReleaseNumber: 99
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1927,6 +1927,77 @@ function TemperatureLock:Disable()
 end
 function TemperatureLock:GetStatus() return self._status end
 function TemperatureLock:Cleanup() self:Disable() end
+
+-- Cowl spoof test: locally changes the character's Stats.Facewear StringValue.
+-- Does not confer ownership or bypass server-side item validation.
+local CowlSpoof={}
+CowlSpoof.__index=CowlSpoof
+function CowlSpoof.new()
+    return setmetatable({_enabled=false,_value=nil,_original=nil,_status="OFF",
+        _connection=nil,_elapsed=0},CowlSpoof)
+end
+function CowlSpoof:Init() end
+function CowlSpoof:_restore()
+    local value=self._value
+    if value and value.Parent and self._original~=nil then
+        local original=self._original
+        pcall(function()
+            -- Restore only if our test value is still present.
+            if value.Value=="Cowl" then value.Value=original end
+        end)
+    end
+    self._value=nil
+    self._original=nil
+end
+function CowlSpoof:_step()
+    if not self._enabled then return end
+    local player=game:GetService("Players").LocalPlayer
+    local character=player and player.Character
+    local characters=workspace:FindFirstChild("Characters")
+    if not character and characters and player then
+        character=characters:FindFirstChild(player.Name)
+    end
+    local equipment=character and character:FindFirstChild("Equipment")
+    local stats=equipment and equipment:FindFirstChild("Stats")
+    local facewear=stats and stats:FindFirstChild("Facewear")
+    if not facewear or not facewear:IsA("StringValue") then
+        self:_restore()
+        self._status="Stats.Facewear unavailable (game-specific)"
+        return
+    end
+    if self._value~=facewear then
+        self:_restore()
+        self._value=facewear
+        self._original=facewear.Value
+        local ok=pcall(function() facewear.Value="Cowl" end)
+        self._status=ok and "LOCAL Stats.Facewear = Cowl" or "Unable to update local Facewear"
+    elseif facewear.Value~="Cowl" then
+        -- Do not overwrite another equipment change or fight server replication.
+        self._status="Facewear changed externally: "..tostring(facewear.Value)
+    else
+        self._status="LOCAL Stats.Facewear = Cowl (server unverified)"
+    end
+end
+function CowlSpoof:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self:_step()
+    self._elapsed=0
+    self._connection=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed<0.7 then return end
+        self._elapsed=0
+        self:_step()
+    end)
+end
+function CowlSpoof:Disable()
+    self._enabled=false
+    if self._connection then self._connection:Disconnect();self._connection=nil end
+    self:_restore()
+    self._status="OFF"
+end
+function CowlSpoof:GetStatus() return self._status end
+function CowlSpoof:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10847,8 +10918,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 98)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-98")
+    self._gui:SetAttribute("HOLLOWED_Release", 99)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-99")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10866,7 +10937,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-98")
+    configurationBox:AddLabel("color-v1 / JOIN-99")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11258,6 +11329,18 @@ function Window.new(manager, placeId)
         if tempLockElapsed<0.7 then return end
         tempLockElapsed=0
         if biomeSpoof then tempLockStatus:SetText("Temp Lock: "..biomeSpoof:GetStatus()) end
+    end))
+    addToggle(lightingBox,"CowlSpoof","Cowl Spoof (Experimental)",
+        "Sets character Equipment.Stats.Facewear to Cowl locally. Does not grant item ownership or guaranteed server effects.")
+    local cowlSpoof=manager._features and manager._features.CowlSpoof
+    local cowlStatus=lightingBox:AddLabel("Cowl spoof: OFF")
+    local cowlElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        cowlElapsed+=dt
+        if cowlElapsed<0.7 then return end
+        cowlElapsed=0
+        if cowlSpoof then cowlStatus:SetText("Cowl spoof: "..cowlSpoof:GetStatus()) end
     end))
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
@@ -12239,7 +12322,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "CowlSpoof", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12538,6 +12621,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
+        manager:RegisterFeature("CowlSpoof", CowlSpoof.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
