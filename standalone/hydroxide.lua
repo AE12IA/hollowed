@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: biome-rescan-lock-95
--- ReleaseNumber: 95
+-- Revision: biome-hitbox-spoof-96
+-- ReleaseNumber: 96
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -2152,6 +2152,87 @@ function TemperatureRequestLock:GetStatus()
     return self._status
 end
 function TemperatureRequestLock:Cleanup() self:Disable() end
+
+-- Experimental local biome hitbox spoof: moves a single original biome
+-- trigger around the local character. This does not move the character,
+-- spoof server position, or alter the server's biome / temperature.
+local BiomeSpoof={}
+BiomeSpoof.__index=BiomeSpoof
+function BiomeSpoof.new()
+    return setmetatable({
+        _enabled=false,_biome="Meldans' Forest",_part=nil,_original=nil,
+        _connection=nil,_elapsed=0,_status="OFF",
+    },BiomeSpoof)
+end
+function BiomeSpoof:Init() end
+function BiomeSpoof:SetBiome(name)
+    if type(name)~="string" or name=="" then return end
+    if self._biome==name then return end
+    self:_restore()
+    self._biome=name
+    if self._enabled then self:_step() end
+end
+function BiomeSpoof:_restore()
+    if self._part and self._original and self._part.Parent then
+        local part=self._part
+        local data=self._original
+        pcall(function()
+            part.CFrame=data.CFrame
+            part.Size=data.Size
+            part.CanTouch=data.CanTouch
+        end)
+    end
+    self._part=nil
+    self._original=nil
+end
+function BiomeSpoof:_step()
+    if not self._enabled then return end
+    local player=game:GetService("Players").LocalPlayer
+    local char=player and player.Character
+    local root=char and char:FindFirstChild("HumanoidRootPart")
+    if not root then self._status="Waiting for character"; return end
+    local areas=workspace:FindFirstChild("Areas")
+    local target=areas and areas:FindFirstChild(self._biome)
+    local hitboxes=target and target:FindFirstChild("Hitboxes")
+    if not hitboxes then
+        self:_restore()
+        self._status="Biome hitboxes unavailable: "..self._biome
+        return
+    end
+    if not (self._part and self._part.Parent==hitboxes) then
+        self:_restore()
+        local part=hitboxes:FindFirstChildWhichIsA("BasePart")
+        if not part then self._status="No hitbox parts: "..self._biome;return end
+        self._part=part
+        self._original={CFrame=part.CFrame,Size=part.Size,CanTouch=part.CanTouch}
+    end
+    local ok=pcall(function()
+        self._part.Size=Vector3.new(12,12,12)
+        self._part.CFrame=CFrame.new(root.Position)
+        self._part.CanTouch=true
+    end)
+    self._status=ok and ("LOCAL hitbox: "..self._biome.." (server unaffected)") or "Hitbox update failed"
+end
+function BiomeSpoof:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._elapsed=0
+    self:_step()
+    self._connection=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed<0.25 then return end
+        self._elapsed=0
+        self:_step()
+    end)
+end
+function BiomeSpoof:Disable()
+    self._enabled=false
+    if self._connection then self._connection:Disconnect();self._connection=nil end
+    self:_restore()
+    self._status="OFF"
+end
+function BiomeSpoof:GetStatus() return self._status end
+function BiomeSpoof:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -11072,8 +11153,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 95)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-95")
+    self._gui:SetAttribute("HOLLOWED_Release", 96)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-96")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11091,7 +11172,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-95")
+    configurationBox:AddLabel("color-v1 / JOIN-96")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11459,6 +11540,31 @@ function Window.new(manager, placeId)
         "Hides ColdTemp and Frostbite HUD indicators. Does NOT stop temperature or damage.")
     addToggle(lightingBox,"TemperatureRequestLock","Temperature Lock (HYDROXIDE Test)",
         "Experimental: blocks HYDROXIDE-shaped one-string Requests.FireServer calls. Can break interactions/trinkets; no guarantee it stops cold.")
+    local biomeSpoof=manager._features and manager._features.BiomeSpoof
+    local biomeOptions={}
+    local biomeAreas=workspace:FindFirstChild("Areas")
+    if biomeAreas then
+        for _,child in ipairs(biomeAreas:GetChildren()) do
+            if child:FindFirstChild("Hitboxes") then
+                table.insert(biomeOptions,child.Name)
+            end
+        end
+    end
+    if not table.find(biomeOptions,"Meldans' Forest") then
+        table.insert(biomeOptions,"Meldans' Forest")
+    end
+    table.sort(biomeOptions)
+    lightingBox:AddDropdown("HOLLOWED_BiomeSpoofTarget",{
+        Text="Biome to simulate (local)",
+        Values=biomeOptions,
+        Default="Meldans' Forest",
+        Callback=function(value)
+            if biomeSpoof and not self._closed then biomeSpoof:SetBiome(value) end
+        end,
+    })
+    addToggle(lightingBox,"BiomeSpoof","Biome Spoof (Experimental)",
+        "Moves a locally replicated biome hitbox around your character. Client visuals only; server biome and cold damage may remain unchanged.")
+    local biomeSpoofStatus=lightingBox:AddLabel("Biome spoof: OFF")
     local temperatureRequestLabel=lightingBox:AddLabel("HYDROXIDE temp test: OFF")
     local temperatureDiagnosticLabel=lightingBox:AddLabel("Temperature diagnostics: OFF")
     local temperatureBiomeLabel=lightingBox:AddLabel("Temperature lock: OFF")
@@ -11471,6 +11577,7 @@ function Window.new(manager, placeId)
         local diagnostic=manager._features and manager._features.TemperatureDiagnostics
         local lock=manager._features and manager._features.TemperatureLock
         local requestLock=manager._features and manager._features.TemperatureRequestLock
+        if biomeSpoof then biomeSpoofStatus:SetText("Biome spoof: "..biomeSpoof:GetStatus()) end
         if requestLock then
             temperatureRequestLabel:SetText("HYDROXIDE temp test: "..requestLock:GetStatus())
         end
@@ -12461,7 +12568,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "TemperatureRequestLock", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "TemperatureRequestLock", "BiomeSpoof", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12763,6 +12870,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("TemperatureDiagnostics", TemperatureDiagnostics.new())
         manager:RegisterFeature("TemperatureVisualLock", TemperatureVisualLock.new())
         manager:RegisterFeature("TemperatureRequestLock", TemperatureRequestLock.new())
+        manager:RegisterFeature("BiomeSpoof", BiomeSpoof.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
