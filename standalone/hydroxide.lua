@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: cowl-rp-character-lookup-101
--- ReleaseNumber: 101
+-- Revision: cowl-manual-character-102
+-- ReleaseNumber: 102
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1934,9 +1934,16 @@ local CowlSpoof={}
 CowlSpoof.__index=CowlSpoof
 function CowlSpoof.new()
     return setmetatable({_enabled=false,_value=nil,_original=nil,_status="OFF",
-        _connection=nil,_elapsed=0},CowlSpoof)
+        _connection=nil,_elapsed=0,_characterName=""},CowlSpoof)
 end
 function CowlSpoof:Init() end
+function CowlSpoof:SetCharacterName(value)
+    local name=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
+    if self._characterName==name then return end
+    self:_restore()
+    self._characterName=name
+    if self._enabled then self:_step() end
+end
 function CowlSpoof:_restore()
     local value=self._value
     if value and value.Parent and self._original~=nil then
@@ -1978,14 +1985,29 @@ function CowlSpoof:_step()
         return value and value:IsA("StringValue") and value or nil
     end
     local facewear=nil
-    for _,model in ipairs(candidates) do
-        facewear=getFacewear(model)
-        if facewear then break end
+    if self._characterName~="" then
+        local explicit=characters and characters:FindFirstChild(self._characterName)
+        if not explicit or not explicit:IsA("Model") then
+            self:_restore()
+            self._status="Selected model not found: "..self._characterName
+            return
+        end
+        facewear=getFacewear(explicit)
+        if not facewear then
+            self:_restore()
+            self._status="No Stats.Facewear in: "..self._characterName
+            return
+        end
+    else
+        for _,model in ipairs(candidates) do
+            facewear=getFacewear(model)
+            if facewear then break end
+        end
     end
     -- Character model names can be roleplay names unrelated to Roblox
     -- usernames. Match its root to our real character's root spatially;
     -- require one unambiguous nearby match so another player is never edited.
-    if not facewear and characters and character then
+    if not facewear and self._characterName=="" and characters and character then
         local root=character:FindFirstChild("HumanoidRootPart")
         if root and root:IsA("BasePart") then
             local nearest,nearestDistance,secondDistance=nil,math.huge,math.huge
@@ -10972,8 +10994,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 101)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-101")
+    self._gui:SetAttribute("HOLLOWED_Release", 102)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-102")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10991,7 +11013,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-101")
+    configurationBox:AddLabel("color-v1 / JOIN-102")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11387,6 +11409,17 @@ function Window.new(manager, placeId)
     addToggle(lightingBox,"CowlSpoof","Cowl Spoof (Experimental)",
         "Sets character Equipment.Stats.Facewear to Cowl locally. Does not grant item ownership or guaranteed server effects.")
     local cowlSpoof=manager._features and manager._features.CowlSpoof
+    lightingBox:AddInput("HOLLOWED_CowlCharacterModel",{
+        Text="Cowl: Character model (optional)",
+        Default="",
+        Placeholder="e.g. Armadas_Armls",
+        Finished=true,
+        Callback=function(value)
+            if cowlSpoof and not self._closed then
+                cowlSpoof:SetCharacterName(value)
+            end
+        end,
+    })
     local cowlStatus=lightingBox:AddLabel("Cowl spoof: OFF")
     local cowlElapsed=0
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
