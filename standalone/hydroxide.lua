@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-last-seen-88
--- ReleaseNumber: 88
+-- Revision: hippo-crocodile-esp-89
+-- ReleaseNumber: 89
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1216,6 +1216,8 @@ local INTEREST_POINT_TYPES = {
     FrozenDoor = {prefix="FrozenDoor_",label="Frozen Door",color=Color3.fromRGB(140,225,255)},
     FrozenHoarder = {prefix="FrozenHoarderInteraction_",label="Frozen Hoarder",color=Color3.fromRGB(116,180,255)},
     Snake = {prefix="Snake",label="Snake",color=Color3.fromRGB(118,245,156)},
+    Hippo = {prefix="Hippo-",label="Hippo",color=Color3.fromRGB(255,178,115)},
+    Crocodile = {prefix="Crocodile-",label="Crocodile",color=Color3.fromRGB(123,216,148)},
 }
 function InterestPointESP.new(kind)
     assert(INTEREST_POINT_TYPES[kind],"Unknown World ESP type")
@@ -1229,6 +1231,19 @@ function InterestPointESP.new(kind)
 end
 function InterestPointESP:Init() end
 function InterestPointESP:_matches(instance)
+    if self._kind=="Hippo" or self._kind=="Crocodile" then
+        -- Only track creature models, not similarly named Sounds or rig assets.
+        if not instance:IsA("Model") or not instance:IsDescendantOf(workspace) then return false end
+        local name=instance.Name
+        if name:sub(1,#self._def.prefix)~=self._def.prefix then return false end
+        -- The client character container includes current creature instances.
+        local ancestor=instance.Parent
+        while ancestor and ancestor~=workspace do
+            if ancestor.Name=="Characters" then return true end
+            ancestor=ancestor.Parent
+        end
+        return false
+    end
     if self._kind=="Snake" then
         -- Snake rigs are Models. Never track SnakeAttack/SnakeChi Sounds,
         -- animation assets, or parts whose names merely start with Snake.
@@ -1302,7 +1317,7 @@ function InterestPointESP:_refresh()
             local part=self:_part(item)
             if part and part:IsDescendantOf(workspace) then
                 local distance=(part.Position-cameraPos).Magnitude
-                if distance<=2000 and (self._kind=="Snake" or not WorldProgress:IsCollected(self._kind,item,part)) then
+                if distance<=2000 and ((self._kind=="Snake" or self._kind=="Hippo" or self._kind=="Crocodile") or not WorldProgress:IsCollected(self._kind,item,part)) then
                     candidates[#candidates+1]={item=item,data=data,part=part,distance=distance}
                 else
                     if data.gui then data.gui.Enabled=false end
@@ -10751,8 +10766,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 88)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-88")
+    self._gui:SetAttribute("HOLLOWED_Release", 89)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-89")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10770,7 +10785,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-88")
+    configurationBox:AddLabel("color-v1 / JOIN-89")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10804,6 +10819,8 @@ function Window.new(manager, placeId)
     addToggle(espBox, "FrozenDoorESP", "Frozen Door ESP", "FrozenDoor_ markers")
     addToggle(espBox, "FrozenHoarderESP", "Frozen Hoarder ESP", "FrozenHoarderInteraction_ markers")
     addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
+    addToggle(enemyBox, "HippoESP", "Hippo ESP", "Detects live Hippo- character models")
+    addToggle(enemyBox, "CrocodileESP", "Crocodile ESP", "Detects live Crocodile- character models")
     local snakeStreamStatus=enemyBox:AddLabel("Snake chunks: Off")
     enemyBox:AddToggle("HOLLOWED_SnakeChunkLoading", {
         Text="Load chunks around snakes",
@@ -12110,7 +12127,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -12418,6 +12435,8 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("FrozenDoorESP", InterestPointESP.new("FrozenDoor"))
         manager:RegisterFeature("FrozenHoarderESP", InterestPointESP.new("FrozenHoarder"))
         manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
+        manager:RegisterFeature("HippoESP", InterestPointESP.new("Hippo"))
+        manager:RegisterFeature("CrocodileESP", InterestPointESP.new("Crocodile"))
         manager:RegisterFeature("HealPlantESP", IngredientESP.new("HealPlant"))
         manager:RegisterFeature("ReizokoESP", IngredientESP.new("Reizoko"))
         manager:RegisterFeature("VantaBlackESP", IngredientESP.new("VantaBlack"))
