@@ -1,7 +1,6 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
--- JOIN-72 recovery: pin the confirmed release as a cache-independent fallback.
-local EXPECTED_PLACE = 77356854247251
+-- Universal PlaceId support. Retain the verified-release fallback.
 local MIN_RELEASE = 72
 local REVISION_PREFIX = "JOIN-"
 local PIN = "583442ef3281a14e7df24e25ac10e828eec25bcc"
@@ -130,10 +129,6 @@ local function fetchRuntime()
         end
     end
     return bestSource,bestNumber,bestId or table.concat(problems," | ")
-end
-if game.PlaceId ~= EXPECTED_PLACE then
-    status("Wrong PlaceId: " .. tostring(game.PlaceId), true)
-    return
 end
 status("Permanent loader active: locating latest verified release (minimum JOIN-72)...", false)
 local source, version, sourceId = fetchRuntime()
