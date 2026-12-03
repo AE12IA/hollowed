@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: temperature-lock-test-90
--- ReleaseNumber: 90
+-- Revision: temperature-diagnostics-91
+-- ReleaseNumber: 91
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1930,7 +1930,76 @@ function TemperatureLock:Disable()
     end
     self._areas=nil
 end
+function TemperatureLock:GetLocalStatus()
+    local count,zeroed=0,0
+    for value in pairs(self._original) do
+        if value.Parent and self:_eligible(value) then
+            count+=1
+            if value.Value==0 then zeroed+=1 end
+        end
+    end
+    return string.format("%s | local biome values %d/%d zero",
+        self._enabled and "ON" or "OFF",zeroed,count)
+end
 function TemperatureLock:Cleanup() self:Disable() end
+
+-- Read-only measurement of actual temperature updates delivered to MainUI.
+-- These are observations only: no modifications to server event payloads.
+local TemperatureDiagnostics={}
+TemperatureDiagnostics.__index=TemperatureDiagnostics
+function TemperatureDiagnostics.new()
+    return setmetatable({
+        _enabled=false,_connection=nil,_lastTemperature=nil,_lastAt=nil,
+        _temperatureUpdates=0,_frostUpdates=0,_hotFlag=nil,_coldFlag=nil,
+    },TemperatureDiagnostics)
+end
+function TemperatureDiagnostics:Init() end
+function TemperatureDiagnostics:Enable()
+    if self._enabled then return end
+    self._enabled=true
+    self._lastTemperature=nil
+    self._lastAt=nil
+    self._temperatureUpdates=0
+    self._frostUpdates=0
+    self._hotFlag=nil
+    self._coldFlag=nil
+    local rs=game:GetService("ReplicatedStorage")
+    local localEvents=rs:FindFirstChild("LocalEvents")
+    local update=localEvents and localEvents:FindFirstChild("UpdateUI")
+    if not (update and update:IsA("RemoteEvent")) then return end
+    self._connection=update.OnClientEvent:Connect(function(kind,...)
+        if not self._enabled then return end
+        if kind=="Temperature" then
+            local value=select(1,...)
+            if type(value)=="number" then
+                self._lastTemperature=value
+                self._lastAt=os.clock()
+                self._temperatureUpdates+=1
+            end
+        elseif kind=="Frost_ColdUpdate" then
+            local kind2,value=...
+            if kind2=="Hot" then self._hotFlag=value==true
+            else self._coldFlag=value==true end
+            self._frostUpdates+=1
+        end
+    end)
+end
+function TemperatureDiagnostics:GetStatus()
+    if not self._enabled then return "OFF" end
+    if not self._connection then return "UpdateUI event unavailable" end
+    local temp=self._lastTemperature
+    local tempStr=temp and string.format("%.1f",temp) or "waiting"
+    local age=self._lastAt and string.format("%.1fs ago",os.clock()-self._lastAt) or "no updates"
+    local cold=self._coldFlag==nil and "?" or (self._coldFlag and "YES" or "no")
+    local hot=self._hotFlag==nil and "?" or (self._hotFlag and "YES" or "no")
+    return string.format("HUD temperature: %s (%s) | cold %s / hot %s | updates %d, effects %d",
+        tempStr,age,cold,hot,self._temperatureUpdates,self._frostUpdates)
+end
+function TemperatureDiagnostics:Disable()
+    self._enabled=false
+    if self._connection then self._connection:Disconnect();self._connection=nil end
+end
+function TemperatureDiagnostics:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10851,8 +10920,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 90)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-90")
+    self._gui:SetAttribute("HOLLOWED_Release", 91)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-91")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10870,7 +10939,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-90")
+    configurationBox:AddLabel("color-v1 / JOIN-91")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11232,6 +11301,25 @@ function Window.new(manager, placeId)
     end
     addToggle(lightingBox,"TemperatureLock","Temperature Lock (Experimental)",
         "Sets local biome Temperature and AmbientTemperature to 0; server-side cold/heat may still apply")
+    addToggle(lightingBox,"TemperatureDiagnostics","Temperature Diagnostics",
+        "Read-only: logs updates the game sends to your HUD; does not change temperature")
+    local temperatureDiagnosticLabel=lightingBox:AddLabel("Temperature diagnostics: OFF")
+    local temperatureBiomeLabel=lightingBox:AddLabel("Temperature lock: OFF")
+    local temperatureDiagnosticElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        temperatureDiagnosticElapsed+=dt
+        if temperatureDiagnosticElapsed<0.7 then return end
+        temperatureDiagnosticElapsed=0
+        local diagnostic=manager._features and manager._features.TemperatureDiagnostics
+        local lock=manager._features and manager._features.TemperatureLock
+        if diagnostic then
+            temperatureDiagnosticLabel:SetText("Temperature diagnostics: "..diagnostic:GetStatus())
+        end
+        if lock then
+            temperatureBiomeLabel:SetText("Temperature lock: "..lock:GetLocalStatus())
+        end
+    end))
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
             Text="No Fog",Default=false,
@@ -12212,7 +12300,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12511,6 +12599,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
+        manager:RegisterFeature("TemperatureDiagnostics", TemperatureDiagnostics.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
