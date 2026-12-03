@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: biome-hitbox-spoof-96
--- ReleaseNumber: 96
+-- Revision: renamed-biome-temp-lock-97
+-- ReleaseNumber: 97
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1847,332 +1847,26 @@ function InstantChestPickup:Disable()
 end
 function InstantChestPickup:Cleanup() self:Disable() end
 
--- Experimental client-side biome temperature override (JOIN-95).
--- Does not change server-owned values or guarantee cold-damage immunity.
+-- Experimental local biome hitbox spoof: moves a single original biome
+-- trigger around the local character. This does not move the character,
+-- spoof server position, or alter the server's biome / temperature.
 local TemperatureLock={}
 TemperatureLock.__index=TemperatureLock
 function TemperatureLock.new()
     return setmetatable({
-        _enabled=false,_original=setmetatable({},{__mode="k"}),
-        _listeners=setmetatable({},{__mode="k"}),_roots=setmetatable({},{__mode="k"}),
-        _connections={},_generation=0,_writes=0,_rescans=0,_failures=0,
+        _enabled=false,_biome="Meldans' Forest",_part=nil,_original=nil,
+        _connection=nil,_elapsed=0,_status="OFF",
     },TemperatureLock)
 end
 function TemperatureLock:Init() end
-function TemperatureLock:_eligible(value)
-    if not value:IsA("NumberValue") then return false end
-    if value.Name~="Temperature" and value.Name~="AmbientTemperature" then return false end
-    local config=value.Parent
-    if not config or config.Name~="Configuration" then return false end
-    for root in pairs(self._roots) do
-        if config==root or config:IsDescendantOf(root) then return true end
-    end
-    return false
-end
-function TemperatureLock:_force(value)
-    if not self._enabled or not self:_eligible(value) or value.Value==0 then return end
-    local ok=pcall(function() value.Value=0 end)
-    if ok then self._writes+=1 else self._failures+=1 end
-end
-function TemperatureLock:_watch(value)
-    if not self._enabled or not self:_eligible(value) then return end
-    if self._original[value]==nil then self._original[value]=value.Value end
-    if not self._listeners[value] then
-        self._listeners[value]=value:GetPropertyChangedSignal("Value"):Connect(function()
-            self:_force(value)
-        end)
-    end
-    self:_force(value)
-end
-function TemperatureLock:_scan(root,generation)
-    if not root or not root.Parent then return end
-    for i,instance in ipairs(root:GetDescendants()) do
-        if generation~=self._generation or not self._enabled then return end
-        self:_watch(instance)
-        if i%250==0 then task.wait() end
-    end
-    self._rescans+=1
-end
-function TemperatureLock:_attachRoot(root)
-    if not self._enabled or not root or self._roots[root] then return end
-    self._roots[root]=true
-    self._connections[#self._connections+1]=root.DescendantAdded:Connect(function(instance)
-        self:_watch(instance)
-        if instance.Name=="Configuration" then
-            for _,child in ipairs(instance:GetChildren()) do self:_watch(child) end
-        end
-    end)
-    local generation=self._generation
-    task.spawn(function() self:_scan(root,generation) end)
-end
-function TemperatureLock:Enable()
-    if self._enabled then return end
-    self._enabled=true
-    self._generation+=1
-    self._writes=0
-    self._rescans=0
-    self._failures=0
-    local generation=self._generation
-    local rs=game:GetService("ReplicatedStorage")
-    local function attach(container)
-        local areas=container:FindFirstChild("Areas")
-        if areas then self:_attachRoot(areas) end
-        self._connections[#self._connections+1]=container.ChildAdded:Connect(function(child)
-            if self._enabled and child.Name=="Areas" then self:_attachRoot(child) end
-        end)
-    end
-    attach(rs)
-    attach(workspace)
-    -- Bounded periodic rescan for late-streamed biomes and other client changes.
-    task.spawn(function()
-        while self._enabled and generation==self._generation do
-            task.wait(2)
-            if not self._enabled or generation~=self._generation then break end
-            for root in pairs(self._roots) do
-                if root.Parent then self:_scan(root,generation) end
-            end
-        end
-    end)
-end
-function TemperatureLock:Disable()
-    if not self._enabled then return end
-    self._enabled=false
-    self._generation+=1
-    for _,connection in ipairs(self._connections) do connection:Disconnect() end
-    table.clear(self._connections)
-    for value,connection in pairs(self._listeners) do
-        connection:Disconnect()
-        self._listeners[value]=nil
-    end
-    for value,original in pairs(self._original) do
-        if value.Parent then pcall(function() value.Value=original end) end
-        self._original[value]=nil
-    end
-    table.clear(self._roots)
-end
-function TemperatureLock:GetLocalStatus()
-    local count,zeroed=0,0
-    for value in pairs(self._original) do
-        if value.Parent and self:_eligible(value) then
-            count+=1
-            if value.Value==0 then zeroed+=1 end
-        end
-    end
-    return string.format("%s | %d/%d zero | roots %d | writes %d | errors %d",
-        self._enabled and "ON" or "OFF",zeroed,count,
-        (function() local n=0 for root in pairs(self._roots) do if root.Parent then n+=1 end end return n end)(),
-        self._writes,self._failures)
-end
-function TemperatureLock:Cleanup() self:Disable() end
-
--- Read-only measurement of actual temperature updates delivered to MainUI.
--- These are observations only: no modifications to server event payloads.
-local TemperatureDiagnostics={}
-TemperatureDiagnostics.__index=TemperatureDiagnostics
-function TemperatureDiagnostics.new()
-    return setmetatable({
-        _enabled=false,_connection=nil,_lastTemperature=nil,_lastAt=nil,
-        _temperatureUpdates=0,_frostUpdates=0,_hotFlag=nil,_coldFlag=nil,
-    },TemperatureDiagnostics)
-end
-function TemperatureDiagnostics:Init() end
-function TemperatureDiagnostics:Enable()
-    if self._enabled then return end
-    self._enabled=true
-    self._lastTemperature=nil
-    self._lastAt=nil
-    self._temperatureUpdates=0
-    self._frostUpdates=0
-    self._hotFlag=nil
-    self._coldFlag=nil
-    local rs=game:GetService("ReplicatedStorage")
-    local localEvents=rs:FindFirstChild("LocalEvents")
-    local update=localEvents and localEvents:FindFirstChild("UpdateUI")
-    if not (update and update:IsA("RemoteEvent")) then return end
-    self._connection=update.OnClientEvent:Connect(function(kind,...)
-        if not self._enabled then return end
-        if kind=="Temperature" then
-            local value=select(1,...)
-            if type(value)=="number" then
-                self._lastTemperature=value
-                self._lastAt=os.clock()
-                self._temperatureUpdates+=1
-            end
-        elseif kind=="Frost_ColdUpdate" then
-            local kind2,value=...
-            if kind2=="Hot" then self._hotFlag=value==true
-            else self._coldFlag=value==true end
-            self._frostUpdates+=1
-        end
-    end)
-end
-function TemperatureDiagnostics:GetStatus()
-    if not self._enabled then return "OFF" end
-    if not self._connection then return "UpdateUI event unavailable" end
-    local temp=self._lastTemperature
-    local tempStr=temp and string.format("%.1f",temp) or "waiting"
-    local age=self._lastAt and string.format("%.1fs ago",os.clock()-self._lastAt) or "no updates"
-    local cold=self._coldFlag==nil and "?" or (self._coldFlag and "YES" or "no")
-    local hot=self._hotFlag==nil and "?" or (self._hotFlag and "YES" or "no")
-    return string.format("HUD temperature: %s (%s) | cold %s / hot %s | updates %d, effects %d",
-        tempStr,age,cold,hot,self._temperatureUpdates,self._frostUpdates)
-end
-function TemperatureDiagnostics:Disable()
-    self._enabled=false
-    if self._connection then self._connection:Disconnect();self._connection=nil end
-end
-function TemperatureDiagnostics:Cleanup() self:Disable() end
-
--- Client-only visual experiment. This does NOT intercept server temperature
--- updates or prevent cold/heat damage; it masks the HUD indicators only.
-local TemperatureVisualLock={}
-TemperatureVisualLock.__index=TemperatureVisualLock
-function TemperatureVisualLock.new()
-    return setmetatable({
-        _enabled=false,_connections={},
-        _tracked=setmetatable({},{__mode="k"}),_gui=nil,
-    },TemperatureVisualLock)
-end
-function TemperatureVisualLock:Init() end
-function TemperatureVisualLock:_isIndicator(instance)
-    if not instance:IsA("GuiObject") then return false end
-    if instance.Name~="ColdTemp" and instance.Name~="Frostbite" then return false end
-    local health=instance.Parent
-    if not health or health.Name~="HealthBar" then return false end
-    local bar=health.Parent
-    return bar and bar.Name=="MainBar" and bar.Parent and bar.Parent.Name=="MainUI"
-end
-function TemperatureVisualLock:_hide(instance)
-    if not self._enabled or not self:_isIndicator(instance) then return end
-    if self._tracked[instance] then return end
-    local original=instance.Visible
-    local connection=instance:GetPropertyChangedSignal("Visible"):Connect(function()
-        if self._enabled and instance.Visible then instance.Visible=false end
-    end)
-    self._tracked[instance]={original=original,connection=connection}
-    instance.Visible=false
-end
-function TemperatureVisualLock:Enable()
-    if self._enabled then return end
-    self._enabled=true
-    local gui=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not gui then return end
-    self._gui=gui
-    self._connections[#self._connections+1]=gui.DescendantAdded:Connect(function(instance)
-        self:_hide(instance)
-    end)
-    for _,instance in ipairs(gui:GetDescendants()) do
-        self:_hide(instance)
-    end
-end
-function TemperatureVisualLock:Disable()
-    if not self._enabled then return end
-    self._enabled=false
-    for _,connection in ipairs(self._connections) do connection:Disconnect() end
-    table.clear(self._connections)
-    for instance,data in pairs(self._tracked) do
-        data.connection:Disconnect()
-        if instance.Parent then instance.Visible=data.original end
-        self._tracked[instance]=nil
-    end
-    self._gui=nil
-end
-function TemperatureVisualLock:Cleanup() self:Disable() end
-
--- HYDROXIDE-style experiment: the original Rogue code hooks FireServer
--- and skips one-string requests under ReplicatedStorage.Requests, other
--- than ClearTrinket. This is NOT a verified cold-protection mechanic here.
-local TemperatureRequestLock={}
-TemperatureRequestLock.__index=TemperatureRequestLock
-function TemperatureRequestLock.new()
-    return setmetatable({_enabled=false,_state=nil,_status="OFF"},TemperatureRequestLock)
-end
-function TemperatureRequestLock:Init() end
-local function getTemperatureRequestHookState()
-    local env=type(getgenv)=="function" and getgenv() or _G
-    if type(env)~="table" then env=_G end
-    if not env.HOLLOWED_TemperatureRequestHook then
-        env.HOLLOWED_TemperatureRequestHook={
-            enabled=false,installed=false,intercepted=0,previous=nil,
-        }
-    end
-    return env.HOLLOWED_TemperatureRequestHook
-end
-function TemperatureRequestLock:Enable()
-    if self._enabled then return end
-    local rs=game:GetService("ReplicatedStorage")
-    local requests=rs:FindFirstChild("Requests")
-    if not requests then
-        self._status="Unavailable: ReplicatedStorage.Requests missing"
-        return
-    end
-    if type(hookfunction)~="function" then
-        self._status="Unavailable: executor lacks hookfunction"
-        return
-    end
-    local state=getTemperatureRequestHookState()
-    if not state.installed then
-        local previous
-        local function intercept(event,...)
-            if state.enabled and typeof(event)=="Instance" and event:IsA("RemoteEvent")
-                and event.Parent==rs:FindFirstChild("Requests") and event.Name~="ClearTrinket"
-                and select("#",...)==1 and type(select(1,...))=="string" then
-                state.intercepted+=1
-                return "Oresfall"
-            end
-            return previous(event,...)
-        end
-        local wrapper=type(newcclosure)=="function" and newcclosure(intercept) or intercept
-        local ok,result=pcall(function()
-            return hookfunction(Instance.new("RemoteEvent").FireServer,wrapper)
-        end)
-        if not ok or type(result)~="function" then
-            self._status="Unavailable: FireServer hook failed"
-            return
-        end
-        previous=result
-        state.previous=result
-        state.installed=true
-    end
-    state.enabled=true
-    self._state=state
-    self._enabled=true
-    self._status="ON (HYDROXIDE request filter; unverified here)"
-end
-function TemperatureRequestLock:Disable()
-    if self._state then self._state.enabled=false end
-    self._enabled=false
-    self._status="OFF"
-end
-function TemperatureRequestLock:GetStatus()
-    local state=self._state
-    if self._enabled and state then
-        return "ON | blocked "..tostring(state.intercepted).." request(s)"
-    end
-    return self._status
-end
-function TemperatureRequestLock:Cleanup() self:Disable() end
-
--- Experimental local biome hitbox spoof: moves a single original biome
--- trigger around the local character. This does not move the character,
--- spoof server position, or alter the server's biome / temperature.
-local BiomeSpoof={}
-BiomeSpoof.__index=BiomeSpoof
-function BiomeSpoof.new()
-    return setmetatable({
-        _enabled=false,_biome="Meldans' Forest",_part=nil,_original=nil,
-        _connection=nil,_elapsed=0,_status="OFF",
-    },BiomeSpoof)
-end
-function BiomeSpoof:Init() end
-function BiomeSpoof:SetBiome(name)
+function TemperatureLock:SetBiome(name)
     if type(name)~="string" or name=="" then return end
     if self._biome==name then return end
     self:_restore()
     self._biome=name
     if self._enabled then self:_step() end
 end
-function BiomeSpoof:_restore()
+function TemperatureLock:_restore()
     if self._part and self._original and self._part.Parent then
         local part=self._part
         local data=self._original
@@ -2185,7 +1879,7 @@ function BiomeSpoof:_restore()
     self._part=nil
     self._original=nil
 end
-function BiomeSpoof:_step()
+function TemperatureLock:_step()
     if not self._enabled then return end
     local player=game:GetService("Players").LocalPlayer
     local char=player and player.Character
@@ -2213,7 +1907,7 @@ function BiomeSpoof:_step()
     end)
     self._status=ok and ("LOCAL hitbox: "..self._biome.." (server unaffected)") or "Hitbox update failed"
 end
-function BiomeSpoof:Enable()
+function TemperatureLock:Enable()
     if self._enabled then return end
     self._enabled=true
     self._elapsed=0
@@ -2225,14 +1919,14 @@ function BiomeSpoof:Enable()
         self:_step()
     end)
 end
-function BiomeSpoof:Disable()
+function TemperatureLock:Disable()
     self._enabled=false
     if self._connection then self._connection:Disconnect();self._connection=nil end
     self:_restore()
     self._status="OFF"
 end
-function BiomeSpoof:GetStatus() return self._status end
-function BiomeSpoof:Cleanup() self:Disable() end
+function TemperatureLock:GetStatus() return self._status end
+function TemperatureLock:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -11153,8 +10847,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 96)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-96")
+    self._gui:SetAttribute("HOLLOWED_Release", 97)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-97")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11172,7 +10866,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-96")
+    configurationBox:AddLabel("color-v1 / JOIN-97")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11532,15 +11226,7 @@ function Window.new(manager, placeId)
     self._noFallCleanup=function()
         if noFallState then noFallState.enabled=false end
     end
-    addToggle(lightingBox,"TemperatureLock","Temperature Lock (Experimental)",
-        "Tests local biome overrides in Workspace and ReplicatedStorage; server-side cold/heat may still apply")
-    addToggle(lightingBox,"TemperatureDiagnostics","Temperature Diagnostics",
-        "Read-only: logs updates the game sends to your HUD; does not change temperature")
-    addToggle(lightingBox,"TemperatureVisualLock","Temperature HUD Lock (Visual Only)",
-        "Hides ColdTemp and Frostbite HUD indicators. Does NOT stop temperature or damage.")
-    addToggle(lightingBox,"TemperatureRequestLock","Temperature Lock (HYDROXIDE Test)",
-        "Experimental: blocks HYDROXIDE-shaped one-string Requests.FireServer calls. Can break interactions/trinkets; no guarantee it stops cold.")
-    local biomeSpoof=manager._features and manager._features.BiomeSpoof
+    local biomeSpoof=manager._features and manager._features.TemperatureLock
     local biomeOptions={}
     local biomeAreas=workspace:FindFirstChild("Areas")
     if biomeAreas then
@@ -11554,7 +11240,7 @@ function Window.new(manager, placeId)
         table.insert(biomeOptions,"Meldans' Forest")
     end
     table.sort(biomeOptions)
-    lightingBox:AddDropdown("HOLLOWED_BiomeSpoofTarget",{
+    lightingBox:AddDropdown("HOLLOWED_TemperatureLockTarget",{
         Text="Biome to simulate (local)",
         Values=biomeOptions,
         Default="Meldans' Forest",
@@ -11562,31 +11248,16 @@ function Window.new(manager, placeId)
             if biomeSpoof and not self._closed then biomeSpoof:SetBiome(value) end
         end,
     })
-    addToggle(lightingBox,"BiomeSpoof","Biome Spoof (Experimental)",
-        "Moves a locally replicated biome hitbox around your character. Client visuals only; server biome and cold damage may remain unchanged.")
-    local biomeSpoofStatus=lightingBox:AddLabel("Biome spoof: OFF")
-    local temperatureRequestLabel=lightingBox:AddLabel("HYDROXIDE temp test: OFF")
-    local temperatureDiagnosticLabel=lightingBox:AddLabel("Temperature diagnostics: OFF")
-    local temperatureBiomeLabel=lightingBox:AddLabel("Temperature lock: OFF")
-    local temperatureDiagnosticElapsed=0
+    addToggle(lightingBox,"TemperatureLock","Temp Lock",
+        "Simulates the chosen biome using a local hitbox. Server-side biome and cold damage may remain unchanged.")
+    local tempLockStatus=lightingBox:AddLabel("Temp Lock: OFF")
+    local tempLockElapsed=0
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         if self._closed then return end
-        temperatureDiagnosticElapsed+=dt
-        if temperatureDiagnosticElapsed<0.7 then return end
-        temperatureDiagnosticElapsed=0
-        local diagnostic=manager._features and manager._features.TemperatureDiagnostics
-        local lock=manager._features and manager._features.TemperatureLock
-        local requestLock=manager._features and manager._features.TemperatureRequestLock
-        if biomeSpoof then biomeSpoofStatus:SetText("Biome spoof: "..biomeSpoof:GetStatus()) end
-        if requestLock then
-            temperatureRequestLabel:SetText("HYDROXIDE temp test: "..requestLock:GetStatus())
-        end
-        if diagnostic then
-            temperatureDiagnosticLabel:SetText("Temperature diagnostics: "..diagnostic:GetStatus())
-        end
-        if lock then
-            temperatureBiomeLabel:SetText("Temperature lock: "..lock:GetLocalStatus())
-        end
+        tempLockElapsed+=dt
+        if tempLockElapsed<0.7 then return end
+        tempLockElapsed=0
+        if biomeSpoof then tempLockStatus:SetText("Temp Lock: "..biomeSpoof:GetStatus()) end
     end))
     local fogOK,fogError=pcall(function()
         lightingBox:AddToggle("HOLLOWED_NoFog", {
@@ -12568,7 +12239,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "TemperatureDiagnostics", "TemperatureVisualLock", "TemperatureRequestLock", "BiomeSpoof", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12867,10 +12538,6 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
-        manager:RegisterFeature("TemperatureDiagnostics", TemperatureDiagnostics.new())
-        manager:RegisterFeature("TemperatureVisualLock", TemperatureVisualLock.new())
-        manager:RegisterFeature("TemperatureRequestLock", TemperatureRequestLock.new())
-        manager:RegisterFeature("BiomeSpoof", BiomeSpoof.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
