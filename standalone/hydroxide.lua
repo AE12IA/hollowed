@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-npc-platform-label-87
--- ReleaseNumber: 87
+-- Revision: remove-last-seen-88
+-- ReleaseNumber: 88
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1505,7 +1505,7 @@ function InterestPointESP:Cleanup() self:Disable() end
 
 
 
--- Ingredient ESP: replicated object detection plus clearly labeled last-seen markers.
+-- Ingredient ESP: live replicated objects only; no stale last-seen markers.
 local IngredientESP = {}
 IngredientESP.__index = IngredientESP
 local INGREDIENT_DEFS={
@@ -1555,7 +1555,7 @@ function IngredientESP:_see(instance)
     local previous=self._live[instance]
     if previous and previous~=key then
         local old=self._known[previous]
-        if old and old.instance==instance then old.instance=nil end
+        if old and old.instance==instance then self:_clearKey(previous) end
     end
     self._live[instance]=key
     local known=self._known[key]
@@ -1568,19 +1568,28 @@ function IngredientESP:_see(instance)
         known.seen=os.clock()
     end
 end
+function IngredientESP:_clearKey(key)
+    local marker=self._markers[key]
+    if marker then
+        if marker.gui then marker.gui:Destroy() end
+        if marker.anchor then marker.anchor:Destroy() end
+        self._markers[key]=nil
+    end
+    self._known[key]=nil
+end
 function IngredientESP:_forget(instance)
     local key=self._live[instance]
     if not key then return end
     self._live[instance]=nil
     local known=self._known[key]
-    if known and known.instance==instance then known.instance=nil end
+    if known and known.instance==instance then self:_clearKey(key) end
 end
 function IngredientESP:_marker(key,known,playerGui)
     local marker=self._markers[key]
     if marker then return marker end
     -- A client-only anchor is purely visual; it is not a streamed game chunk.
     local anchor=Instance.new("Part")
-    anchor.Name="HOLLOWED_IngredientLastSeenAnchor"
+    anchor.Name="HOLLOWED_IngredientMarkerAnchor"
     anchor.Size=Vector3.new(0.2,0.2,0.2)
     anchor.Anchored=true
     anchor.CanCollide=false
@@ -1625,14 +1634,16 @@ function IngredientESP:_refresh()
     local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     local origin=root and root.Position
     for key,known in pairs(self._known) do
-        local marker=self:_marker(key,known,pg)
-        marker.anchor.Position=known.position
-        local active=known.instance and known.instance:IsDescendantOf(workspace)
-        local distance=origin and math.floor((origin-known.position).Magnitude+0.5) or nil
-        local distanceText=distance and (" ["..distance.." studs]") or ""
-        marker.label.Text=(active and self._def.label or (self._def.label.." (last seen)"))..distanceText
-        marker.label.TextColor3=active and self._def.color
-            or Color3.fromRGB(185,170,115)
+        if not (known.instance and known.instance:IsDescendantOf(workspace)) then
+            self:_clearKey(key)
+        else
+            local marker=self:_marker(key,known,pg)
+            marker.anchor.Position=known.position
+            local distance=origin and math.floor((origin-known.position).Magnitude+0.5) or nil
+            local distanceText=distance and (" ["..distance.." studs]") or ""
+            marker.label.Text=self._def.label..distanceText
+            marker.label.TextColor3=self._def.color
+        end
     end
 end
 function IngredientESP:Enable()
@@ -1679,6 +1690,7 @@ function IngredientESP:Disable()
     end
     table.clear(self._markers)
     table.clear(self._live)
+    table.clear(self._known)
 end
 function IngredientESP:Cleanup()
     self:Disable()
@@ -10739,8 +10751,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 87)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-87")
+    self._gui:SetAttribute("HOLLOWED_Release", 88)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-88")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10758,7 +10770,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-87")
+    configurationBox:AddLabel("color-v1 / JOIN-88")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10831,10 +10843,10 @@ function Window.new(manager, placeId)
     end))
 
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
-    addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only replicated Heal Plants; last-seen positions are unconfirmed")
-    addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only replicated Reizoko; last-seen positions are unconfirmed")
-    addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only replicated Vanta Black; last-seen positions are unconfirmed")
-    addToggle(ingredientBox, "FireRootESP", "Fire Root ESP", "Only replicated Fire Root; last-seen positions are unconfirmed")
+    addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only currently replicated Heal Plants")
+    addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only currently replicated Reizoko")
+    addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only currently replicated Vanta Black")
+    addToggle(ingredientBox, "FireRootESP", "Fire Root ESP", "Only currently replicated Fire Root")
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
