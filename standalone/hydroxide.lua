@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-cowl-spoof-103
--- ReleaseNumber: 103
+-- Revision: local-hyper-armour-104
+-- ReleaseNumber: 104
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1927,6 +1927,105 @@ function TemperatureLock:Disable()
 end
 function TemperatureLock:GetStatus() return self._status end
 function TemperatureLock:Cleanup() self:Disable() end
+
+-- Local-only HyperArmour lock. Does not grant server-side stun immunity.
+local HyperArmourLock={}
+HyperArmourLock.__index=HyperArmourLock
+function HyperArmourLock.new()
+    return setmetatable({_active=false,_value=nil,_original=nil,_status="OFF",
+        _connection=nil,_valueConnection=nil,_elapsed=0},HyperArmourLock)
+end
+function HyperArmourLock:Init() end
+function HyperArmourLock:_restore()
+    if self._valueConnection then self._valueConnection:Disconnect();self._valueConnection=nil end
+    local value=self._value
+    if value and value.Parent and self._original~=nil then
+        local original=self._original
+        pcall(function() if value.Value then value.Value=original end end)
+    end
+    self._value=nil
+    self._original=nil
+end
+function HyperArmourLock:_find()
+    local player=game:GetService("Players").LocalPlayer
+    local character=player and player.Character
+    local function getValue(model)
+        local value=model and model:FindFirstChild("HyperArmour")
+        return value and value:IsA("BoolValue") and value or nil
+    end
+    local direct=getValue(character)
+    if direct then return direct end
+    local folder=workspace:FindFirstChild("Characters")
+    if not folder or not character then return nil end
+    local root=character:FindFirstChild("HumanoidRootPart")
+    if root then
+        for _,model in ipairs(folder:GetChildren()) do
+            if model:IsA("Model") and model:FindFirstChild("HumanoidRootPart")==root then
+                local value=getValue(model)
+                if value then return value end
+            end
+        end
+    end
+    local named=getValue(folder:FindFirstChild(character.Name))
+    if named then return named end
+    if not root or not root:IsA("BasePart") then return nil end
+    local nearest,nearestDistance,secondDistance=nil,math.huge,math.huge
+    for _,model in ipairs(folder:GetChildren()) do
+        if model:IsA("Model") then
+            local value=getValue(model)
+            local candidateRoot=model:FindFirstChild("HumanoidRootPart")
+            if value and candidateRoot and candidateRoot:IsA("BasePart") then
+                local distance=(candidateRoot.Position-root.Position).Magnitude
+                if distance<nearestDistance then
+                    secondDistance=nearestDistance
+                    nearestDistance=distance
+                    nearest=value
+                elseif distance<secondDistance then
+                    secondDistance=distance
+                end
+            end
+        end
+    end
+    if nearest and nearestDistance<=2 and secondDistance-nearestDistance>3 then return nearest end
+    return nil
+end
+function HyperArmourLock:_apply()
+    if not self._active then return end
+    local value=self:_find()
+    if not value then self:_restore();self._status="Local HyperArmour not found";return end
+    if self._value~=value then
+        self:_restore()
+        self._value=value
+        self._original=value.Value
+        self._valueConnection=value:GetPropertyChangedSignal("Value"):Connect(function()
+            if self._active and self._value==value and value.Parent and not value.Value then
+                pcall(function() value.Value=true end)
+            end
+        end)
+    end
+    local ok=pcall(function() if not value.Value then value.Value=true end end)
+    self._status=ok and "LOCAL HyperArmour = true (server unverified)" or "Local write failed"
+end
+function HyperArmourLock:Enable()
+    if self._active then return end
+    self._active=true
+    self._elapsed=0
+    self:_apply()
+    self._connection=game:GetService("RunService").Heartbeat:Connect(function(dt)
+        self._elapsed+=dt
+        if self._elapsed<0.25 then return end
+        self._elapsed=0
+        self:_apply()
+    end)
+end
+function HyperArmourLock:Disable()
+    self._active=false
+    if self._connection then self._connection:Disconnect();self._connection=nil end
+    self:_restore()
+    self._status="OFF"
+end
+function HyperArmourLock:GetStatus() return self._status end
+function HyperArmourLock:Cleanup() self:Disable() end
 
 -- Infinite Yield-style noclip: continuously disables collision on local character
 -- BaseParts. On disable, restores each part's remembered collision setting.
@@ -10847,8 +10946,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 103)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-103")
+    self._gui:SetAttribute("HOLLOWED_Release", 104)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-104")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10866,7 +10965,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-103")
+    configurationBox:AddLabel("color-v1 / JOIN-104")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11043,6 +11142,18 @@ function Window.new(manager, placeId)
         clearNoStunConnections()
         noStunRespawn:Disconnect()
     end
+    addToggle(movementBox,"HyperArmourLock","Hyper Armour (Experimental)",
+        "Keeps only your character's local HyperArmour BoolValue true while enabled. Server combat may still block attacks.")
+    local hyperArmourFeature=manager._features and manager._features.HyperArmourLock
+    local hyperArmourLabel=movementBox:AddLabel("Hyper Armour: OFF")
+    local hyperArmourElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if self._closed then return end
+        hyperArmourElapsed+=dt
+        if hyperArmourElapsed<0.65 then return end
+        hyperArmourElapsed=0
+        if hyperArmourFeature then hyperArmourLabel:SetText("Hyper Armour: "..hyperArmourFeature:GetStatus()) end
+    end))
     -- Climb Speed Boost uses the live character's ClimbSpeed NumberValue.
     -- The template in StarterCharacterScripts provides the default (10),
     -- but only the live character value can influence its local controller.
@@ -12239,7 +12350,7 @@ function Window.new(manager, placeId)
     end))
     configurationBox:AddButton("Disable All Features", function()
         for _, featureId in ipairs({
-            "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
+            "ChestESP", "InstantChestPickup", "TemperatureLock", "HyperArmourLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
             "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
         }) do
@@ -12538,6 +12649,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("InstantChestPickup", InstantChestPickup.new())
         manager:RegisterFeature("InfiniteYieldNoclip", InfiniteYieldNoclip.new())
         manager:RegisterFeature("TemperatureLock", TemperatureLock.new())
+        manager:RegisterFeature("HyperArmourLock", HyperArmourLock.new())
         -- DiggingESP provided by bundle
         manager:RegisterFeature("DiggingESP", DiggingESP.new())
         -- ShipwreckESP provided by bundle
