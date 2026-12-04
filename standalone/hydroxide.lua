@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: expanded-chest-pickup-110
--- ReleaseNumber: 110
+-- Revision: chestinfo-pickup-111
+-- ReleaseNumber: 111
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1742,37 +1742,52 @@ function InstantChestPickup:_findChest(panel)
     local root=character and character:FindFirstChild("HumanoidRootPart")
     if not root then return nil end
     local maxDistance=18
-    local function valid(candidate)
-        if typeof(candidate)~="Instance" or not candidate:IsDescendantOf(workspace) then return false end
-        if not (candidate:IsA("Model") or candidate:IsA("BasePart")) then return false end
-        if not isClaimableChestName(candidate.Name) then return false end
+    local function distanceOf(candidate)
+        if typeof(candidate)~="Instance" or not candidate:IsDescendantOf(workspace) then return nil end
+        if not (candidate:IsA("Model") or candidate:IsA("BasePart")) then return nil end
         local ok,position=pcall(function()
             return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
         end)
-        return ok and position and (root.Position-position).Magnitude<=maxDistance
+        return ok and position and (root.Position-position).Magnitude or nil
     end
-    -- First prefer an explicit chest Instance associated with the active panel.
+    -- The open ChestPanel may hold an explicit ObjectValue reference.
     if panel then
         for _,value in ipairs(panel:GetDescendants()) do
-            if value:IsA("ObjectValue") and valid(value.Value) then
-                return value.Value
+            if value:IsA("ObjectValue") and value.Value then
+                local distance=distanceOf(value.Value)
+                if distance and distance<=maxDistance then return value.Value end
             end
         end
     end
     local nearest,nearestDistance=nil,maxDistance
-    -- Scan only after the user presses the visible Collect All button.
+    -- ChestInfo is an ObjectValue under Workspace.Interactions.Button.
+    -- Use its populated reference, not the numbered interaction's name.
+    local interactions=workspace:FindFirstChild("Interactions")
+    local buttons=interactions and interactions:FindFirstChild("Button")
+    if buttons then
+        for _,info in ipairs(buttons:GetDescendants()) do
+            if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
+                local target=info.Value
+                local targetDistance=distanceOf(target)
+                local parentDistance=distanceOf(info.Parent)
+                -- Either the referenced chest or its interaction must be nearby.
+                local distance=targetDistance or parentDistance
+                if distance and distance<nearestDistance then
+                    nearest=target
+                    nearestDistance=distance
+                end
+            end
+        end
+    end
+    if nearest then return nearest end
+    -- Retain the existing name-based detection for ordinary chest models.
     for _,candidate in ipairs(workspace:GetDescendants()) do
         if (candidate:IsA("Model") or candidate:IsA("BasePart"))
             and isClaimableChestName(candidate.Name) then
-            local ok,position=pcall(function()
-                return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
-            end)
-            if ok and position then
-                local distance=(root.Position-position).Magnitude
-                if distance<nearestDistance then
-                    nearest=candidate
-                    nearestDistance=distance
-                end
+            local distance=distanceOf(candidate)
+            if distance and distance<nearestDistance then
+                nearest=candidate
+                nearestDistance=distance
             end
         end
     end
@@ -1787,7 +1802,7 @@ function InstantChestPickup:_click(button)
     if os.clock()-self._lastClick<0.7 then return end
     local chest=self:_findChest(panel)
     if not chest then
-        self._status="No nearby recognized chest object; request not sent"
+        self._status="No nearby chest or populated ChestInfo; request not sent"
         return
     end
     self._lastClick=os.clock()
@@ -10896,8 +10911,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 110)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-110")
+    self._gui:SetAttribute("HOLLOWED_Release", 111)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-111")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10915,7 +10930,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-110")
+    configurationBox:AddLabel("color-v1 / JOIN-111")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
