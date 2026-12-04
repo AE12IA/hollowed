@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: bird-plant-esp-109
--- ReleaseNumber: 109
+-- Revision: expanded-chest-pickup-110
+-- ReleaseNumber: 110
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1726,21 +1726,49 @@ function InstantChestPickup.new()
     },InstantChestPickup)
 end
 function InstantChestPickup:Init() end
-function InstantChestPickup:_findChest()
+-- Resolve the currently opened chest without assuming every chest is ChestPreset_.
+-- The server still validates whether the selected instance can be claimed.
+local function isClaimableChestName(name)
+    local normalized=name:lower():gsub("[^%a%d]","")
+    return normalized:find("chest",1,true)~=nil
+        or normalized:find("coffer",1,true)~=nil
+        or normalized:find("treasurebox",1,true)~=nil
+        or normalized:find("lootcrate",1,true)~=nil
+        or normalized:find("lootcache",1,true)~=nil
+end
+function InstantChestPickup:_findChest(panel)
     local player=game:GetService("Players").LocalPlayer
     local character=player and player.Character
     local root=character and character:FindFirstChild("HumanoidRootPart")
     if not root then return nil end
-    local nearest,nearestDistance=nil,15
-    -- Only run this scan when the user explicitly clicks Collect All.
+    local maxDistance=18
+    local function valid(candidate)
+        if typeof(candidate)~="Instance" or not candidate:IsDescendantOf(workspace) then return false end
+        if not (candidate:IsA("Model") or candidate:IsA("BasePart")) then return false end
+        if not isClaimableChestName(candidate.Name) then return false end
+        local ok,position=pcall(function()
+            return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
+        end)
+        return ok and position and (root.Position-position).Magnitude<=maxDistance
+    end
+    -- First prefer an explicit chest Instance associated with the active panel.
+    if panel then
+        for _,value in ipairs(panel:GetDescendants()) do
+            if value:IsA("ObjectValue") and valid(value.Value) then
+                return value.Value
+            end
+        end
+    end
+    local nearest,nearestDistance=nil,maxDistance
+    -- Scan only after the user presses the visible Collect All button.
     for _,candidate in ipairs(workspace:GetDescendants()) do
         if (candidate:IsA("Model") or candidate:IsA("BasePart"))
-            and candidate.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
-            local ok,pivot=pcall(function()
+            and isClaimableChestName(candidate.Name) then
+            local ok,position=pcall(function()
                 return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
             end)
-            if ok and pivot then
-                local distance=(root.Position-pivot).Magnitude
+            if ok and position then
+                local distance=(root.Position-position).Magnitude
                 if distance<nearestDistance then
                     nearest=candidate
                     nearestDistance=distance
@@ -1757,9 +1785,9 @@ function InstantChestPickup:_click(button)
     local panel=main and main:FindFirstChild("ChestPanel",true)
     if not panel or not panel.Visible or not button:IsDescendantOf(panel) then return end
     if os.clock()-self._lastClick<0.7 then return end
-    local chest=self:_findChest()
+    local chest=self:_findChest(panel)
     if not chest then
-        self._status="No nearby ChestPreset_ object; request not sent"
+        self._status="No nearby recognized chest object; request not sent"
         return
     end
     self._lastClick=os.clock()
@@ -10868,8 +10896,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 109)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-109")
+    self._gui:SetAttribute("HOLLOWED_Release", 110)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-110")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10887,7 +10915,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-109")
+    configurationBox:AddLabel("color-v1 / JOIN-110")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
