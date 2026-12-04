@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: climb-and-movement-speed-107
--- ReleaseNumber: 107
+-- Revision: temp-lock-trigger-priority-108
+-- ReleaseNumber: 108
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1847,25 +1847,19 @@ function InstantChestPickup:Disable()
 end
 function InstantChestPickup:Cleanup() self:Disable() end
 
--- Experimental local biome hitbox spoof: moves a single original biome
--- trigger around the local character. This does not move the character,
--- spoof server position, or alter the server's biome / temperature.
+-- Experimental client-side biome lock. Preserve original collision trigger states.
+-- Prevent competing LOCAL biome touch triggers while a selected trigger follows the player.
+-- This cannot override biome or temperature values that are server authoritative.
 local TemperatureLock={}
 TemperatureLock.__index=TemperatureLock
 function TemperatureLock.new()
     return setmetatable({
         _enabled=false,_biome="Meldans' Forest",_part=nil,_original=nil,
+        _touchOriginals=setmetatable({},{__mode="k"}),
         _connection=nil,_elapsed=0,_status="OFF",
     },TemperatureLock)
 end
 function TemperatureLock:Init() end
-function TemperatureLock:SetBiome(name)
-    if type(name)~="string" or name=="" then return end
-    if self._biome==name then return end
-    self:_restore()
-    self._biome=name
-    if self._enabled then self:_step() end
-end
 function TemperatureLock:_restore()
     if self._part and self._original and self._part.Parent then
         local part=self._part
@@ -1873,18 +1867,28 @@ function TemperatureLock:_restore()
         pcall(function()
             part.CFrame=data.CFrame
             part.Size=data.Size
-            part.CanTouch=data.CanTouch
         end)
     end
     self._part=nil
     self._original=nil
+    for part,canTouch in pairs(self._touchOriginals) do
+        if part.Parent then pcall(function() part.CanTouch=canTouch end) end
+        self._touchOriginals[part]=nil
+    end
+end
+function TemperatureLock:SetBiome(name)
+    if type(name)~="string" or name=="" then return end
+    if self._biome==name then return end
+    self:_restore()
+    self._biome=name
+    if self._enabled then self:_step() end
 end
 function TemperatureLock:_step()
     if not self._enabled then return end
     local player=game:GetService("Players").LocalPlayer
     local char=player and player.Character
     local root=char and char:FindFirstChild("HumanoidRootPart")
-    if not root then self._status="Waiting for character"; return end
+    if not root then self._status="Waiting for character";return end
     local areas=workspace:FindFirstChild("Areas")
     local target=areas and areas:FindFirstChild(self._biome)
     local hitboxes=target and target:FindFirstChild("Hitboxes")
@@ -1898,14 +1902,29 @@ function TemperatureLock:_step()
         local part=hitboxes:FindFirstChildWhichIsA("BasePart")
         if not part then self._status="No hitbox parts: "..self._biome;return end
         self._part=part
-        self._original={CFrame=part.CFrame,Size=part.Size,CanTouch=part.CanTouch}
+        self._original={CFrame=part.CFrame,Size=part.Size}
+    end
+    -- The normal biome's local Touched events can undo the selection.
+    -- Disable only non-selected biome triggers, retaining their original values.
+    for _,area in ipairs(areas:GetChildren()) do
+        local folder=area:FindFirstChild("Hitboxes")
+        if folder then
+            for _,part in ipairs(folder:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    if self._touchOriginals[part]==nil then
+                        self._touchOriginals[part]=part.CanTouch
+                    end
+                    local desired=(part==self._part) and true or false
+                    if part.CanTouch~=desired then part.CanTouch=desired end
+                end
+            end
+        end
     end
     local ok=pcall(function()
         self._part.Size=Vector3.new(12,12,12)
         self._part.CFrame=CFrame.new(root.Position)
-        self._part.CanTouch=true
     end)
-    self._status=ok and ("LOCAL hitbox: "..self._biome.." (server unaffected)") or "Hitbox update failed"
+    self._status=ok and ("LOCAL lock: "..self._biome.." (server may override)") or "Hitbox update failed"
 end
 function TemperatureLock:Enable()
     if self._enabled then return end
@@ -1914,7 +1933,7 @@ function TemperatureLock:Enable()
     self:_step()
     self._connection=game:GetService("RunService").Heartbeat:Connect(function(dt)
         self._elapsed+=dt
-        if self._elapsed<0.25 then return end
+        if self._elapsed<0.15 then return end
         self._elapsed=0
         self:_step()
     end)
@@ -10847,8 +10866,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 107)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-107")
+    self._gui:SetAttribute("HOLLOWED_Release", 108)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-108")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10866,7 +10885,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-107")
+    configurationBox:AddLabel("color-v1 / JOIN-108")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
