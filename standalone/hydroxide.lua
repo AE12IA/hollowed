@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: temp-lock-trigger-priority-108
--- ReleaseNumber: 108
+-- Revision: bird-plant-esp-109
+-- ReleaseNumber: 109
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1532,6 +1532,8 @@ local INGREDIENT_DEFS={
         names={"vantablack"}},
     FireRoot={label="Fire Root",color=Color3.fromRGB(255,154,83),
         names={"fireroot"}},
+    BirdPlant={label="Bird Plant",color=Color3.fromRGB(251,218,122),
+        names={"birdplant"}},
 }
 function IngredientESP.new(kind)
     assert(INGREDIENT_DEFS[kind],"Unknown ingredient: "..tostring(kind))
@@ -10866,8 +10868,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 108)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-108")
+    self._gui:SetAttribute("HOLLOWED_Release", 109)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-109")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10885,7 +10887,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-108")
+    configurationBox:AddLabel("color-v1 / JOIN-109")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -10964,6 +10966,7 @@ function Window.new(manager, placeId)
     addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only currently replicated Reizoko")
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only currently replicated Vanta Black")
     addToggle(ingredientBox, "FireRootESP", "Fire Root ESP", "Only currently replicated Fire Root")
+    addToggle(ingredientBox, "BirdPlantESP", "Bird Plant ESP", "Only currently replicated Bird Plants")
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
@@ -12353,7 +12356,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "BirdPlantESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -12669,6 +12672,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ReizokoESP", IngredientESP.new("Reizoko"))
         manager:RegisterFeature("VantaBlackESP", IngredientESP.new("VantaBlack"))
         manager:RegisterFeature("FireRootESP", IngredientESP.new("FireRoot"))
+        manager:RegisterFeature("BirdPlantESP", IngredientESP.new("BirdPlant"))
         manager:RegisterFeature("PlayerESP", PlayerESP.new())
     end,
 }
