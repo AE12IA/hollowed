@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-hyper-armour-105
--- ReleaseNumber: 105
+-- Revision: movement-speed-boost-106
+-- ReleaseNumber: 106
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10847,8 +10847,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 105)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-105")
+    self._gui:SetAttribute("HOLLOWED_Release", 106)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-106")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10866,7 +10866,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-105")
+    configurationBox:AddLabel("color-v1 / JOIN-106")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11043,105 +11043,98 @@ function Window.new(manager, placeId)
         clearNoStunConnections()
         noStunRespawn:Disconnect()
     end
-    -- Climb Speed Boost uses the live character's ClimbSpeed NumberValue.
-    -- The template in StarterCharacterScripts provides the default (10),
-    -- but only the live character value can influence its local controller.
-    local climbSpeedPlayer=game:GetService("Players").LocalPlayer
-    local climbSpeedEnabled=false
-    local climbSpeedAmount=10
-    local climbSpeedOriginals=setmetatable({},{__mode="k"})
-    local climbSpeedCharacterConnection=nil
-    local climbSpeedValueConnection=nil
-    local climbSpeedStatus={SetText=function() end}
-    local function climbSpeedDisconnectValue()
-        if climbSpeedValueConnection then
-            climbSpeedValueConnection:Disconnect()
-            climbSpeedValueConnection=nil
+    -- Movement Speed Boost (client-side): change Humanoid.WalkSpeed, not ClimbSpeed.
+    -- Preserve the pre-toggle speed, restore it on disable, and attach after respawn.
+    local speedBoostPlayer=game:GetService("Players").LocalPlayer
+    local speedBoostEnabled=false
+    local speedBoostAmount=24
+    local speedBoostOriginals=setmetatable({},{__mode="k"})
+    local speedBoostValueConnection=nil
+    local speedBoostCurrentHumanoid=nil
+    local speedBoostApplying=false
+    local function speedBoostDisconnect()
+        if speedBoostValueConnection then
+            speedBoostValueConnection:Disconnect()
+            speedBoostValueConnection=nil
+        end
+        speedBoostCurrentHumanoid=nil
+    end
+    local function speedBoostRestore()
+        speedBoostDisconnect()
+        for humanoid,original in pairs(speedBoostOriginals) do
+            if humanoid.Parent then
+                pcall(function() humanoid.WalkSpeed=original end)
+            end
+            speedBoostOriginals[humanoid]=nil
         end
     end
-    local function climbSpeedRestore()
-        climbSpeedDisconnectValue()
-        for value,original in pairs(climbSpeedOriginals) do
-            if value.Parent and value:IsA("NumberValue") then
-                pcall(function() value.Value=original end)
-            end
-            climbSpeedOriginals[value]=nil
+    local function speedBoostApply(humanoid)
+        if not speedBoostEnabled or not humanoid or not humanoid:IsA("Humanoid") then return end
+        if speedBoostOriginals[humanoid]==nil then
+            speedBoostOriginals[humanoid]=humanoid.WalkSpeed
         end
+        speedBoostApplying=true
+        humanoid.WalkSpeed=speedBoostAmount
+        speedBoostApplying=false
+        if speedBoostCurrentHumanoid==humanoid then return end
+        speedBoostDisconnect()
+        speedBoostCurrentHumanoid=humanoid
+        speedBoostValueConnection=humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+            if not speedBoostEnabled or not humanoid.Parent or speedBoostApplying then return end
+            if humanoid.WalkSpeed~=speedBoostAmount then
+                speedBoostApplying=true
+                humanoid.WalkSpeed=speedBoostAmount
+                speedBoostApplying=false
+            end
+        end)
     end
-    local function climbSpeedAttach(character)
-        climbSpeedDisconnectValue()
-        if climbSpeedCharacterConnection then
-            climbSpeedCharacterConnection:Disconnect()
-            climbSpeedCharacterConnection=nil
-        end
-        if not climbSpeedEnabled or not character then return end
-        local function apply(value)
-            if not climbSpeedEnabled or not value or value.Name~="ClimbSpeed"
-                or not value:IsA("NumberValue") then return end
-            if climbSpeedOriginals[value]==nil then
-                climbSpeedOriginals[value]=value.Value
-            end
-            value.Value=climbSpeedAmount
-            climbSpeedStatus:SetText("Climb Speed Boost: "..tostring(climbSpeedAmount)
-                .." (local value applied)")
-            climbSpeedDisconnectValue()
-            -- Follow server/template resets without creating a polling loop.
-            climbSpeedValueConnection=value:GetPropertyChangedSignal("Value"):Connect(function()
-                if not climbSpeedEnabled or not value.Parent then return end
-                if value.Value~=climbSpeedAmount then
-                    climbSpeedOriginals[value]=value.Value
-                    value.Value=climbSpeedAmount
+    local function speedBoostAttach(character)
+        speedBoostDisconnect()
+        if not speedBoostEnabled or not character then return end
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            speedBoostApply(humanoid)
+        else
+            task.spawn(function()
+                local found=character:WaitForChild("Humanoid",10)
+                if speedBoostEnabled and character==speedBoostPlayer.Character then
+                    speedBoostApply(found)
                 end
             end)
         end
-        climbSpeedCharacterConnection=character.ChildAdded:Connect(function(child)
-            if child.Name=="ClimbSpeed" then apply(child) end
-        end)
-        local existing=character:FindFirstChild("ClimbSpeed")
-        if existing then apply(existing) else
-            climbSpeedStatus:SetText("Climb Speed Boost: waiting for character value")
-        end
     end
-    movementBox:AddToggle("HOLLOWED_ClimbSpeedBoost",{
-        Text="Climb Speed Boost",
+    movementBox:AddToggle("HOLLOWED_SpeedBoost",{
+        Text="Speed Boost",
         Default=false,
-        Tooltip="Overrides your local character ClimbSpeed NumberValue. Server may correct movement.",
+        Tooltip="Adjusts local running/walking speed. The game server may override movement.",
         Callback=function(enabled)
             if self._closed then return end
-            climbSpeedEnabled=enabled==true
-            if climbSpeedEnabled then
-                climbSpeedAttach(climbSpeedPlayer.Character)
+            speedBoostEnabled=enabled==true
+            if speedBoostEnabled then
+                speedBoostAttach(speedBoostPlayer.Character)
             else
-                if climbSpeedCharacterConnection then
-                    climbSpeedCharacterConnection:Disconnect()
-                    climbSpeedCharacterConnection=nil
-                end
-                climbSpeedRestore()
-                climbSpeedStatus:SetText("Climb Speed Boost: off")
+                speedBoostRestore()
             end
         end,
     })
-    movementBox:AddSlider("HOLLOWED_ClimbSpeedValue",{
-        Text="Climb Speed",
-        Default=10,Min=1,Max=100,Rounding=0,
-        Tooltip="Default 10. Applies while Climb Speed Boost is enabled.",
+    movementBox:AddSlider("HOLLOWED_SpeedBoostValue",{
+        Text="Movement Speed",
+        Default=24,Min=16,Max=145,Rounding=0,
+        Tooltip="Normal Roblox speed is 16. Applies while Speed Boost is enabled.",
         Callback=function(value)
-            climbSpeedAmount=math.clamp(tonumber(value) or 10,1,100)
-            if climbSpeedEnabled and not self._closed then
-                climbSpeedAttach(climbSpeedPlayer.Character)
+            speedBoostAmount=math.clamp(tonumber(value) or 24,16,145)
+            if speedBoostEnabled and not self._closed then
+                speedBoostApply(speedBoostCurrentHumanoid
+                    or (speedBoostPlayer.Character and speedBoostPlayer.Character:FindFirstChildOfClass("Humanoid")))
             end
         end,
     })
-    self._maid:Give(climbSpeedPlayer.CharacterAdded:Connect(function(character)
-        if climbSpeedEnabled then climbSpeedAttach(character) end
+    self._maid:Give(speedBoostPlayer.CharacterAdded:Connect(function(character)
+        if speedBoostEnabled then speedBoostAttach(character) end
     end))
     self._climbSpeedCleanup=function()
-        climbSpeedEnabled=false
-        if climbSpeedCharacterConnection then
-            climbSpeedCharacterConnection:Disconnect()
-            climbSpeedCharacterConnection=nil
-        end
-        climbSpeedRestore()
+        speedBoostEnabled=false
+        speedBoostRestore()
     end
     -- Experimental No Fall: exact CharEvent("FallDamage") interception.
     -- Only one source pathway (water entry) was confirmed in the decompilation.
