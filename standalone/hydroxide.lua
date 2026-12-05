@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: active-chestview-instance-115
--- ReleaseNumber: 115
+-- Revision: ingredient-instance-tracking-116
+-- ReleaseNumber: 116
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1559,21 +1559,18 @@ function IngredientESP:_part(item)
     if item:IsA("BasePart") then return item end
     return item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart",true)
 end
-function IngredientESP:_key(position)
-    -- Separate nearby plants, but deduplicate streaming/recreated instances.
-    return string.format("%d:%d:%d",math.floor(position.X/5+0.5),
-        math.floor(position.Y/5+0.5),math.floor(position.Z/5+0.5))
-end
 function IngredientESP:_see(instance)
     if not self._enabled or not self:_matches(instance) then return end
+    -- A named Model and a matching part inside it are one ingredient.
+    -- Do not hide two separate plants merely because they share a 5-stud cell.
+    local ancestor=instance.Parent
+    while ancestor and ancestor~=workspace do
+        if self:_matches(ancestor) then return end
+        ancestor=ancestor.Parent
+    end
     local part=self:_part(instance)
     if not part or not part:IsDescendantOf(workspace) then return end
-    local key=self:_key(part.Position)
-    local previous=self._live[instance]
-    if previous and previous~=key then
-        local old=self._known[previous]
-        if old and old.instance==instance then self:_clearKey(previous) end
-    end
+    local key=instance
     self._live[instance]=key
     local known=self._known[key]
     if not known then
@@ -10966,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 115)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-115")
+    self._gui:SetAttribute("HOLLOWED_Release", 116)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-116")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10985,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-115")
+    configurationBox:AddLabel("color-v1 / JOIN-116")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
