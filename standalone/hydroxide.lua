@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chestinfo-pickup-111
--- ReleaseNumber: 111
+-- Revision: chest-collection-click-status-112
+-- ReleaseNumber: 112
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1720,7 +1720,7 @@ local InstantChestPickup={}
 InstantChestPickup.__index=InstantChestPickup
 function InstantChestPickup.new()
     return setmetatable({
-        _enabled=false,_connections={},_buttonConnection=nil,_button=nil,
+        _enabled=false,_connections={},_buttonConnection=nil,_buttonPressConnection=nil,_button=nil,
         _label=nil,_busy=false,_attempts=0,_confirmed=0,_lastClick=0,
         _status="Off",
     },InstantChestPickup)
@@ -1798,7 +1798,10 @@ function InstantChestPickup:_click(button)
     local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local main=pg and pg:FindFirstChild("MainUI")
     local panel=main and main:FindFirstChild("ChestPanel",true)
-    if not panel or not panel.Visible or not button:IsDescendantOf(panel) then return end
+    if not panel or not panel.Visible or not button:IsDescendantOf(panel) then
+        self._status="Chest panel not active; nothing requested"
+        return
+    end
     if os.clock()-self._lastClick<0.7 then return end
     local chest=self:_findChest(panel)
     if not chest then
@@ -1831,7 +1834,7 @@ function InstantChestPickup:_click(button)
             -- If the server reports leftovers, do not claim they were collected.
             -- ChestView's ChestTaken listener can reconcile server updates.
         else
-            self._status="Server did not confirm collection; normal hold is available"
+            self._status="ChestClaimAll not confirmed ("..tostring(accepted)..", "..tostring(count).."); use normal hold"
         end
     end)
 end
@@ -1845,16 +1848,26 @@ function InstantChestPickup:_bind()
     if not (button and button:IsA("GuiButton")) then return end
     if self._button~=button then
         if self._buttonConnection then self._buttonConnection:Disconnect() end
+        if self._buttonPressConnection then self._buttonPressConnection:Disconnect() end
         self._button=button
         self._buttonConnection=button.Activated:Connect(function()
             self:_click(button)
         end)
+        -- Hold-based chest buttons may not fire Activated for a short press.
+        -- Capture mouse/touch down as well; the click debounce prevents duplicate claims.
+        self._buttonPressConnection=button.InputBegan:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1
+                or input.UserInputType==Enum.UserInputType.Touch then
+                self:_click(button)
+            end
+        end)
         self._label=button:FindFirstChild("Label",true)
         self._status="Collect All button connected"
     end
+    -- Do not imply instant pickup is guaranteed: server must validate the request.
     if panel.Visible and self._label and self._label:IsA("TextLabel")
         and not self._busy and self._label.Text:lower():find("hold to collect all",1,true) then
-        self._label.Text="CLICK TO COLLECT ALL"
+        self._label.Text="CLICK TO TRY COLLECT ALL"
     end
 end
 function InstantChestPickup:Enable()
@@ -1881,9 +1894,11 @@ function InstantChestPickup:Disable()
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
     if self._buttonConnection then self._buttonConnection:Disconnect() end
+    if self._buttonPressConnection then self._buttonPressConnection:Disconnect() end
     self._buttonConnection=nil
+    self._buttonPressConnection=nil
     if self._label and self._label.Parent
-        and self._label:IsA("TextLabel") and self._label.Text=="CLICK TO COLLECT ALL" then
+        and self._label:IsA("TextLabel") and self._label.Text=="CLICK TO TRY COLLECT ALL" then
         self._label.Text="Hold to collect all"
     end
     self._button=nil
@@ -10911,8 +10926,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 111)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-111")
+    self._gui:SetAttribute("HOLLOWED_Release", 112)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-112")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10930,7 +10945,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-111")
+    configurationBox:AddLabel("color-v1 / JOIN-112")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
