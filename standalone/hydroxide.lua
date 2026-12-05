@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-collection-click-status-112
--- ReleaseNumber: 112
+-- Revision: restore-original-instant-chest-113
+-- ReleaseNumber: 113
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1720,74 +1720,31 @@ local InstantChestPickup={}
 InstantChestPickup.__index=InstantChestPickup
 function InstantChestPickup.new()
     return setmetatable({
-        _enabled=false,_connections={},_buttonConnection=nil,_buttonPressConnection=nil,_button=nil,
+        _enabled=false,_connections={},_buttonConnection=nil,_button=nil,
         _label=nil,_busy=false,_attempts=0,_confirmed=0,_lastClick=0,
         _status="Off",
     },InstantChestPickup)
 end
 function InstantChestPickup:Init() end
--- Resolve the currently opened chest without assuming every chest is ChestPreset_.
--- The server still validates whether the selected instance can be claimed.
-local function isClaimableChestName(name)
-    local normalized=name:lower():gsub("[^%a%d]","")
-    return normalized:find("chest",1,true)~=nil
-        or normalized:find("coffer",1,true)~=nil
-        or normalized:find("treasurebox",1,true)~=nil
-        or normalized:find("lootcrate",1,true)~=nil
-        or normalized:find("lootcache",1,true)~=nil
-end
-function InstantChestPickup:_findChest(panel)
+function InstantChestPickup:_findChest()
     local player=game:GetService("Players").LocalPlayer
     local character=player and player.Character
     local root=character and character:FindFirstChild("HumanoidRootPart")
     if not root then return nil end
-    local maxDistance=18
-    local function distanceOf(candidate)
-        if typeof(candidate)~="Instance" or not candidate:IsDescendantOf(workspace) then return nil end
-        if not (candidate:IsA("Model") or candidate:IsA("BasePart")) then return nil end
-        local ok,position=pcall(function()
-            return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
-        end)
-        return ok and position and (root.Position-position).Magnitude or nil
-    end
-    -- The open ChestPanel may hold an explicit ObjectValue reference.
-    if panel then
-        for _,value in ipairs(panel:GetDescendants()) do
-            if value:IsA("ObjectValue") and value.Value then
-                local distance=distanceOf(value.Value)
-                if distance and distance<=maxDistance then return value.Value end
-            end
-        end
-    end
-    local nearest,nearestDistance=nil,maxDistance
-    -- ChestInfo is an ObjectValue under Workspace.Interactions.Button.
-    -- Use its populated reference, not the numbered interaction's name.
-    local interactions=workspace:FindFirstChild("Interactions")
-    local buttons=interactions and interactions:FindFirstChild("Button")
-    if buttons then
-        for _,info in ipairs(buttons:GetDescendants()) do
-            if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
-                local target=info.Value
-                local targetDistance=distanceOf(target)
-                local parentDistance=distanceOf(info.Parent)
-                -- Either the referenced chest or its interaction must be nearby.
-                local distance=targetDistance or parentDistance
-                if distance and distance<nearestDistance then
-                    nearest=target
-                    nearestDistance=distance
-                end
-            end
-        end
-    end
-    if nearest then return nearest end
-    -- Retain the existing name-based detection for ordinary chest models.
+    local nearest,nearestDistance=nil,15
+    -- Only run this scan when the user explicitly clicks Collect All.
     for _,candidate in ipairs(workspace:GetDescendants()) do
         if (candidate:IsA("Model") or candidate:IsA("BasePart"))
-            and isClaimableChestName(candidate.Name) then
-            local distance=distanceOf(candidate)
-            if distance and distance<nearestDistance then
-                nearest=candidate
-                nearestDistance=distance
+            and candidate.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+            local ok,pivot=pcall(function()
+                return candidate:IsA("Model") and candidate:GetPivot().Position or candidate.Position
+            end)
+            if ok and pivot then
+                local distance=(root.Position-pivot).Magnitude
+                if distance<nearestDistance then
+                    nearest=candidate
+                    nearestDistance=distance
+                end
             end
         end
     end
@@ -1798,14 +1755,11 @@ function InstantChestPickup:_click(button)
     local pg=game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local main=pg and pg:FindFirstChild("MainUI")
     local panel=main and main:FindFirstChild("ChestPanel",true)
-    if not panel or not panel.Visible or not button:IsDescendantOf(panel) then
-        self._status="Chest panel not active; nothing requested"
-        return
-    end
+    if not panel or not panel.Visible or not button:IsDescendantOf(panel) then return end
     if os.clock()-self._lastClick<0.7 then return end
-    local chest=self:_findChest(panel)
+    local chest=self:_findChest()
     if not chest then
-        self._status="No nearby chest or populated ChestInfo; request not sent"
+        self._status="No nearby ChestPreset_ object; request not sent"
         return
     end
     self._lastClick=os.clock()
@@ -1834,7 +1788,7 @@ function InstantChestPickup:_click(button)
             -- If the server reports leftovers, do not claim they were collected.
             -- ChestView's ChestTaken listener can reconcile server updates.
         else
-            self._status="ChestClaimAll not confirmed ("..tostring(accepted)..", "..tostring(count).."); use normal hold"
+            self._status="Server did not confirm collection; normal hold is available"
         end
     end)
 end
@@ -1848,26 +1802,16 @@ function InstantChestPickup:_bind()
     if not (button and button:IsA("GuiButton")) then return end
     if self._button~=button then
         if self._buttonConnection then self._buttonConnection:Disconnect() end
-        if self._buttonPressConnection then self._buttonPressConnection:Disconnect() end
         self._button=button
         self._buttonConnection=button.Activated:Connect(function()
             self:_click(button)
         end)
-        -- Hold-based chest buttons may not fire Activated for a short press.
-        -- Capture mouse/touch down as well; the click debounce prevents duplicate claims.
-        self._buttonPressConnection=button.InputBegan:Connect(function(input)
-            if input.UserInputType==Enum.UserInputType.MouseButton1
-                or input.UserInputType==Enum.UserInputType.Touch then
-                self:_click(button)
-            end
-        end)
         self._label=button:FindFirstChild("Label",true)
         self._status="Collect All button connected"
     end
-    -- Do not imply instant pickup is guaranteed: server must validate the request.
     if panel.Visible and self._label and self._label:IsA("TextLabel")
         and not self._busy and self._label.Text:lower():find("hold to collect all",1,true) then
-        self._label.Text="CLICK TO TRY COLLECT ALL"
+        self._label.Text="CLICK TO COLLECT ALL"
     end
 end
 function InstantChestPickup:Enable()
@@ -1894,11 +1838,9 @@ function InstantChestPickup:Disable()
     for _,connection in ipairs(self._connections) do connection:Disconnect() end
     table.clear(self._connections)
     if self._buttonConnection then self._buttonConnection:Disconnect() end
-    if self._buttonPressConnection then self._buttonPressConnection:Disconnect() end
     self._buttonConnection=nil
-    self._buttonPressConnection=nil
     if self._label and self._label.Parent
-        and self._label:IsA("TextLabel") and self._label.Text=="CLICK TO TRY COLLECT ALL" then
+        and self._label:IsA("TextLabel") and self._label.Text=="CLICK TO COLLECT ALL" then
         self._label.Text="Hold to collect all"
     end
     self._button=nil
@@ -10926,8 +10868,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 112)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-112")
+    self._gui:SetAttribute("HOLLOWED_Release", 113)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-113")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10945,7 +10887,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-112")
+    configurationBox:AddLabel("color-v1 / JOIN-113")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
