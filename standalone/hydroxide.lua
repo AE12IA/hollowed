@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: dynamic-trinket-esp-117
--- ReleaseNumber: 117
+-- Revision: remove-trinket-esp-118
+-- ReleaseNumber: 118
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1534,8 +1534,6 @@ local INGREDIENT_DEFS={
         names={"fireroot"}},
     BirdPlant={label="Bird Plant",color=Color3.fromRGB(251,218,122),
         names={"birdplant"}},
-    Trinket={label="Trinket",color=Color3.fromRGB(255,215,100),
-        names={"trinketspot"}},
 }
 function IngredientESP.new(kind)
     assert(INGREDIENT_DEFS[kind],"Unknown ingredient: "..tostring(kind))
@@ -1657,24 +1655,7 @@ function IngredientESP:_refresh()
             marker.anchor.Position=known.position
             local distance=origin and math.floor((origin-known.position).Magnitude+0.5) or nil
             local distanceText=distance and (" ["..distance.." studs]") or ""
-            local displayName=self._def.label
-            if self._kind=="Trinket" then
-                local spot=known.instance
-                local best=nil
-                if spot then
-                    for _,child in ipairs(spot:GetChildren()) do
-                        if child.Name~="ChestInfo" and child.Name~="TrinketSpot"
-                            and not child.Name:match("^HOLLOWED_")
-                            and (child:IsA("Model") or child:IsA("BasePart")
-                                or child:IsA("Tool") or child:IsA("ObjectValue")) then
-                            best=child.Name
-                            break
-                        end
-                    end
-                end
-                displayName=best or "Trinket Spot"
-            end
-            marker.label.Text=displayName..distanceText
+            marker.label.Text=self._def.label..distanceText
             marker.label.TextColor3=self._def.color
         end
     end
@@ -10982,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 117)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-117")
+    self._gui:SetAttribute("HOLLOWED_Release", 118)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-118")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11001,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-117")
+    configurationBox:AddLabel("color-v1 / JOIN-118")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11025,7 +11006,6 @@ function Window.new(manager, placeId)
     end
 
     addToggle(espBox, "ChestESP", "Chest ESP", "ChestPreset_ markers")
-    addToggle(espBox, "TrinketESP", "Trinket ESP", "All streamed TrinketSpot objects; displays spawned trinket names when available")
     addToggle(espBox, "DiggingESP", "Digging Spot ESP", "DiggingPoint_ markers")
     addToggle(espBox, "ShipwreckESP", "Shipwreck ESP", "Shipwreck_ markers")
     addToggle(espBox, "LightningFieldESP", "Lightning Fields ESP", "LightningField_ markers")
@@ -12471,7 +12451,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "BirdPlantESP", "TrinketESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "BirdPlantESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -12788,7 +12768,6 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("VantaBlackESP", IngredientESP.new("VantaBlack"))
         manager:RegisterFeature("FireRootESP", IngredientESP.new("FireRoot"))
         manager:RegisterFeature("BirdPlantESP", IngredientESP.new("BirdPlant"))
-        manager:RegisterFeature("TrinketESP", IngredientESP.new("Trinket"))
         manager:RegisterFeature("PlayerESP", PlayerESP.new())
     end,
 }
