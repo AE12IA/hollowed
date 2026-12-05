@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: additive-chest-support-114
--- ReleaseNumber: 114
+-- Revision: active-chestview-instance-115
+-- ReleaseNumber: 115
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1726,7 +1726,64 @@ function InstantChestPickup.new()
     },InstantChestPickup)
 end
 function InstantChestPickup:Init() end
+-- Decompiled ChestView.Open stores its current UI state in an upvalue (u6).
+-- That state contains Chest = the exact instance originally passed to Open.
+-- Reading it avoids confusing a nearby spawn marker or interaction Part with
+-- the currently opened chest. This is optional; legacy lookup remains intact.
+function InstantChestPickup:_activeChest()
+    local ok,view=pcall(function()
+        local modules=game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+        local ui=modules and modules:FindFirstChild("UI")
+        local module=ui and ui:FindFirstChild("ChestView")
+        return module and require(module)
+    end)
+    if not ok or type(view)~="table" then return nil end
+    local function inspect(fn)
+        if type(fn)~="function" then return nil end
+        local getAll=(debug and debug.getupvalues) or getupvalues
+        if type(getAll)=="function" then
+            local worked,values=pcall(getAll,fn)
+            if worked and type(values)=="table" then
+                for _,value in pairs(values) do
+                    if type(value)=="table" and typeof(value.Chest)=="Instance"
+                        and type(value.Slots)=="table" and type(value.Counts)=="table" then
+                        return value.Chest
+                    end
+                end
+            end
+        end
+        local getOne=(debug and debug.getupvalue) or getupvalue
+        if type(getOne)=="function" then
+            for index=1,28 do
+                local worked,name,value=pcall(getOne,fn,index)
+                if not worked then break end
+                local entry=type(name)=="table" and name or value
+                if type(entry)=="table" and typeof(entry.Chest)=="Instance"
+                    and type(entry.Slots)=="table" and type(entry.Counts)=="table" then
+                    return entry.Chest
+                end
+                if name==nil and value==nil then break end
+            end
+        end
+        return nil
+    end
+    local chest=inspect(view.Open) or inspect(view.Close)
+    if chest and chest:IsDescendantOf(workspace) then
+        local player=game:GetService("Players").LocalPlayer
+        local root=player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        local okPosition,position=pcall(function()
+            return chest:IsA("Model") and chest:GetPivot().Position or chest.Position
+        end)
+        if root and okPosition and typeof(position)=="Vector3"
+            and (root.Position-position).Magnitude<=15 then
+            return chest
+        end
+    end
+    return nil
+end
 function InstantChestPickup:_findChest()
+    local active=self:_activeChest()
+    if active then return active end
     local player=game:GetService("Players").LocalPlayer
     local character=player and player.Character
     local root=character and character:FindFirstChild("HumanoidRootPart")
@@ -10909,8 +10966,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 114)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-114")
+    self._gui:SetAttribute("HOLLOWED_Release", 115)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-115")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10928,7 +10985,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-114")
+    configurationBox:AddLabel("color-v1 / JOIN-115")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
