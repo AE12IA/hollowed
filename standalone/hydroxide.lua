@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: restore-original-instant-chest-113
--- ReleaseNumber: 113
+-- Revision: additive-chest-support-114
+-- ReleaseNumber: 114
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1748,7 +1748,48 @@ function InstantChestPickup:_findChest()
             end
         end
     end
-    return nearest
+    if nearest then return nearest end
+    -- Additional chest types: use a populated chest reference when the
+    -- original ChestPreset_ lookup found nothing. Never replace the old path.
+    local function distanceTo(instance)
+        if typeof(instance)~="Instance" or not instance:IsDescendantOf(workspace) then return nil end
+        if not (instance:IsA("Model") or instance:IsA("BasePart")) then return nil end
+        local ok,position=pcall(function()
+            return instance:IsA("Model") and instance:GetPivot().Position or instance.Position
+        end)
+        return ok and position and (root.Position-position).Magnitude or nil
+    end
+    local fallback,closest=nil,15
+    local function consider(instance)
+        local distance=distanceTo(instance)
+        if distance and distance<closest then
+            fallback,closest=instance,distance
+        end
+    end
+    -- ChestInfo values on numbered interaction buttons can reference the chest.
+    local interactions=workspace:FindFirstChild("Interactions")
+    local buttons=interactions and interactions:FindFirstChild("Button")
+    if buttons then
+        for _,info in ipairs(buttons:GetDescendants()) do
+            if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
+                consider(info.Value)
+            end
+        end
+    end
+    if fallback then return fallback end
+    -- Other chest models may not use ChestPreset_ at all.
+    for _,candidate in ipairs(workspace:GetDescendants()) do
+        if (candidate:IsA("Model") or candidate:IsA("BasePart")) then
+            local name=candidate.Name:lower():gsub("[^%a%d]","")
+            if name:find("chest",1,true)
+                or name:find("coffer",1,true)
+                or name:find("treasurebox",1,true)
+                or name:find("lootcrate",1,true) then
+                consider(candidate)
+            end
+        end
+    end
+    return fallback
 end
 function InstantChestPickup:_click(button)
     if not self._enabled or self._busy then return end
@@ -1759,7 +1800,7 @@ function InstantChestPickup:_click(button)
     if os.clock()-self._lastClick<0.7 then return end
     local chest=self:_findChest()
     if not chest then
-        self._status="No nearby ChestPreset_ object; request not sent"
+        self._status="No nearby supported chest reference; request not sent"
         return
     end
     self._lastClick=os.clock()
@@ -10868,8 +10909,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 113)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-113")
+    self._gui:SetAttribute("HOLLOWED_Release", 114)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-114")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10887,7 +10928,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-113")
+    configurationBox:AddLabel("color-v1 / JOIN-114")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
