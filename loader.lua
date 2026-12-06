@@ -172,41 +172,7 @@ if not verified then
         .."; source "..tostring(sourceId), true)
     return
 end
--- If a stale teleport-queued runtime destroys the newly loaded window,
--- restore the verified release rather than merely showing an error banner.
--- Recovery is bounded to avoid repeatedly restarting a broken runtime.
+-- No automatic window restoration: a disappeared window stays closed.
 local verifiedRelease=version
-task.spawn(function()
-    local repairs=0
-    for attempt=1,30 do
-        task.wait(1)
-        local foundLatest=false
-        local foundNewer=false
-        for _,window in ipairs(windows()) do
-            local release=releaseOf(window)
-            if release==verifiedRelease then
-                foundLatest=true
-            elseif release>verifiedRelease then
-                foundNewer=true
-            else
-                pcall(function() window:Destroy() end)
-            end
-        end
-        if foundNewer then return end
-        if not foundLatest then
-            if repairs>=3 then
-                status("JOIN-"..verifiedRelease.." window was repeatedly replaced. Remove stale teleport-queued HOLLOWED scripts and execute loader.lua again.",true)
-                return
-            end
-            repairs+=1
-            status("JOIN-"..verifiedRelease.." window replaced; restoring verified release ("..repairs.."/3)...",false)
-            local success,reason=pcall(compiled)
-            if not success then
-                status("JOIN-"..verifiedRelease.." recovery failed: "..tostring(reason):sub(1,120),true)
-                return
-            end
-        end
-    end
-end)
 status("SUCCESS: verified JOIN-"..verifiedRelease.." (source "..sourceId..").", false)
 print("[HOLLOWED] Permanent loader verified JOIN-"..tostring(version)..".")
