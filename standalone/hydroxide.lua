@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: attack-mana-cooldown-watcher-122
--- ReleaseNumber: 122
+-- Revision: attack-mana-input-race-fix-123
+-- ReleaseNumber: 123
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 122)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-122")
+    self._gui:SetAttribute("HOLLOWED_Release", 123)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-123")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10982,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-122")
+    configurationBox:AddLabel("color-v1 / JOIN-123")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12231,8 +12231,9 @@ function Window.new(manager, placeId)
     end))
     self._betterManaCleanup=stopMana
     -- Attack Mana Charge is independent of Better Mana Charge above.
-    -- G remains the charge input. In the M1 attack window, clear only the
-    -- locally replicated M1Cooldown flag; server action rules can still block mana.
+    -- G remains the charge input. In attack windows, clear only the
+    -- locally replicated M1Cooldown flag; server action rules may still block mana.
+    -- The worker waits a frame after G InputBegan to avoid premature exit.
     local attackManaEnabled=false
     local attackManaGHeld=false
     local attackManaToken=0
@@ -12320,6 +12321,9 @@ function Window.new(manager, placeId)
         attackManaToken+=1
         local token=attackManaToken
         task.spawn(function()
+            -- InputBegan can fire before IsKeyDown(G) reflects the new state.
+            -- Yield one frame so the worker is not cancelled on its first check.
+            game:GetService("RunService").Heartbeat:Wait()
             local lastAttempt=0
             local cooldown=character:FindFirstChild("M1Cooldown")
             local cooldownConnection=nil
