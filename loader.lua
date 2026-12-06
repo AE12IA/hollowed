@@ -1,7 +1,7 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 -- Universal PlaceId support. Retain the verified-release fallback.
-local MIN_RELEASE = 72
+local MIN_RELEASE = 122
 local REVISION_PREFIX = "JOIN-"
 local PIN = "583442ef3281a14e7df24e25ac10e828eec25bcc"
 local Players = game:GetService("Players")
@@ -27,7 +27,7 @@ for _,root in ipairs(roots) do
 end
 
 local function status(text, failed)
-    warn("[HOLLOWED JOIN-72 loader] " .. tostring(text))
+    warn("[HOLLOWED JOIN-122 loader] " .. tostring(text))
     if not pg then return end
     pcall(function()
         local old = pg:FindFirstChild("HOLLOWED_LoaderStatus")
@@ -130,10 +130,10 @@ local function fetchRuntime()
     end
     return bestSource,bestNumber,bestId or table.concat(problems," | ")
 end
-status("Permanent loader active: locating latest verified release (minimum JOIN-72)...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-122)...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Latest runtime fetch failed; refusing to load older than JOIN-72. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-122. " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
@@ -172,24 +172,39 @@ if not verified then
         .."; source "..tostring(sourceId), true)
     return
 end
--- Keep only the verified GUI. Older teleport-queued scripts can create
--- another JOIN-25 window shortly after this loader finishes.
+-- If a stale teleport-queued runtime destroys the newly loaded window,
+-- restore the verified release rather than merely showing an error banner.
+-- Recovery is bounded to avoid repeatedly restarting a broken runtime.
 local verifiedRelease=version
 task.spawn(function()
+    local repairs=0
     for attempt=1,30 do
         task.wait(1)
         local foundLatest=false
+        local foundNewer=false
         for _,window in ipairs(windows()) do
             local release=releaseOf(window)
             if release==verifiedRelease then
                 foundLatest=true
-            elseif release<verifiedRelease then
+            elseif release>verifiedRelease then
+                foundNewer=true
+            else
                 pcall(function() window:Destroy() end)
             end
         end
+        if foundNewer then return end
         if not foundLatest then
-            status("JOIN-"..verifiedRelease.." window disappeared; an older queued script may be replacing it.",true)
-            return
+            if repairs>=3 then
+                status("JOIN-"..verifiedRelease.." window was repeatedly replaced. Remove stale teleport-queued HOLLOWED scripts and execute loader.lua again.",true)
+                return
+            end
+            repairs+=1
+            status("JOIN-"..verifiedRelease.." window replaced; restoring verified release ("..repairs.."/3)...",false)
+            local success,reason=pcall(compiled)
+            if not success then
+                status("JOIN-"..verifiedRelease.." recovery failed: "..tostring(reason):sub(1,120),true)
+                return
+            end
         end
     end
 end)
