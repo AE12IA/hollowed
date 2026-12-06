@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: g-attack-mana-120
--- ReleaseNumber: 120
+-- Revision: attack-mana-local-cooldown-121
+-- ReleaseNumber: 121
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 120)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-120")
+    self._gui:SetAttribute("HOLLOWED_Release", 121)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-121")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10982,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-120")
+    configurationBox:AddLabel("color-v1 / JOIN-121")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12231,8 +12231,8 @@ function Window.new(manager, placeId)
     end))
     self._betterManaCleanup=stopMana
     -- Attack Mana Charge is independent of Better Mana Charge above.
-    -- G is still the charge input; M1 only identifies an attack window.
-    -- Server combat/action rules may refuse ManaLoad while attacking.
+    -- G remains the charge input. In the M1 attack window, clear only the
+    -- locally replicated M1Cooldown flag; server action rules can still block mana.
     local attackManaEnabled=false
     local attackManaGHeld=false
     local attackManaToken=0
@@ -12293,7 +12293,7 @@ function Window.new(manager, placeId)
     manaControls:AddToggle("HOLLOWED_AttackManaCharge",{
         Text="Attack Mana Charge (G)",
         Default=false,
-        Tooltip="Hold G during M1 weapon attacks to retry mana requests during attack windows. Server restrictions can still prevent charging.",
+        Tooltip="While holding G during weapon M1 attacks, locally clear M1Cooldown and retry mana charging; server restrictions may still apply.",
         Callback=function(enabled)
             attackManaEnabled=enabled==true
             if not attackManaEnabled then
@@ -12325,7 +12325,15 @@ function Window.new(manager, placeId)
                 -- Only reassert during an attack; normal G charging remains
                 -- the responsibility of the untouched Better Mana Charge.
                 if attackManaWeaponEquipped(character)
-                    and os.clock()<attackManaWindowUntil then
+                    and (os.clock()<attackManaWindowUntil
+                        or (character:FindFirstChild("M1Cooldown")
+                            and character.M1Cooldown:IsA("BoolValue")
+                            and character.M1Cooldown.Value)) then
+                    local m1Cooldown=character:FindFirstChild("M1Cooldown")
+                    if m1Cooldown and m1Cooldown:IsA("BoolValue") and m1Cooldown.Value then
+                        m1Cooldown.Value=false
+                        attackManaStatus:SetText("G + attack: cleared local M1Cooldown")
+                    end
                     if not chargeRecognized(character)
                         and not attackManaInFlight
                         and os.clock()-lastAttempt>=math.max(0.3,pingDelay()) then
