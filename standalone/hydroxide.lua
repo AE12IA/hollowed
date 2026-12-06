@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-trinket-esp-118
--- ReleaseNumber: 118
+-- Revision: attack-mana-charge-119
+-- ReleaseNumber: 119
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 118)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-118")
+    self._gui:SetAttribute("HOLLOWED_Release", 119)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-119")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10982,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-118")
+    configurationBox:AddLabel("color-v1 / JOIN-119")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12230,6 +12230,117 @@ function Window.new(manager, placeId)
         if physicalGHeld then stopMana() end
     end))
     self._betterManaCleanup=stopMana
+    -- Attack Mana Charge: separate M1-controlled feature.
+    -- The Better Mana Charge (G) controller above is intentionally unchanged.
+    local attackManaEnabled=false
+    local attackManaHeld=false
+    local attackManaToken=0
+    local attackManaInFlight=false
+    local attackManaStatus={SetText=function() end}
+    local function attackManaHolding(token,character)
+        return attackManaEnabled and attackManaHeld and not self._closed
+            and attackManaToken==token
+            and Players.LocalPlayer.Character==character
+            and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    end
+    local function attackManaRequest(charging,token,character)
+        if charging then
+            if attackManaInFlight then return end
+            attackManaInFlight=true
+        end
+        task.spawn(function()
+            local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
+            local remote=folder and folder:FindFirstChild("Ask")
+            if not (remote and remote:IsA("RemoteFunction")) then
+                if charging then attackManaInFlight=false end
+                attackManaStatus:SetText("M1 mana: ManaLoad remote unavailable")
+                return
+            end
+            local ok,err=pcall(function()
+                remote:InvokeServer("ManaLoad",charging)
+            end)
+            if charging then
+                attackManaInFlight=false
+                if not attackManaHolding(token,character)
+                    and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                    pcall(function() remote:InvokeServer("ManaLoad",false) end)
+                end
+            end
+            if not ok and attackManaHolding(token,character) then
+                attackManaStatus:SetText("M1 ManaLoad failed: "..tostring(err):sub(1,70))
+            end
+        end)
+    end
+    local function stopAttackMana()
+        local held=attackManaHeld
+        attackManaHeld=false
+        attackManaToken+=1
+        if held and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+            attackManaRequest(false,attackManaToken,Players.LocalPlayer.Character)
+        end
+    end
+    manaControls:AddToggle("HOLLOWED_AttackManaCharge",{
+        Text="Attack Mana Charge (M1)",
+        Default=false,
+        Tooltip="Hold left mouse button to request mana charging while attacking; server combat rules may prevent simultaneous actions.",
+        Callback=function(enabled)
+            attackManaEnabled=enabled==true
+            if not attackManaEnabled then
+                stopAttackMana()
+                attackManaStatus:SetText("M1 mana: off")
+            else
+                attackManaStatus:SetText("M1 mana: hold left mouse button")
+            end
+        end,
+    })
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
+        if self._closed or processed or not attackManaEnabled or attackManaHeld
+            or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        if UserInputService:GetFocusedTextBox() then return end
+        -- Don't consume mouse input: let the game's attack handler receive M1.
+        local character=Players.LocalPlayer.Character
+        if not character then return end
+        attackManaHeld=true
+        attackManaToken+=1
+        local token=attackManaToken
+        attackManaStatus:SetText("M1 held - requesting mana charge")
+        if not chargeRecognized(character) then
+            attackManaRequest(true,token,character)
+        end
+        task.spawn(function()
+            task.wait(pingDelay())
+            local lastStart=os.clock()
+            while attackManaHolding(token,character) do
+                if chargeRecognized(character) then
+                    attackManaStatus:SetText("M1 held - charge active")
+                elseif not attackManaInFlight
+                    and os.clock()-lastStart>=math.max(0.35,pingDelay()) then
+                    attackManaRequest(true,token,character)
+                    lastStart=os.clock()
+                    attackManaStatus:SetText("M1 held - retrying ManaLoad")
+                end
+                task.wait(math.max(0.12,pingDelay()))
+            end
+            if attackManaHeld and attackManaToken==token then
+                stopAttackMana()
+            end
+        end)
+    end))
+    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 and attackManaHeld then
+            stopAttackMana()
+            if attackManaEnabled and not self._closed then
+                attackManaStatus:SetText("M1 released - charging stopped")
+            end
+        end
+    end))
+    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
+        if attackManaHeld then stopAttackMana() end
+    end))
+    self._maid:Give(Players.LocalPlayer.CharacterRemoving:Connect(function()
+        if attackManaHeld then stopAttackMana() end
+    end))
+    self._attackManaCleanup=stopAttackMana
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
@@ -12718,6 +12829,7 @@ function Window:Destroy()
     if self._menuCameraCleanup then self._menuCameraCleanup() end
     if self._spectateRowCleanup then self._spectateRowCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
+    if self._attackManaCleanup then self._attackManaCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
