@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: attack-mana-local-cooldown-121
--- ReleaseNumber: 121
+-- Revision: attack-mana-cooldown-watcher-122
+-- ReleaseNumber: 122
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 121)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-121")
+    self._gui:SetAttribute("HOLLOWED_Release", 122)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-122")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10982,7 +10982,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-121")
+    configurationBox:AddLabel("color-v1 / JOIN-122")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12312,7 +12312,7 @@ function Window.new(manager, placeId)
             end
             return
         end
-        if input.KeyCode~=Enum.KeyCode.G or processed or attackManaGHeld then return end
+        if input.KeyCode~=Enum.KeyCode.G or attackManaGHeld then return end
         if UserInputService:GetFocusedTextBox() then return end
         local character=Players.LocalPlayer.Character
         if not character then return end
@@ -12321,19 +12321,28 @@ function Window.new(manager, placeId)
         local token=attackManaToken
         task.spawn(function()
             local lastAttempt=0
+            local cooldown=character:FindFirstChild("M1Cooldown")
+            local cooldownConnection=nil
+            local function clearLocalCooldown()
+                if not attackManaHolding(token,character) then return end
+                if not (os.clock()<attackManaWindowUntil or
+                    (cooldown and cooldown:IsA("BoolValue") and cooldown.Value)) then return end
+                if cooldown and cooldown:IsA("BoolValue") and cooldown.Value then
+                    cooldown.Value=false
+                    attackManaStatus:SetText("G + attack: locally cleared M1Cooldown")
+                end
+            end
+            if cooldown and cooldown:IsA("BoolValue") then
+                cooldownConnection=cooldown:GetPropertyChangedSignal("Value"):Connect(clearLocalCooldown)
+            end
             while attackManaHolding(token,character) do
                 -- Only reassert during an attack; normal G charging remains
                 -- the responsibility of the untouched Better Mana Charge.
-                if attackManaWeaponEquipped(character)
-                    and (os.clock()<attackManaWindowUntil
+                if (os.clock()<attackManaWindowUntil
                         or (character:FindFirstChild("M1Cooldown")
                             and character.M1Cooldown:IsA("BoolValue")
                             and character.M1Cooldown.Value)) then
-                    local m1Cooldown=character:FindFirstChild("M1Cooldown")
-                    if m1Cooldown and m1Cooldown:IsA("BoolValue") and m1Cooldown.Value then
-                        m1Cooldown.Value=false
-                        attackManaStatus:SetText("G + attack: cleared local M1Cooldown")
-                    end
+                    clearLocalCooldown()
                     if not chargeRecognized(character)
                         and not attackManaInFlight
                         and os.clock()-lastAttempt>=math.max(0.3,pingDelay()) then
@@ -12344,8 +12353,9 @@ function Window.new(manager, placeId)
                         attackManaStatus:SetText("G + attack: charge recognized")
                     end
                 end
-                task.wait(0.12)
+                task.wait(0.06)
             end
+            if cooldownConnection then cooldownConnection:Disconnect() end
         end)
     end))
     self._maid:Give(UserInputService.InputEnded:Connect(function(input)
