@@ -179,8 +179,9 @@ print("[HOLLOWED] Permanent loader verified JOIN-"..tostring(version)..".")
 
 
 
--- Client-only, read-only flight telemetry. This cannot access server-only anticheat.
--- It records probable movement corrections without changing physics or gameplay.
+-- Client-only flight telemetry v2: last grounded/takeoff position, airtime,
+-- correction destinations and respawn suppression. No movement changes.
+-- Observations cannot identify or disable server-only anticheat.
 do
     local RunService = game:GetService("RunService")
     if pg then
@@ -202,7 +203,7 @@ do
 
         local frame = Instance.new("Frame")
         frame.Name = "TelemetryPanel"
-        frame.Size = UDim2.fromOffset(390, 316)
+        frame.Size = UDim2.fromOffset(390, 359)
         frame.Position = UDim2.new(1, -404, 0, 100)
         frame.BackgroundColor3 = Color3.fromRGB(25, 27, 34)
         frame.BorderSizePixel = 0
@@ -228,8 +229,8 @@ do
             return l
         end
         label("Title", UDim2.fromOffset(10, 9), UDim2.fromOffset(310, 22),
-            "HOLLOWED | Client Fly Telemetry", 14)
-        local stats = label("Stats", UDim2.fromOffset(10, 37), UDim2.fromOffset(370, 80),
+            "HOLLOWED | Client Fly Telemetry v2", 14)
+        local stats = label("Stats", UDim2.fromOffset(10, 37), UDim2.fromOffset(370, 103),
             "Waiting for character...", 12)
 
         local function button(name, txt, pos, size)
@@ -248,15 +249,15 @@ do
         end
 
         local minimize = button("Minimize", "-", UDim2.new(1, -32, 0, 7), UDim2.fromOffset(24, 23))
-        local copyButton = button("CopyReport", "Copy report", UDim2.fromOffset(10, 280), UDim2.fromOffset(104, 26))
-        local hint = label("Hint", UDim2.fromOffset(123, 283), UDim2.fromOffset(260, 25),
-            "Possible snapback != proof of anticheat", 11)
+        local copyButton = button("CopyReport", "Copy report", UDim2.fromOffset(10, 321), UDim2.fromOffset(104, 26))
+        local hint = label("Hint", UDim2.fromOffset(123, 324), UDim2.fromOffset(260, 25),
+            "Client-only: source of corrections unknown", 11)
         hint.TextColor3 = Color3.fromRGB(183, 190, 202)
 
         local scroll = Instance.new("ScrollingFrame")
         scroll.Name = "Events"
-        scroll.Position = UDim2.fromOffset(10, 124)
-        scroll.Size = UDim2.fromOffset(370, 149)
+        scroll.Position = UDim2.fromOffset(10, 146)
+        scroll.Size = UDim2.fromOffset(370, 168)
         scroll.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
         scroll.BorderSizePixel = 0
         scroll.ScrollBarThickness = 4
@@ -298,7 +299,7 @@ do
         local snapbacks = 0
         local function refreshLog()
             logText.Text = table.concat(events, "\n")
-            local height = math.max(140, #events * 32)
+            local height = math.max(140, math.ceil(#logText.Text / 48) * 17 + #events * 8)
             logText.Size = UDim2.new(1, -12, 0, height)
             scroll.CanvasSize = UDim2.fromOffset(0, height + 10)
             scroll.CanvasPosition = Vector2.zero
@@ -314,7 +315,7 @@ do
         table.insert(connections, minimize.MouseButton1Click:Connect(function()
             minimized = not minimized
             minimize.Text = minimized and "+" or "-"
-            frame.Size = UDim2.fromOffset(390, minimized and 113 or 316)
+            frame.Size = UDim2.fromOffset(390, minimized and 137 or 359)
             scroll.Visible = not minimized
             copyButton.Visible = not minimized
             hint.Visible = not minimized
@@ -331,25 +332,67 @@ do
             end
         end))
 
-        local lastRoot, lastPos, lastVelocity, lastSample
+        -- Suppress false positives during character replacement/spawn.
+        local lastRoot, lastChar, lastPos, lastVelocity, lastSample
         local lastState, lastAnchored, lastFloor
-        local lastFlagAt, lastUI = 0, 0
-        record("Read-only monitoring enabled (server state not visible)")
-        table.insert(connections, player.CharacterAdded:Connect(function()
+        local lastCorrectionAt, lastUI = -1e9, 0
+        local characterChangedAt = os.clock()
+        local respawns = 0
+
+        -- Only persist a grounded position after continuous ground contact.
+        -- This is a local observation, not the server's saved "safe" position.
+        local groundedCandidateAt = nil
+        local groundedPosition = nil
+        local takeoffGround = nil
+        local airborneSince = nil
+        local lastCorrectionDestination = nil
+        local flightMode = nil
+
+        local function fmt(p)
+            if not p then return "unknown" end
+            return string.format("(%.0f, %.0f, %.0f)", p.X, p.Y, p.Z)
+        end
+        local function resetCharacter(reason)
             lastRoot, lastPos, lastVelocity, lastSample = nil, nil, nil, nil
             lastState, lastAnchored, lastFloor = nil, nil, nil
-            record("Character respawned")
+            groundedCandidateAt, groundedPosition, takeoffGround = nil, nil, nil
+            airborneSince, lastCorrectionDestination, flightMode = nil, nil, nil
+            characterChangedAt = os.clock()
+            if reason then record(reason) end
+        end
+        record("Read-only telemetry v2; Skywalker ability itself is not directly identifiable")
+        table.insert(connections, player.CharacterAdded:Connect(function(newCharacter)
+            if lastChar and lastChar ~= newCharacter then
+                respawns = respawns + 1
+            end
+            lastChar = newCharacter
+            resetCharacter("Character added / spawn guard active (not a correction)")
+        end))
+        table.insert(connections, player.CharacterRemoving:Connect(function()
+            resetCharacter("Character removing (excluded from corrections)")
         end))
         table.insert(connections, RunService.Heartbeat:Connect(function()
             if closed then return end
             local now = os.clock()
             local character = player.Character
+            if character ~= lastChar then
+                if lastChar then respawns += 1 end
+                lastChar = character
+                resetCharacter("Character changed / spawn guard active")
+            end
+
             local root = character and character:FindFirstChild("HumanoidRootPart")
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             if root ~= lastRoot then
                 lastRoot, lastPos, lastVelocity, lastSample = root, nil, nil, nil
                 lastState, lastAnchored, lastFloor = nil, nil, nil
-                if root then record("Character root acquired") end
+                groundedCandidateAt = nil
+                groundedPosition, takeoffGround, airborneSince = nil, nil, nil
+                lastCorrectionDestination, flightMode = nil, nil
+                characterChangedAt = now
+                if root then
+                    record("Character root acquired; excluding first 2s from correction detection")
+                end
             end
             if not root or not humanoid then
                 if now - lastUI >= 0.3 then
@@ -364,20 +407,80 @@ do
             local state = humanoid:GetState().Name
             local floor = humanoid.FloorMaterial.Name
             local anchored = root.Anchored
+            local alive = humanoid.Health > 0 and state ~= "Dead" and state ~= "None"
 
-            if lastPos and lastSample and lastVelocity then
+            -- These flags identify HOLLOWED actuators, NOT native Skywalker flight.
+            local flyActuator = root:FindFirstChild("HOLLOWED_FlyVelocity")
+            local glideActuator = root:FindFirstChild("HOLLOWED_SkywalkerGlide")
+            local mode = "OFF/OTHER"
+            if flyActuator then
+                mode = flyActuator.Enabled and "HOLLOWED Fly ACTIVE" or "HOLLOWED Fly PAUSED"
+            elseif glideActuator then
+                mode = glideActuator.Enabled and "HOLLOWED Glide ACTIVE" or "HOLLOWED Glide PAUSED"
+            end
+            if flightMode ~= mode then
+                if flightMode ~= nil or mode ~= "OFF/OTHER" then
+                    record("Client actuator: " .. tostring(flightMode or "unknown") .. " -> " .. mode)
+                end
+                flightMode = mode
+            end
+
+            -- Treat brief ground contacts during a glide as part of one flight.
+            -- Save grounded position only after at least 0.35s of stable contact.
+            local isGrounded = floor ~= "Air" and alive and not anchored
+                and state ~= "Jumping" and state ~= "Freefall"
+                and state ~= "Physics" and not humanoid.PlatformStand
+            if isGrounded then
+                groundedCandidateAt = groundedCandidateAt or now
+                if now - groundedCandidateAt > 0.35 and now - lastCorrectionAt > 0.5 then
+                    groundedPosition = position
+                    if airborneSince then
+                        record(string.format("Grounded after %.2fs; at %s",
+                            now - airborneSince, fmt(position)))
+                        airborneSince = nil
+                        takeoffGround = nil
+                    end
+                end
+            else
+                groundedCandidateAt = nil
+                if floor == "Air" and alive and not airborneSince then
+                    airborneSince = now
+                    takeoffGround = groundedPosition
+                    record("Airborne from " .. fmt(takeoffGround))
+                end
+            end
+
+            if lastPos and lastSample and lastVelocity and alive
+                and now - characterChangedAt > 2.0 and lastState ~= "None"
+                and not anchored and not lastAnchored then
                 local dt = now - lastSample
                 if dt > 0 and dt < 0.35 then
-                    local distance = (position - lastPos).Magnitude
-                    local expected = math.max(24, math.max(lastVelocity.Magnitude, velocity.Magnitude) * dt * 2.4 + 12)
-                    if distance > expected and now - lastFlagAt > 0.65 then
-                        snapbacks = snapbacks + 1
-                        lastFlagAt = now
-                        record(string.format("POSSIBLE CORRECTION #%d: %.0f studs in %.2fs; Y %.0f -> %.0f",
-                            snapbacks, distance, dt, lastPos.Y, position.Y))
+                    local delta = position - lastPos
+                    local distance = delta.Magnitude
+                    local expected = math.max(24,
+                        math.max(lastVelocity.Magnitude, velocity.Magnitude) * dt * 2.4 + 12)
+                    if distance > expected and now - lastCorrectionAt > 0.65 then
+                        snapbacks += 1
+                        lastCorrectionAt = now
+                        local takeoffDistance = takeoffGround and
+                            (position - takeoffGround).Magnitude or nil
+                        local previousDistance = lastCorrectionDestination and
+                            (position - lastCorrectionDestination).Magnitude or nil
+                        record(string.format(
+                            "POSSIBLE CORRECTION #%d: %.0f studs in %.3fs | delta %.0f, %.0f, %.0f",
+                            snapbacks, distance, dt, delta.X, delta.Y, delta.Z))
+                        record(string.format(
+                            "  FROM %s TO %s | airborne %.2fs | dist to takeoff %s | dist to previous correction %s | actuator %s",
+                            fmt(lastPos), fmt(position),
+                            airborneSince and now - airborneSince or 0,
+                            takeoffDistance and string.format("%.0f", takeoffDistance) or "n/a",
+                            previousDistance and string.format("%.0f", previousDistance) or "n/a",
+                            mode))
+                        lastCorrectionDestination = position
                     end
                 end
             end
+
             if lastState and lastState ~= state then
                 record("State: " .. lastState .. " -> " .. state)
             end
@@ -392,9 +495,10 @@ do
             lastState, lastAnchored, lastFloor = state, anchored, floor
             if now - lastUI > 0.24 then
                 snapshot = string.format(
-                    "State %s | Floor %s | Anchored %s\nPlatformStand %s | Vel %.1f studs/s\nPos %.0f, %.0f, %.0f | Possible corrections %d",
+                    "State %s | Floor %s | Anchored %s\nPlatformStand %s | Velocity %.1f studs/s\nAirborne %.1fs | Client actuator: %s\nPos %s | Ground %s\nPossible corrections %d | Respawns %d",
                     state, floor, tostring(anchored), tostring(humanoid.PlatformStand),
-                    velocity.Magnitude, position.X, position.Y, position.Z, snapbacks)
+                    velocity.Magnitude, airborneSince and now - airborneSince or 0, mode,
+                    fmt(position), fmt(groundedPosition), snapbacks, respawns)
                 stats.Text = snapshot
                 lastUI = now
             end
