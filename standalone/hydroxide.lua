@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-recorded-point-bot-146
--- ReleaseNumber: 146
+-- Revision: hydroxide-point-and-fly-test-147
+-- ReleaseNumber: 147
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 146)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-146")
+    self._gui:SetAttribute("HOLLOWED_Release", 147)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-147")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-146")
+    configurationBox:AddLabel("color-v1 / JOIN-147")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11086,6 +11086,8 @@ function Window.new(manager, placeId)
                 path_points={},point_visualizations={},visualize_enabled=false,
                 path_running=false,current_path_name="",token=0,
                 loop_path=false,collect_chests=false,wait_time=0,
+                hydroxide_tween=true,tween_speed=100,active_tween=nil,
+                collisions={},collision_conn=nil,
                 status="Off",current_index=0,
             }
             local fileFolder="HOLLOWED/trinket_paths"
@@ -11191,25 +11193,40 @@ function Window.new(manager, placeId)
                 end,
             })
             local function createPoint(waitPoint)
-                local root=rootAndHuman()
-                if not root then tell("Character not found");return end
-                if bot.path_running then tell("Stop the bot before editing points");return end
+                if bot.path_running then
+                    tell("Stop the bot before editing points")
+                    return
+                end
+                local root,human=rootAndHuman()
+                if not root or not root.Parent or not human or human.Health<=0 then
+                    tell("Spawn as a living character before recording a point")
+                    return
+                end
                 local waitTime=math.clamp(tonumber(waitInput.Value) or 0,0,180)
+                local position=root.Position
+                if typeof(position)~="Vector3" then
+                    tell("Could not read the character's location")
+                    return
+                end
                 table.insert(bot.path_points,{
-                    position=root.Position,
+                    position=position,
                     wait_for_trinket=waitPoint==true,
                     wait_time=waitTime,
                     is_gate_point=false,
                 })
                 updateCount()
-                updateVisuals()
-                tell(string.format("Created %spoint %d (wait: %.1fs)",
-                    waitPoint and "wait " or "",#bot.path_points,waitTime))
+                local ok,err=pcall(updateVisuals)
+                if not ok then
+                    uiStatus:SetText("Path bot: Recorded point; visualization error")
+                end
+                tell(string.format("Point %d recorded at (%.0f, %.0f, %.0f)%s",
+                    #bot.path_points,position.X,position.Y,position.Z,
+                    waitPoint and " [WAIT]" or ""))
             end
             botBox:AddButton("Create Point",function() createPoint(false) end)
             botBox:AddLabel("Create Point Keybind"):AddKeyPicker(
                 "HOLLOWED_CreatePointKeybind",{
-                    Default="None",Text="Create Point",Mode="Press",
+                    Default="T",Text="Create Point",Mode="Press",
                     Callback=function() createPoint(false) end,
                 })
             botBox:AddButton("Undo Point",function()
@@ -11234,7 +11251,7 @@ function Window.new(manager, placeId)
                 end,
             })
             botBox:AddToggle("HOLLOWED_VisualizeBotPoints",{
-                Text="Visualize Points",Default=false,
+                Text="Visualize Points",Default=true,
                 Callback=function(value)
                     bot.visualize_enabled=value==true
                     updateVisuals()
@@ -11247,7 +11264,7 @@ function Window.new(manager, placeId)
                 Callback=function(value) bot.collect_chests=value==true end,
             })
             botBox:AddLabel("White = point | Blue = wait | Pink = imported gate")
-            botBox:AddLabel("Mark walkable corners, stairs and jump landings.")
+            botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
             local nameInput=routeBox:AddInput("HOLLOWED_BotPathName",{
                 Text="Path Name",Default="",Finished=false,
@@ -11374,7 +11391,7 @@ function Window.new(manager, placeId)
                 nameInput:SetValue("")
                 updateVisuals()
                 updateCount()
-                tell("New empty path created")
+                tell("New path: move to a spot and press Create Point or T")
             end)
             routeBox:AddButton("Refresh Paths",refreshPaths)
             routeBox:AddButton("Save Path",savePath)
@@ -11400,9 +11417,99 @@ function Window.new(manager, placeId)
                 Callback=function(v) bot.loop_path=v==true end,
             })
 
+
+            routeBox:AddToggle("HOLLOWED_BotHydroxideTween",{
+                Text="HYDROXIDE Tween Movement",
+                Default=true,
+                Tooltip="Original HYDROXIDE-style direct CFrame tween between route points at the chosen speed, with temporary local noclip. May cause severe server rubberbanding. Turn off to use ordinary walking.",
+                Callback=function(value) bot.hydroxide_tween=value==true end,
+            })
+            routeBox:AddSlider("HOLLOWED_BotTweenSpeed",{
+                Text="HYDROXIDE Path Speed",
+                Default=100,Min=10,Max=300,Rounding=0,
+                Tooltip="CFrame tween speed in studs/s (HYDROXIDE default: 100). Experimental; not server-authorized movement.",
+                Callback=function(v)
+                    bot.tween_speed=math.clamp(tonumber(v) or 100,10,300)
+                end,
+            })
+            local TweenService=game:GetService("TweenService")
+            local function cancelTween()
+                local active=bot.active_tween
+                bot.active_tween=nil
+                if active then pcall(function() active:Cancel() end) end
+                if bot.collision_conn then
+                    bot.collision_conn:Disconnect()
+                    bot.collision_conn=nil
+                end
+                for part,original in pairs(bot.collisions) do
+                    if part.Parent and part.CanCollide==false then
+                        pcall(function() part.CanCollide=original end)
+                    end
+                    bot.collisions[part]=nil
+                end
+            end
+            local function tweenToPoint(index,point,token)
+                local root,human,char=rootAndHuman()
+                if not (root and human and char and human.Health>0) then
+                    return false,"Character unavailable"
+                end
+                local distance=(point.position-root.Position).Magnitude
+                if distance>1500 then
+                    return false,string.format("Point %d too far away (%.0f studs)",index,distance)
+                end
+                if distance<=3.5 then return true end
+                local duration=distance/math.max(10,bot.tween_speed)
+                local completed=false
+                local tween
+                local ok,err=pcall(function()
+                    tween=TweenService:Create(root,TweenInfo.new(duration,
+                        Enum.EasingStyle.Linear,Enum.EasingDirection.InOut),
+                        {CFrame=CFrame.new(point.position)})
+                    bot.active_tween=tween
+                    bot.collision_conn=RunService.RenderStepped:Connect(function()
+                        if not bot.path_running or bot.token~=token or self._closed then
+                            return
+                        end
+                        -- Mirror HYDROXIDE's local collision handling,
+                        -- restoring original states when travel ends.
+                        for _,part in ipairs(char:GetDescendants()) do
+                            if part:IsA("BasePart") then
+                                if bot.collisions[part]==nil then
+                                    bot.collisions[part]=part.CanCollide
+                                end
+                                part.CanCollide=false
+                            end
+                        end
+                    end)
+                    tween.Completed:Connect(function(state)
+                        completed=state==Enum.PlaybackState.Completed
+                    end)
+                    tween:Play()
+                end)
+                if not ok then
+                    cancelTween()
+                    return false,"Tween error: "..tostring(err)
+                end
+                local started=os.clock()
+                while bot.path_running and bot.token==token and not self._closed
+                    and char==Players.LocalPlayer.Character and human.Health>0
+                    and os.clock()-started<=duration+1 do
+                    if completed then break end
+                    if tween.PlaybackState==Enum.PlaybackState.Cancelled then break end
+                    task.wait(0.04)
+                end
+                local reached=completed
+                    and (point.position-root.Position).Magnitude<=4.2
+                    and bot.path_running and bot.token==token
+                cancelTween()
+                if reached then return true end
+                return false,string.format(
+                    "HYDROXIDE tween could not reach point %d; server may have corrected movement",index)
+            end
             local function stop()
                 bot.path_running=false
                 bot.token+=1
+                cancelTween()
                 bot.current_index=0
                 local root,human=rootAndHuman()
                 if root and human then pcall(function() human:MoveTo(root.Position) end) end
@@ -11417,6 +11524,9 @@ function Window.new(manager, placeId)
                 return bot.path_running and bot.token==token and not self._closed
             end
             local function moveToPoint(index,point,token)
+                if bot.hydroxide_tween then
+                    return tweenToPoint(index,point,token)
+                end
                 local root,human,char=rootAndHuman()
                 if not (root and human and human.Health>0) then
                     return false,"Character unavailable"
@@ -11569,7 +11679,18 @@ function Window.new(manager, placeId)
             end
             local function start(testMode)
                 if bot.path_running then tell("Path already running");return end
-                if #bot.path_points==0 then tell("No points in path");return end
+                if #bot.path_points==0 then
+                    tell("No points: stand at a location and press Create Point or T")
+                    return
+                end
+                if library.Toggles and
+                    ((library.Toggles.HOLLOWED_TyphoonFly
+                        and library.Toggles.HOLLOWED_TyphoonFly.Value)
+                    or (library.Toggles.HOLLOWED_SkywalkerGlide
+                        and library.Toggles.HOLLOWED_SkywalkerGlide.Value)) then
+                    tell("Disable Fly or Glide before running the point route")
+                    return
+                end
                 local root,human=rootAndHuman()
                 if not (root and human and human.Health>0) then
                     tell("Character not found");return
@@ -11592,8 +11713,8 @@ function Window.new(manager, placeId)
                 stop()
                 tell("Stopped")
             end)
-            routeBox:AddLabel("Test Path: follow once, no chest claiming.")
-            routeBox:AddLabel("Saved paths use HYDROXIDE-compatible point JSON.")
+            routeBox:AddLabel("Test Path: one pass, no chest claiming.")
+            routeBox:AddLabel("Name + Save Path to keep recorded points.")
             refreshPaths()
             updateCount()
             self._autoChestCleanup=function()
@@ -11612,6 +11733,570 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
+    -- Separate function scope: flight feature locals must not consume
+    -- Window.new's Luau register budget (max 200 local registers).
+    do
+        (function()
+    -- Client-side experimental Skywalker flight state. Keep the two Typhoon
+    -- NumberValues at 100 and ForceTyphoonWings BoolValue true while flying.
+    -- Motion still uses the existing local velocity controller; these values
+    -- do not grant any server-authorized Skywalker ability.
+    local flyEnabled=false
+    local glideTurnOff=nil
+    local flyTracked={}
+    local flySpeed=40
+    local flyCharacter=nil
+    local flyHumanoid=nil
+    local flyRoot=nil
+    local flyAttachment=nil
+    local flyVelocity=nil
+    local flyOrientation=nil
+    local flyOriginal=nil
+    local flyWindowFocused=true
+    local flyStatus=movementBox:AddLabel("Fly: Off")
+    movementBox:AddSlider("HOLLOWED_FlySpeed",{
+        Text="Fly Speed",
+        Default=40,Min=10,Max=100,Rounding=0,
+        Tooltip="Camera-relative flying speed in studs/second. Does not bypass server movement checks.",
+        Callback=function(value)
+            flySpeed=math.clamp(tonumber(value) or 40,10,100)
+        end,
+    })
+    local function flyStopMotion()
+        if flyVelocity then
+            pcall(function() flyVelocity:Destroy() end)
+            flyVelocity=nil
+        end
+        if flyOrientation then
+            pcall(function() flyOrientation:Destroy() end)
+            flyOrientation=nil
+        end
+        if flyAttachment then
+            pcall(function() flyAttachment:Destroy() end)
+            flyAttachment=nil
+        end
+        if flyHumanoid and flyHumanoid.Parent and flyOriginal then
+            pcall(function()
+                -- Never undo the game's current ragdoll / knockback state.
+                if not flyHumanoid.PlatformStand
+                    and flyHumanoid:GetState()~=Enum.HumanoidStateType.Physics then
+                    flyHumanoid.AutoRotate=flyOriginal.autoRotate
+                end
+            end)
+        end
+        flyCharacter=nil
+        flyHumanoid=nil
+        flyRoot=nil
+        flyOriginal=nil
+    end
+    local function flyRestore()
+        flyEnabled=false
+        flyStopMotion()
+        for instance,record in pairs(flyTracked) do
+            pcall(function()
+                if record.created then
+                    instance:Destroy()
+                elseif instance.Parent then
+                    instance.Value=record.original
+                end
+            end)
+            flyTracked[instance]=nil
+        end
+        flyStatus:SetText("Fly: Off")
+    end
+    local function flySet(instance,created,targetValue)
+        if not flyTracked[instance] then
+            flyTracked[instance]={created=created,original=instance.Value}
+        end
+        if instance.Value~=targetValue then instance.Value=targetValue end
+    end
+    local function flyApply(character)
+        if not flyEnabled or not character or not character.Parent then return end
+        local forceWings=character:FindFirstChild("ForceTyphoonWings")
+        if forceWings and not forceWings:IsA("BoolValue") then
+            flyStatus:SetText("Fly: ForceTyphoonWings is not a BoolValue")
+            return
+        end
+        if not forceWings then
+            forceWings=Instance.new("BoolValue")
+            forceWings.Name="ForceTyphoonWings"
+            forceWings.Value=true
+            flySet(forceWings,true,true)
+            forceWings.Parent=character
+        else
+            flySet(forceWings,false,true)
+        end
+        local timer=character:FindFirstChild("TyphoonWingsTime")
+        if timer and not timer:IsA("NumberValue") then
+            flyStatus:SetText("Fly: TyphoonWingsTime is not a NumberValue")
+            return
+        end
+        if not timer then
+            timer=Instance.new("NumberValue")
+            timer.Name="TyphoonWingsTime"
+            timer.Value=100
+            flySet(timer,true,100)
+            timer.Parent=character
+        else
+            flySet(timer,false,100)
+        end
+        local maxFly=timer:FindFirstChild("MaxFly")
+        if maxFly and not maxFly:IsA("NumberValue") then
+            flyStatus:SetText("Fly: MaxFly is not a NumberValue")
+            return
+        end
+        if not maxFly then
+            maxFly=Instance.new("NumberValue")
+            maxFly.Name="MaxFly"
+            maxFly.Value=100
+            flySet(maxFly,true,100)
+            maxFly.Parent=timer
+        else
+            flySet(maxFly,false,100)
+        end
+        flyStatus:SetText("Fly: ON | "..math.floor(flySpeed).." speed | Wings true / 100 / 100 (local)")
+    end
+    local function flyStartMotion(character)
+        if not flyEnabled or not character or not character.Parent then return false end
+        if flyCharacter==character and flyVelocity and flyVelocity.Parent then return true end
+        local human=character:FindFirstChildOfClass("Humanoid")
+        local root=character:FindFirstChild("HumanoidRootPart")
+        if not (human and root and human.Health>0 and not root.Anchored) then
+            return false
+        end
+        local ragdoll=character:FindFirstChild("Ragdoll")
+        if human.PlatformStand
+            or human:GetState()==Enum.HumanoidStateType.Physics
+            or (ragdoll and ragdoll:IsA("BoolValue") and ragdoll.Value) then
+            return false
+        end
+        flyStopMotion()
+        flyCharacter=character
+        flyHumanoid=human
+        flyRoot=root
+        flyOriginal={autoRotate=human.AutoRotate}
+        local ok,reason=pcall(function()
+            local attach=Instance.new("Attachment")
+            attach.Name="HOLLOWED_FlyAttachment"
+            attach.Parent=root
+            flyAttachment=attach
+            local velocity=Instance.new("LinearVelocity")
+            velocity.Name="HOLLOWED_FlyVelocity"
+            velocity.Attachment0=attach
+            velocity.RelativeTo=Enum.ActuatorRelativeTo.World
+            velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+            velocity.ForceLimitsEnabled=false
+            velocity.VectorVelocity=Vector3.zero
+            velocity.Parent=root
+            flyVelocity=velocity
+            local orientation=Instance.new("AlignOrientation")
+            orientation.Name="HOLLOWED_FlyOrientation"
+            orientation.Mode=Enum.OrientationAlignmentMode.OneAttachment
+            orientation.Attachment0=attach
+            orientation.RigidityEnabled=false
+            orientation.MaxTorque=100000
+            orientation.Responsiveness=12
+            orientation.Parent=root
+            flyOrientation=orientation
+            -- Keep the game's humanoid state machine in control: PlatformStand
+            -- can overlap with its PlatformStanding/Physics recovery handlers.
+            human.AutoRotate=false
+        end)
+        if not ok then
+            flyStopMotion()
+            flyStatus:SetText("Fly: setup failed - "..tostring(reason):sub(1,70))
+            return false
+        end
+        return true
+    end
+    local function flyTick()
+        if not flyEnabled or self._closed then return end
+        local character=Players.LocalPlayer.Character
+        if character~=flyCharacter or not flyVelocity or not flyVelocity.Parent then
+            if not flyStartMotion(character) then return end
+        end
+        local human=flyHumanoid
+        local root=flyRoot
+        if not (human and root and human.Parent and root.Parent and human.Health>0) then
+            flyStopMotion()
+            return
+        end
+        -- Suspend constraints while the game owns Physics / ragdoll / anchored
+        -- movement instead of fighting its recovery positioning.
+        local ragdoll=character:FindFirstChild("Ragdoll")
+        local stun=character:FindFirstChild("Stun")
+        local blocked=root.Anchored or human.PlatformStand
+            or human:GetState()==Enum.HumanoidStateType.Physics
+            or (ragdoll and ragdoll:IsA("BoolValue") and ragdoll.Value)
+            or (stun and stun:IsA("BoolValue") and stun.Value)
+        if blocked then
+            flyVelocity.Enabled=false
+            if flyOrientation then flyOrientation.Enabled=false end
+            return
+        end
+        flyVelocity.Enabled=true
+        if flyOrientation then flyOrientation.Enabled=true end
+        local camera=workspace.CurrentCamera
+        local look=camera and camera.CFrame.LookVector or root.CFrame.LookVector
+        local planarLook=Vector3.new(look.X,0,look.Z)
+        if planarLook.Magnitude<=0.01 then
+            local rootLook=root.CFrame.LookVector
+            planarLook=Vector3.new(rootLook.X,0,rootLook.Z)
+        end
+        planarLook=planarLook.Magnitude>0.01 and planarLook.Unit or Vector3.new(0,0,-1)
+        local planarRight=Vector3.new(-planarLook.Z,0,planarLook.X)
+        -- These inputs are independent of G (mana) and MouseButton1 (M1).
+        local canMove=flyWindowFocused and not UserInputService:GetFocusedTextBox()
+        local move=Vector3.zero
+        if canMove then
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
+                -(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local side=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)
+                -(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)
+                -((UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) and 1 or 0)
+            move=planarLook*forward+planarRight*side+Vector3.new(0,vertical,0)
+        end
+        if move.Magnitude>1 then move=move.Unit end
+        flyVelocity.VectorVelocity=move*flySpeed
+        if flyOrientation then
+            flyOrientation.CFrame=CFrame.lookAt(Vector3.zero,planarLook)
+        end
+    end
+    movementBox:AddToggle("HOLLOWED_TyphoonFly",{
+        Text="Fly",
+        Default=false,
+        Tooltip="WASD move, Space up, Ctrl down. Sets ForceTyphoonWings=true, TyphoonWingsTime=100, MaxFly=100 locally. Does not grant server-authorized flight.",
+        Callback=function(enabled)
+            if self._closed then return end
+            if enabled then
+                if glideTurnOff then glideTurnOff() end
+                flyEnabled=true
+                flyWindowFocused=true
+                flyApply(Players.LocalPlayer.Character)
+                if not flyStartMotion(Players.LocalPlayer.Character) then
+                    flyStatus:SetText("Fly: Waiting for living character")
+                end
+            else
+                flyRestore()
+            end
+        end,
+    })
+    self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function(character)
+        if flyEnabled then
+            flyStopMotion()
+            task.defer(function()
+                if flyEnabled and not self._closed then flyApply(character) end
+            end)
+        end
+    end))
+    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
+        flyWindowFocused=false
+        if flyVelocity then flyVelocity.VectorVelocity=Vector3.zero end
+    end))
+    self._maid:Give(UserInputService.WindowFocused:Connect(function()
+        flyWindowFocused=true
+    end))
+    local flyCheckElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if not flyEnabled or self._closed then return end
+        flyTick()
+        flyCheckElapsed+=dt
+        if flyCheckElapsed<0.7 then return end
+        flyCheckElapsed=0
+        flyApply(Players.LocalPlayer.Character)
+    end))
+    self._flyCleanup=flyRestore
+
+    -- Experimental local glide modeled on the exported game's
+    -- ClientVFX.EventCalls.TyphoonWingsEffect / StartGlide:
+    -- forward 35 studs/sec, downward 5 studs/sec, limited 8 sec,
+    -- stops near the ground or when stunned. It does NOT send SKFly,
+    -- grant a class or override server-side movement validation.
+    do -- Restrict Glide locals to this block; prevents Luau 200-register overflow
+    local glideEnabled=false
+    local glideActive=false
+    local glideVelocity=nil
+    local glideAttachment=nil
+    local glideRoot=nil
+    local glideHuman=nil
+    local glideCharacter=nil
+    local glideStartTime=0
+    local glideLastStop=-1e9
+    local glideDuration=8
+    local glideLastDisplay=0
+    local glideTracks={}
+    local glideState={}
+    local glideStatus=movementBox:AddLabel("Skywalker Glide: Off")
+    movementBox:AddSlider("HOLLOWED_SkywalkerGlideDuration",{
+        Text="Glide Duration (test)",
+        Default=8,Min=3,Max=15,Rounding=0,
+        Tooltip="Flight duration in seconds (8 is near the observed Skywalker MaxFly). Not server-authorized.",
+        Callback=function(value)
+            glideDuration=math.clamp(tonumber(value) or 8,3,15)
+        end,
+    })
+    local function glideRestoreState()
+        for instance,record in pairs(glideState) do
+            pcall(function()
+                if record.created then
+                    instance:Destroy()
+                elseif instance.Parent then
+                    instance.Value=record.original
+                end
+            end)
+            glideState[instance]=nil
+        end
+    end
+    local function glideSet(instance,created,value)
+        if not glideState[instance] then
+            glideState[instance]={created=created,original=instance.Value}
+        end
+        instance.Value=value
+    end
+    local function glideEnsureState(char,remaining)
+        if not (char and char.Parent) then return end
+        local flag=char:FindFirstChild("ForceTyphoonWings")
+        if flag and not flag:IsA("BoolValue") then return end
+        if not flag then
+            flag=Instance.new("BoolValue")
+            flag.Name="ForceTyphoonWings"
+            glideSet(flag,true,true)
+            flag.Parent=char
+        else
+            glideSet(flag,false,true)
+        end
+        local timer=char:FindFirstChild("TyphoonWingsTime")
+        if timer and not timer:IsA("NumberValue") then return end
+        if not timer then
+            timer=Instance.new("NumberValue")
+            timer.Name="TyphoonWingsTime"
+            glideSet(timer,true,remaining)
+            timer.Parent=char
+        else
+            glideSet(timer,false,remaining)
+        end
+        local maxFly=timer:FindFirstChild("MaxFly")
+        if maxFly and not maxFly:IsA("NumberValue") then return end
+        if not maxFly then
+            maxFly=Instance.new("NumberValue")
+            maxFly.Name="MaxFly"
+            glideSet(maxFly,true,glideDuration)
+            maxFly.Parent=timer
+        else
+            glideSet(maxFly,false,glideDuration)
+        end
+    end
+    local function glideStop(reason)
+        local wasActive=glideActive
+        glideActive=false
+        if glideVelocity then
+            pcall(function() glideVelocity:Destroy() end)
+            glideVelocity=nil
+        end
+        if glideAttachment then
+            pcall(function() glideAttachment:Destroy() end)
+            glideAttachment=nil
+        end
+        for _,track in ipairs(glideTracks) do
+            pcall(function() track:Stop(0.2) end)
+        end
+        table.clear(glideTracks)
+        glideRoot=nil
+        glideHuman=nil
+        glideCharacter=nil
+        glideRestoreState()
+        if wasActive then glideLastStop=os.clock() end
+        if glideEnabled then
+            glideStatus:SetText("Skywalker Glide: "..(reason or "Ready — jump, then Space"))
+        else
+            glideStatus:SetText("Skywalker Glide: Off")
+        end
+    end
+    local function glideRayParams(char)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={char}
+        params.RespectCanCollide=true
+        return params
+    end
+    local function glideNearGround(root,char)
+        return workspace:Raycast(root.Position,Vector3.new(0,-6,0),glideRayParams(char))~=nil
+    end
+    local function glideIsBlocked(char)
+        for _,name in ipairs({"Stun","Ragdoll","Dead"}) do
+            local state=char:FindFirstChild(name)
+            if state then
+                if state:IsA("BoolValue") and state.Value then return true end
+                if (state:IsA("NumberValue") or state:IsA("IntValue"))
+                    and state.Value>0 then return true end
+            end
+        end
+        return false
+    end
+    local function glideTryStart()
+        if not glideEnabled or glideActive or self._closed then return end
+        if os.clock()-glideLastStop<2 then
+            glideStatus:SetText("Skywalker Glide: 2-second reset")
+            return
+        end
+        local char=Players.LocalPlayer.Character
+        local human=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not (human and root and human.Health>0 and not root.Anchored) then
+            glideStatus:SetText("Skywalker Glide: Character unavailable")
+            return
+        end
+        if glideIsBlocked(char) then
+            glideStatus:SetText("Skywalker Glide: Blocked by character state")
+            return
+        end
+        if human.FloorMaterial~=Enum.Material.Air or glideNearGround(root,char) then
+            glideStatus:SetText("Skywalker Glide: Jump into open air, press Space again")
+            return
+        end
+        local tempAttachment=nil
+        local tempVelocity=nil
+        local ok,err=pcall(function()
+            local attach=root:FindFirstChild("RootAttachment")
+            if not attach then
+                attach=Instance.new("Attachment")
+                attach.Name="HOLLOWED_GlideAttachment"
+                attach.Parent=root
+                tempAttachment=attach
+            end
+            tempVelocity=Instance.new("LinearVelocity")
+            tempVelocity.Name="HOLLOWED_SkywalkerGlide"
+            tempVelocity.Attachment0=attach
+            tempVelocity.RelativeTo=Enum.ActuatorRelativeTo.World
+            tempVelocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+            tempVelocity.ForceLimitsEnabled=true
+            -- Original Skywalker starts at 3000 and gradually increases force
+            -- to 9000 over one second. This is local movement only.
+            tempVelocity.MaxForce=3000
+            tempVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
+            tempVelocity.Parent=root
+        end)
+        if not ok then
+            if tempVelocity then pcall(function() tempVelocity:Destroy() end) end
+            if tempAttachment then pcall(function() tempAttachment:Destroy() end) end
+            glideStatus:SetText("Skywalker Glide: Setup failed "..tostring(err):sub(1,55))
+            return
+        end
+        glideCharacter=char
+        glideRoot=root
+        glideHuman=human
+        glideVelocity=tempVelocity
+        glideAttachment=tempAttachment
+        glideStartTime=os.clock()
+        glideLastDisplay=0
+        glideActive=true
+        glideEnsureState(char,glideDuration)
+        -- Play the existing Skywalker flight animations where available.
+        pcall(function()
+            local animations=game:GetService("ReplicatedStorage"):FindFirstChild("Animations")
+            local folder=animations and animations:FindFirstChild("Character")
+            local animator=human:FindFirstChildOfClass("Animator")
+            if folder then
+                for _,name in ipairs({"SkyWalkerWingsFly","SkyWalkerWingsLoop"}) do
+                    local animation=folder:FindFirstChild(name)
+                    if animation then
+                        local track=animator and animator:LoadAnimation(animation)
+                            or human:LoadAnimation(animation)
+                        track:Play(0.2)
+                        table.insert(glideTracks,track)
+                    end
+                end
+            end
+        end)
+        glideStatus:SetText("Skywalker Glide: Forward glide active")
+    end
+    glideTurnOff=function()
+        local toggle=library.Toggles and library.Toggles.HOLLOWED_SkywalkerGlide
+        if toggle and toggle.Value then
+            toggle:SetValue(false)
+        elseif glideEnabled then
+            glideEnabled=false
+            glideStop("Stopped")
+        end
+    end
+    movementBox:AddToggle("HOLLOWED_SkywalkerGlide",{
+        Text="Skywalker Glide (Experimental)",
+        Default=false,
+        Tooltip="Jump into open air, press Space again to glide forward for a limited duration. Space again stops. Local movement only.",
+        Callback=function(enabled)
+            if self._closed then return end
+            glideEnabled=enabled==true
+            if glideEnabled then
+                local manual=library.Toggles and library.Toggles.HOLLOWED_TyphoonFly
+                if manual and manual.Value then manual:SetValue(false) end
+                glideStatus:SetText("Skywalker Glide: Ready — jump, then Space")
+            else
+                glideStop()
+            end
+        end,
+    })
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
+        if not glideEnabled or self._closed or processed then return end
+        if input.KeyCode~=Enum.KeyCode.Space then return end
+        if UserInputService:GetFocusedTextBox() then return end
+        if glideActive then
+            glideStop("Stopped by Space")
+        else
+            glideTryStart()
+        end
+    end))
+    self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function()
+        if glideActive then glideStop("Respawned — ready") end
+    end))
+    self._maid:Give(RunService.Heartbeat:Connect(function()
+        if not glideEnabled or not glideActive or self._closed then return end
+        local char=glideCharacter
+        local human=glideHuman
+        local root=glideRoot
+        local elapsed=os.clock()-glideStartTime
+        local remaining=glideDuration-elapsed
+        if not char or Players.LocalPlayer.Character~=char
+            or not root or not root.Parent or not human or human.Health<=0 then
+            glideStop("Character changed")
+            return
+        end
+        if glideIsBlocked(char) then
+            glideStop("Interrupted by character state")
+            return
+        end
+        if remaining<=0 then
+            glideStop("Duration reached — ready after 2 seconds")
+            return
+        end
+        if human.FloorMaterial~=Enum.Material.Air or glideNearGround(root,char) then
+            glideStop("Ground reached")
+            return
+        end
+        if not glideVelocity or not glideVelocity.Parent then
+            glideStop("Movement constraint removed")
+            return
+        end
+        -- Heartbeat ramp avoids spawning a separate tween/loop per glide.
+        -- Do not overwrite or imitate the server's Skywalker authorization.
+        glideVelocity.MaxForce=3000+6000*math.clamp(elapsed,0,1)
+        glideVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
+        if os.clock()-glideLastDisplay>=0.25 then
+            glideEnsureState(char,remaining)
+            glideStatus:SetText("Skywalker Glide: "..string.format("%.1f",remaining).." s remaining")
+            glideLastDisplay=os.clock()
+        end
+    end))
+    self._glideCleanup=function()
+        glideEnabled=false
+        glideStop()
+    end
+    end -- Skywalker Glide local scope
+
+        end)()
+    end
+
     addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
     movementBox:AddToggle("HOLLOWED_DirectionalManaRun", {
@@ -13426,6 +14111,8 @@ function Window:Destroy()
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
+    if self._flyCleanup then self._flyCleanup() end
+    if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
