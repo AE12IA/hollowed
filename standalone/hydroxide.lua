@@ -14594,6 +14594,7 @@ function Window:Destroy()
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
+    if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
     if self._flyCleanup then self._flyCleanup() end
     if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
