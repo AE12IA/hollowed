@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: nearest-chest-automation-124
--- ReleaseNumber: 124
+-- Revision: chest-bot-speed-noclip-open-125
+-- ReleaseNumber: 125
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 124)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-124")
+    self._gui:SetAttribute("HOLLOWED_Release", 125)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-125")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10983,7 +10983,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-124")
+    configurationBox:AddLabel("color-v1 / JOIN-125")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11069,7 +11069,38 @@ function Window.new(manager, placeId)
     local autoFailed=0
     local autoIgnored={}
     local autoMaxRange=1500
-    local autoWalkSpeed=0 -- 0 means respect the game's normal speed
+    local autoWalkSpeed=55
+    local autoSpeedOriginal=setmetatable({},{__mode="k"})
+    local autoOwnsNoclip=false
+    local function autoApplySpeed(human)
+        if not (autoRunning and human and human.Parent) then return end
+        if autoSpeedOriginal[human]==nil then autoSpeedOriginal[human]=human.WalkSpeed end
+        if math.abs(human.WalkSpeed-autoWalkSpeed)>0.5 then
+            human.WalkSpeed=autoWalkSpeed
+        end
+    end
+    local function autoRestoreMovement()
+        for human,speed in pairs(autoSpeedOriginal) do
+            if human and human.Parent then
+                pcall(function() human.WalkSpeed=speed end)
+            end
+            autoSpeedOriginal[human]=nil
+        end
+        if autoOwnsNoclip then
+            autoOwnsNoclip=false
+            manager:SetFeatureState("InfiniteYieldNoclip",false)
+            local t=library.Toggles and library.Toggles.HOLLOWED_InfiniteYieldNoclip
+            if t then pcall(function() t:SetValue(false) end) end
+        end
+    end
+    automationBox:AddSlider("HOLLOWED_AutoChestSpeed",{
+        Text="Bot Movement Speed",
+        Default=55,Min=16,Max=145,Rounding=0,
+        Tooltip="Local WalkSpeed while the chest bot runs; the server may limit it.",
+        Callback=function(value)
+            autoWalkSpeed=math.clamp(tonumber(value) or 55,16,145)
+        end,
+    })
     local function autoPosition(instance)
         if not (instance and instance:IsDescendantOf(workspace)) then return nil end
         local ok,pos=pcall(function()
@@ -11119,6 +11150,7 @@ function Window.new(manager, placeId)
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if human and root then pcall(function() human:MoveTo(root.Position) end) end
+        autoRestoreMovement()
         autoStatus:SetText("Chest bot: Stopped")
     end
     local function autoNavigate(target,token)
@@ -11129,6 +11161,7 @@ function Window.new(manager, placeId)
         if not (human and root and human.Health>0) then return false,"No living character" end
         local targetPos=autoPosition(target)
         if not targetPos then return false,"Target disappeared" end
+        autoApplySpeed(human)
         local pathService=game:GetService("PathfindingService")
         local waypoints={}
         local ok,path=pcall(function()
@@ -11148,11 +11181,13 @@ function Window.new(manager, placeId)
             if not pos or player.Character~=char then return false,"Character or chest changed" end
             if (root.Position-pos).Magnitude<=9 then return true end
             if waypoint.Action==Enum.PathWaypointAction.Jump then human.Jump=true end
+            autoApplySpeed(human)
             human:MoveTo(waypoint.Position)
             local began=os.clock()
             local lastPosition=root.Position
             local lastMoved=os.clock()
             while autoRunning and autoGeneration==token do
+                autoApplySpeed(human)
                 if human.Health<=0 or player.Character~=char then return false,"Respawned" end
                 local actual=autoPosition(target)
                 if not actual then return false,"Target streamed out" end
@@ -11176,52 +11211,69 @@ function Window.new(manager, placeId)
         local char=Players.LocalPlayer.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
         local pos=autoPosition(chest)
-        if not (root and pos and (root.Position-pos).Magnitude<=12) then
+        if not (root and pos and (root.Position-pos).Magnitude<=15) then
             return false,"Chest not in interaction range"
         end
-        -- Trigger available world interactions before asking the existing
-        -- authorized ChestClaimAll endpoint; do not assume a server claim succeeded.
-        local clicked=false
         local firePrompt=fireproximityprompt
         local fireClick=fireclickdetector
-        if type(firePrompt)=="function" then
-            for _,obj in ipairs(chest:GetDescendants()) do
-                if obj:IsA("ProximityPrompt") then
-                    clicked=pcall(firePrompt,obj) or clicked
-                    break
+        local clicked=false
+        local interactionParts={}
+        local function collectInteractions(container)
+            if not container then return end
+            if container:IsA("ProximityPrompt") or container:IsA("ClickDetector") then
+                interactionParts[#interactionParts+1]=container
+            end
+            for _,obj in ipairs(container:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+                    interactionParts[#interactionParts+1]=obj
                 end
             end
         end
-        if not clicked and type(fireClick)=="function" then
-            for _,obj in ipairs(chest:GetDescendants()) do
-                if obj:IsA("ClickDetector") then
-                    clicked=pcall(fireClick,obj) or clicked
-                    break
-                end
-            end
-        end
+        collectInteractions(chest)
+        -- Chests often expose the clickable interaction on a separate
+        -- Workspace.Interactions.Button part with an ObjectValue ChestInfo.
         local interactions=workspace:FindFirstChild("Interactions")
         local buttons=interactions and interactions:FindFirstChild("Button")
-        if buttons and not clicked then
+        if buttons then
             for _,info in ipairs(buttons:GetDescendants()) do
                 if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value==chest then
-                    local detector=info.Parent and info.Parent:FindFirstChildWhichIsA("ClickDetector",true)
-                    if detector and type(fireClick)=="function" then
-                        clicked=pcall(fireClick,detector)
-                    end
-                    break
+                    collectInteractions(info.Parent)
                 end
             end
         end
-        if clicked then task.wait(0.4) end
+        -- Prefer the closest usable detector rather than a random descendant.
+        table.sort(interactionParts,function(a,b)
+            local function dist(obj)
+                local parent=obj.Parent
+                while parent and not parent:IsA("BasePart") do parent=parent.Parent end
+                return parent and (parent.Position-root.Position).Magnitude or math.huge
+            end
+            return dist(a)<dist(b)
+        end)
+        for _,detector in ipairs(interactionParts) do
+            local part=detector.Parent
+            while part and not part:IsA("BasePart") do part=part.Parent end
+            if part and (part.Position-root.Position).Magnitude<=15 then
+                if detector:IsA("ProximityPrompt") and type(firePrompt)=="function" then
+                    clicked=pcall(firePrompt,detector)
+                elseif detector:IsA("ClickDetector") and type(fireClick)=="function" then
+                    clicked=pcall(fireClick,detector)
+                end
+                if clicked then break end
+            end
+        end
+        -- Give the regular chest interaction time to open before collecting.
+        if clicked then task.wait(0.65) end
         local ok,accepted,count=pcall(function()
             local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules")
             return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",chest)
         end)
         if ok and accepted and type(count)=="number" and count>0 then
+            pcall(function() WorldProgress:Mark("Chest",chest,chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)) end)
             return true,"Server confirmed "..math.floor(count).." items"
         end
-        return false,ok and "No items confirmed by server" or "Claim request failed"
+        if not clicked then return false,"No usable chest opener (detector unavailable)" end
+        return false,ok and "Opened interaction, but server confirmed no items" or "Claim request failed"
     end
     local function autoLoop(token)
         while autoRunning and autoGeneration==token and not self._closed do
@@ -11232,6 +11284,7 @@ function Window.new(manager, placeId)
                 autoStatus:SetText("Chest bot: Waiting for character")
                 task.wait(1)
             else
+                autoApplySpeed(human)
                 local chest,dist=autoChestCandidates(root)
                 if not chest then
                     autoStatus:SetText("Chest bot: No available replicated chests")
@@ -11274,12 +11327,22 @@ function Window.new(manager, placeId)
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
         Text="Auto Collect Nearest Chest",
         Default=false,
-        Tooltip="Walks to the closest replicated uncollected chest, interacts when possible, and requests server-confirmed Collect All. Does not teleport.",
+        Tooltip="Uses adjustable local speed and automatic Noclip, opens nearby chest detectors and requests server-confirmed Collect All. No teleport.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
+            if not manager:GetFeatureState("InfiniteYieldNoclip") then
+                local ok=manager:SetFeatureState("InfiniteYieldNoclip",true)
+                if ok then
+                    autoOwnsNoclip=true
+                    local t=library.Toggles and library.Toggles.HOLLOWED_InfiniteYieldNoclip
+                    if t then pcall(function() t:SetValue(true) end) end
+                else
+                    autoStatus:SetText("Chest bot: Could not enable Noclip")
+                end
+            end
             autoGeneration+=1
             local token=autoGeneration
             autoStatus:SetText("Chest bot: Scanning...")
