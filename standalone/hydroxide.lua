@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: terrain-ledges-smart-nav-128
--- ReleaseNumber: 128
+-- Revision: experimental-typhoon-fly-state-129
+-- ReleaseNumber: 129
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 128)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-128")
+    self._gui:SetAttribute("HOLLOWED_Release", 129)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-129")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-128")
+    configurationBox:AddLabel("color-v1 / JOIN-129")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11593,6 +11593,98 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
+    -- Experimental client-side Skywalker state values.
+    -- Character.TyphoonWingsTime.NumberValue -> MaxFly.NumberValue.
+    -- No movement forces or server permissions are changed.
+    local flyEnabled=false
+    local flyTracked={}
+    local flyStatus=movementBox:AddLabel("Fly: Off")
+    local function flyRestore()
+        flyEnabled=false
+        for instance,record in pairs(flyTracked) do
+            pcall(function()
+                if record.created then
+                    instance:Destroy()
+                elseif instance.Parent then
+                    instance.Value=record.original
+                end
+            end)
+            flyTracked[instance]=nil
+        end
+        flyStatus:SetText("Fly: Off")
+    end
+    local function flySet(instance,created)
+        if not flyTracked[instance] then
+            flyTracked[instance]={created=created,original=instance.Value}
+        end
+        if instance.Value~=100 then instance.Value=100 end
+    end
+    local function flyApply(character)
+        if not flyEnabled or not character or not character.Parent then return end
+        local timer=character:FindFirstChild("TyphoonWingsTime")
+        if timer and not timer:IsA("NumberValue") then
+            flyStatus:SetText("Fly: TyphoonWingsTime is not a NumberValue")
+            return
+        end
+        if not timer then
+            timer=Instance.new("NumberValue")
+            timer.Name="TyphoonWingsTime"
+            timer.Value=100
+            flySet(timer,true)
+            timer.Parent=character
+        else
+            flySet(timer,false)
+        end
+        local maxFly=timer:FindFirstChild("MaxFly")
+        if maxFly and not maxFly:IsA("NumberValue") then
+            flyStatus:SetText("Fly: MaxFly is not a NumberValue")
+            return
+        end
+        if not maxFly then
+            maxFly=Instance.new("NumberValue")
+            maxFly.Name="MaxFly"
+            maxFly.Value=100
+            flySet(maxFly,true)
+            maxFly.Parent=timer
+        else
+            flySet(maxFly,false)
+        end
+        flyStatus:SetText("Fly: TyphoonWingsTime 100 | MaxFly 100 (local)")
+    end
+    movementBox:AddToggle("HOLLOWED_TyphoonFly",{
+        Text="Fly",
+        Default=false,
+        Tooltip="Creates/sets character TyphoonWingsTime and its child MaxFly to 100 locally. Does not grant server-authorized flight.",
+        Callback=function(enabled)
+            if self._closed then return end
+            if enabled then
+                flyEnabled=true
+                flyApply(Players.LocalPlayer.Character)
+                if not Players.LocalPlayer.Character then
+                    flyStatus:SetText("Fly: Waiting for character")
+                end
+            else
+                flyRestore()
+            end
+        end,
+    })
+    self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function(character)
+        if flyEnabled then
+            task.defer(function()
+                if flyEnabled and not self._closed then flyApply(character) end
+            end)
+        end
+    end))
+    local flyCheckElapsed=0
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        if not flyEnabled or self._closed then return end
+        flyCheckElapsed+=dt
+        if flyCheckElapsed<0.7 then return end
+        flyCheckElapsed=0
+        flyApply(Players.LocalPlayer.Character)
+    end))
+    self._flyCleanup=flyRestore
+
     addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
     movementBox:AddToggle("HOLLOWED_DirectionalManaRun", {
@@ -13395,6 +13487,7 @@ function Window:Destroy()
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
+    if self._flyCleanup then self._flyCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
