@@ -11586,7 +11586,10 @@ function Window.new(manager, placeId)
             -- Prefer a routed ramp or stairs. If pathfinding cannot reach a
             -- chest well below us, test for a SHORT physical step-down and
             -- replan from its landed position. Never traverse a tall cliff.
-            if descentsUsed<3 and destination.Y<root.Position.Y-4
+            if descentsUsed<3
+                and (destination.Y<root.Position.Y-4
+                    or (reason=="No walkable route"
+                        and (goal-root.Position).Magnitude>=20))
                 and os.clock()-started<54 then
                 local lower=autoFindShortDescent(root,destination,params)
                 if lower then
