@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-interaction-154
--- ReleaseNumber: 154
+-- Revision: hydroxide-chest-input-diagnostic-155
+-- ReleaseNumber: 155
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 154)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-154")
+    self._gui:SetAttribute("HOLLOWED_Release", 155)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-155")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-154")
+    configurationBox:AddLabel("color-v1 / JOIN-155")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11681,13 +11681,17 @@ function Window.new(manager, placeId)
                     pcall(keyrelease,0x45)
                     keySent=down
                 end
-                if not keySent then
-                    keySent=pcall(function()
-                        local vim=game:GetService("VirtualInputManager")
-                        vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
-                        task.wait(0.13)
-                        vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
-                    end)
+                -- Executor keypress may return success without delivering an
+                -- input event to Roblox. Also send the native virtual input;
+                -- never treat pcall success as proof the chest opened.
+                local virtualSent=pcall(function()
+                    local vim=game:GetService("VirtualInputManager")
+                    vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                    task.wait(0.20)
+                    vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
+                end)
+                if not keySent and not virtualSent then
+                    uiStatus:SetText("Path bot: E input unavailable in this executor")
                 end
                 if chest and chest:IsDescendantOf(workspace) then
                     -- The export shows Trigger as a child of each chest model;
@@ -11740,6 +11744,7 @@ function Window.new(manager, placeId)
                         local nextOpen=0
                         local lastClaim=0
                         local started=os.clock()
+                        local attempts=0
                         while bot.path_running and bot.token==token and not self._closed do
                             if not chest:IsDescendantOf(workspace) then
                                 done[chest]=true
@@ -11787,11 +11792,15 @@ function Window.new(manager, placeId)
                             end
                             if not chestPanelVisible() and now-nextOpen>=1.0 then
                                 nextOpen=now
-                                uiStatus:SetText("Path bot: Chest "..index.." - pressing E ("..(completed+1)..")")
+                                attempts+=1
+                                local trigger=chest:FindFirstChild("Trigger")
+                                local triggerInfo=trigger and trigger.ClassName or "none"
+                                uiStatus:SetText("Path bot: Chest "..index.." E attempt "..attempts
+                                    .." | "..chest.Name.." | Trigger="..triggerInfo)
                                 openNearbyChest(target.info,chest)
                             end
                             if now-started>20 then
-                                uiStatus:SetText("Path bot: Chest "..index.." - waiting for confirmed loot")
+                                uiStatus:SetText("Path bot: Chest "..index.." - E not opening chest; check interaction target")
                                 started=now
                             end
                             task.wait(0.16)
