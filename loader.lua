@@ -334,6 +334,7 @@ do
 
         -- Suppress false positives during character replacement/spawn.
         local lastRoot, lastChar, lastPos, lastVelocity, lastSample
+        local seenCharacter = player.Character ~= nil
         local lastState, lastAnchored, lastFloor
         local lastCorrectionAt, lastUI = -1e9, 0
         local characterChangedAt = os.clock()
@@ -362,9 +363,10 @@ do
         end
         record("Read-only telemetry v2; Skywalker ability itself is not directly identifiable")
         table.insert(connections, player.CharacterAdded:Connect(function(newCharacter)
-            if lastChar and lastChar ~= newCharacter then
-                respawns = respawns + 1
+            if seenCharacter then
+                respawns += 1
             end
+            seenCharacter = true
             lastChar = newCharacter
             resetCharacter("Character added / spawn guard active (not a correction)")
         end))
@@ -376,8 +378,8 @@ do
             local now = os.clock()
             local character = player.Character
             if character ~= lastChar then
-                if lastChar then respawns += 1 end
                 lastChar = character
+                if character then seenCharacter = true end
                 resetCharacter("Character changed / spawn guard active")
             end
 
