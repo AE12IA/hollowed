@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-input-diagnostic-155
--- ReleaseNumber: 155
+-- Revision: hydroxide-chest-no-silent-skip-156
+-- ReleaseNumber: 156
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 155)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-155")
+    self._gui:SetAttribute("HOLLOWED_Release", 156)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-156")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-155")
+    configurationBox:AddLabel("color-v1 / JOIN-156")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11612,7 +11612,9 @@ function Window.new(manager, placeId)
                     if not chest or seen[chest] or done[chest] then return end
                     local pos=chestPosition(chest)
                     if not pos or (pos-center).Magnitude>CHEST_POINT_RADIUS then return end
-                    if WorldProgress:IsCollected("Chest",chest,part) then return end
+                    -- Do not exclude a physically present chest using cached
+                    -- progression: stale local progression previously made
+                    -- blue points finish with zero collected chests.
                     seen[chest]=true
                     found[#found+1]={chest=chest,info=info,position=pos,distance=(pos-center).Magnitude}
                 end
@@ -11648,6 +11650,28 @@ function Window.new(manager, placeId)
                                 parent=parent.Parent
                             end
                             if not isChild then register(obj,nil,nil) end
+                        end
+                    end
+                end
+                -- Reuse the exact live chest targets already discovered by
+                -- HOLLOWED's Chest ESP. This catches targets which have streamed
+                -- in but are not present in the Interactions/Button hierarchy.
+                local chestESP=manager._features and manager._features.ChestESP
+                if chestESP and chestESP._tracked then
+                    for chest,data in pairs(chestESP._tracked) do
+                        register(chest,nil,data and data.Adornee)
+                    end
+                end
+                -- The game's chest marker GUI points to the underlying chest
+                -- part even when the visible object has an unexpected name.
+                local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                if pg then
+                    for _,gui in ipairs(pg:GetDescendants()) do
+                        if gui:IsA("BillboardGui") and gui.Name=="ChestMarkerGui"
+                            and gui.Adornee then
+                            local ref=gui.Adornee
+                            local model=ref:FindFirstAncestorOfClass("Model")
+                            register(model or ref,nil,ref)
                         end
                     end
                 end
@@ -11714,11 +11738,13 @@ function Window.new(manager, placeId)
                 while bot.path_running and bot.token==token and not self._closed do
                     local targets=nearbyChestTargets(point.position,done)
                     if #targets==0 then
-                        if completed>0 or os.clock()-idleSince>=2.0 then
-                            uiStatus:SetText("Path bot: Chest "..index.." - cleared "..completed.." nearby")
+                        if completed>0 then
+                            uiStatus:SetText("Path bot: Chest "..index.." - collected "..completed.." nearby")
                             return true
                         end
-                        uiStatus:SetText("Path bot: Chest "..index.." - scanning within 30 studs")
+                        -- Never claim a chest point finished if no chest was
+                        -- actually looted. Visible feedback replaces silent skip.
+                        uiStatus:SetText("Path bot: Chest "..index.." - NO CHEST TARGET FOUND (30 studs)")
                         task.wait(0.25)
                     else
                         idleSince=os.clock()
@@ -11751,11 +11777,9 @@ function Window.new(manager, placeId)
                                 completed+=1
                                 break
                             end
-                            if WorldProgress:IsCollected("Chest",chest) then
-                                done[chest]=true
-                                completed+=1
-                                break
-                            end
+                            -- Cached progression must not count as a newly
+                            -- collected chest. Only a live server confirmation
+                            -- or object removal finishes this target.
                             local now=os.clock()
                             if chestPanelVisible() then
                                 opened=true
