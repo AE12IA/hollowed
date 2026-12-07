@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: fly-platformstand-compat-136
--- ReleaseNumber: 136
+-- Revision: skywalker-glide-force-ramp-137
+-- ReleaseNumber: 137
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 136)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-136")
+    self._gui:SetAttribute("HOLLOWED_Release", 137)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-137")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-136")
+    configurationBox:AddLabel("color-v1 / JOIN-137")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12032,7 +12032,9 @@ function Window.new(manager, placeId)
             tempVelocity.RelativeTo=Enum.ActuatorRelativeTo.World
             tempVelocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
             tempVelocity.ForceLimitsEnabled=true
-            tempVelocity.MaxForce=9000
+            -- Original Skywalker starts at 3000 and gradually increases force
+            -- to 9000 over one second. This is local movement only.
+            tempVelocity.MaxForce=3000
             tempVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
             tempVelocity.Parent=root
         end)
@@ -12136,6 +12138,9 @@ function Window.new(manager, placeId)
             glideStop("Movement constraint removed")
             return
         end
+        -- Heartbeat ramp avoids spawning a separate tween/loop per glide.
+        -- Do not overwrite or imitate the server's Skywalker authorization.
+        glideVelocity.MaxForce=3000+6000*math.clamp(elapsed,0,1)
         glideVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
         if os.clock()-glideLastDisplay>=0.25 then
             glideEnsureState(char,remaining)
