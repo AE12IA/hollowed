@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: isolated-flight-mana-registers-134
--- ReleaseNumber: 134
+-- Revision: scoped-spectate-progression-registers-135
+-- ReleaseNumber: 135
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 134)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-134")
+    self._gui:SetAttribute("HOLLOWED_Release", 135)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-135")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-134")
+    configurationBox:AddLabel("color-v1 / JOIN-135")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -13447,6 +13447,10 @@ function Window.new(manager, placeId)
         end)()
     end
 
+    -- Isolated setup: spectate, progression, and session controls are
+    -- registered in their own function so Window.new does not keep every
+    -- UI helper local in the same 200-register Luau compilation frame.
+    (function()
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
@@ -13688,6 +13692,7 @@ function Window.new(manager, placeId)
         self:Destroy()
     end)
     configurationBox:AddLabel("GUI license: GPL-3.0-or-later")
+    end)()
 
     self._maid:Give(manager:OnStateChanged(function(id, enabled)
         self:_syncToggle(id)
