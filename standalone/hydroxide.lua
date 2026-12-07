@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: experimental-typhoon-fly-state-129
--- ReleaseNumber: 129
+-- Revision: camera-flight-controls-130
+-- ReleaseNumber: 130
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 129)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-129")
+    self._gui:SetAttribute("HOLLOWED_Release", 130)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-130")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-129")
+    configurationBox:AddLabel("color-v1 / JOIN-130")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11593,14 +11593,56 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
-    -- Experimental client-side Skywalker state values.
-    -- Character.TyphoonWingsTime.NumberValue -> MaxFly.NumberValue.
-    -- No movement forces or server permissions are changed.
+    -- Client-side experimental flight controller. Keeps the Typhoon
+    -- NumberValues as local test state; only the velocity constraint moves
+    -- the character. It does NOT authorize Skywalker flight on the server.
     local flyEnabled=false
     local flyTracked={}
+    local flySpeed=40
+    local flyCharacter=nil
+    local flyHumanoid=nil
+    local flyRoot=nil
+    local flyAttachment=nil
+    local flyVelocity=nil
+    local flyOrientation=nil
+    local flyOriginal=nil
+    local flyWindowFocused=true
     local flyStatus=movementBox:AddLabel("Fly: Off")
+    movementBox:AddSlider("HOLLOWED_FlySpeed",{
+        Text="Fly Speed",
+        Default=40,Min=10,Max=100,Rounding=0,
+        Tooltip="Camera-relative flying speed in studs/second. Does not bypass server movement checks.",
+        Callback=function(value)
+            flySpeed=math.clamp(tonumber(value) or 40,10,100)
+        end,
+    })
+    local function flyStopMotion()
+        if flyVelocity then
+            pcall(function() flyVelocity:Destroy() end)
+            flyVelocity=nil
+        end
+        if flyOrientation then
+            pcall(function() flyOrientation:Destroy() end)
+            flyOrientation=nil
+        end
+        if flyAttachment then
+            pcall(function() flyAttachment:Destroy() end)
+            flyAttachment=nil
+        end
+        if flyHumanoid and flyHumanoid.Parent and flyOriginal then
+            pcall(function()
+                flyHumanoid.PlatformStand=flyOriginal.platformStand
+                flyHumanoid.AutoRotate=flyOriginal.autoRotate
+            end)
+        end
+        flyCharacter=nil
+        flyHumanoid=nil
+        flyRoot=nil
+        flyOriginal=nil
+    end
     local function flyRestore()
         flyEnabled=false
+        flyStopMotion()
         for instance,record in pairs(flyTracked) do
             pcall(function()
                 if record.created then
@@ -11649,19 +11691,107 @@ function Window.new(manager, placeId)
         else
             flySet(maxFly,false)
         end
-        flyStatus:SetText("Fly: TyphoonWingsTime 100 | MaxFly 100 (local)")
+        flyStatus:SetText("Fly: ON | "..math.floor(flySpeed).." speed | Values 100 (local)")
+    end
+    local function flyStartMotion(character)
+        if not flyEnabled or not character or not character.Parent then return false end
+        if flyCharacter==character and flyVelocity and flyVelocity.Parent then return true end
+        local human=character:FindFirstChildOfClass("Humanoid")
+        local root=character:FindFirstChild("HumanoidRootPart")
+        if not (human and root and human.Health>0 and not root.Anchored) then
+            return false
+        end
+        flyStopMotion()
+        flyCharacter=character
+        flyHumanoid=human
+        flyRoot=root
+        flyOriginal={platformStand=human.PlatformStand,autoRotate=human.AutoRotate}
+        local ok,reason=pcall(function()
+            local attach=Instance.new("Attachment")
+            attach.Name="HOLLOWED_FlyAttachment"
+            attach.Parent=root
+            flyAttachment=attach
+            local velocity=Instance.new("LinearVelocity")
+            velocity.Name="HOLLOWED_FlyVelocity"
+            velocity.Attachment0=attach
+            velocity.RelativeTo=Enum.ActuatorRelativeTo.World
+            velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+            velocity.ForceLimitsEnabled=false
+            velocity.VectorVelocity=Vector3.zero
+            velocity.Parent=root
+            flyVelocity=velocity
+            local orientation=Instance.new("AlignOrientation")
+            orientation.Name="HOLLOWED_FlyOrientation"
+            orientation.Mode=Enum.OrientationAlignmentMode.OneAttachment
+            orientation.Attachment0=attach
+            orientation.RigidityEnabled=false
+            orientation.MaxTorque=100000
+            orientation.Responsiveness=12
+            orientation.Parent=root
+            flyOrientation=orientation
+            human.PlatformStand=true
+            human.AutoRotate=false
+        end)
+        if not ok then
+            flyStopMotion()
+            flyStatus:SetText("Fly: setup failed - "..tostring(reason):sub(1,70))
+            return false
+        end
+        return true
+    end
+    local function flyTick()
+        if not flyEnabled or self._closed then return end
+        local character=Players.LocalPlayer.Character
+        if character~=flyCharacter or not flyVelocity or not flyVelocity.Parent then
+            if not flyStartMotion(character) then return end
+        end
+        local human=flyHumanoid
+        local root=flyRoot
+        if not (human and root and human.Parent and root.Parent and human.Health>0) then
+            flyStopMotion()
+            return
+        end
+        if not human.PlatformStand then human.PlatformStand=true end
+        local camera=workspace.CurrentCamera
+        local look=camera and camera.CFrame.LookVector or root.CFrame.LookVector
+        local planarLook=Vector3.new(look.X,0,look.Z)
+        if planarLook.Magnitude<=0.01 then
+            local rootLook=root.CFrame.LookVector
+            planarLook=Vector3.new(rootLook.X,0,rootLook.Z)
+        end
+        planarLook=planarLook.Magnitude>0.01 and planarLook.Unit or Vector3.new(0,0,-1)
+        local planarRight=Vector3.new(-planarLook.Z,0,planarLook.X)
+        -- These inputs are independent of G (mana) and MouseButton1 (M1).
+        local canMove=flyWindowFocused and not UserInputService:GetFocusedTextBox()
+        local move=Vector3.zero
+        if canMove then
+            local forward=(UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
+                -(UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local side=(UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)
+                -(UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            local vertical=(UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)
+                -((UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) and 1 or 0)
+            move=planarLook*forward+planarRight*side+Vector3.new(0,vertical,0)
+        end
+        if move.Magnitude>1 then move=move.Unit end
+        flyVelocity.VectorVelocity=move*flySpeed
+        if flyOrientation then
+            flyOrientation.CFrame=CFrame.lookAt(Vector3.zero,planarLook)
+        end
     end
     movementBox:AddToggle("HOLLOWED_TyphoonFly",{
         Text="Fly",
         Default=false,
-        Tooltip="Creates/sets character TyphoonWingsTime and its child MaxFly to 100 locally. Does not grant server-authorized flight.",
+        Tooltip="WASD move, Space up, Ctrl down; adds local Typhoon values at 100. Does not grant server-authorized flight.",
         Callback=function(enabled)
             if self._closed then return end
             if enabled then
                 flyEnabled=true
+                flyWindowFocused=true
                 flyApply(Players.LocalPlayer.Character)
-                if not Players.LocalPlayer.Character then
-                    flyStatus:SetText("Fly: Waiting for character")
+                if not flyStartMotion(Players.LocalPlayer.Character) then
+                    flyStatus:SetText("Fly: Waiting for living character")
                 end
             else
                 flyRestore()
@@ -11670,14 +11800,23 @@ function Window.new(manager, placeId)
     })
     self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function(character)
         if flyEnabled then
+            flyStopMotion()
             task.defer(function()
                 if flyEnabled and not self._closed then flyApply(character) end
             end)
         end
     end))
+    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
+        flyWindowFocused=false
+        if flyVelocity then flyVelocity.VectorVelocity=Vector3.zero end
+    end))
+    self._maid:Give(UserInputService.WindowFocused:Connect(function()
+        flyWindowFocused=true
+    end))
     local flyCheckElapsed=0
     self._maid:Give(RunService.Heartbeat:Connect(function(dt)
         if not flyEnabled or self._closed then return end
+        flyTick()
         flyCheckElapsed+=dt
         if flyCheckElapsed<0.7 then return end
         flyCheckElapsed=0
