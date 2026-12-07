@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: skywalker-glide-force-ramp-137
--- ReleaseNumber: 137
+-- Revision: chest-ground-route-138
+-- ReleaseNumber: 138
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 137)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-137")
+    self._gui:SetAttribute("HOLLOWED_Release", 138)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-138")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-137")
+    configurationBox:AddLabel("color-v1 / JOIN-138")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11070,8 +11070,8 @@ function Window.new(manager, placeId)
     end))
 
 
-    -- Autonomous chest route: independently controlled; never touches mana input.
-    -- Uses only replicated/known chest instances and normal Humanoid movement.
+
+    -- Ground-only automation; no fly, noclip, artificial speed or force.
     local automationBox=automationTab:AddLeftGroupbox("Chest Automation")
     local autoStatus=automationBox:AddLabel("Chest bot: Off")
     local autoStats=automationBox:AddLabel("Collected: 0 | Failed: 0")
@@ -11080,55 +11080,29 @@ function Window.new(manager, placeId)
     local autoCollected=0
     local autoFailed=0
     local autoIgnored={}
-    local autoMaxRange=1500
-    local autoWalkSpeed=55
-    local autoSpeedOriginal=setmetatable({},{__mode="k"})
-    local autoOwnsNoclip=false
-    local autoOwnsNoFall=false
-    local autoLift=nil
-    local function autoClearLift()
-        if autoLift then
-            pcall(function() autoLift:Destroy() end)
-            autoLift=nil
+    local autoMaxRange=450
+    local autoScanAt=-1e9
+    local autoCachedChests={}
+    local autoMovementBlockers={
+        {"HOLLOWED_TyphoonFly","Fly"},
+        {"HOLLOWED_SkywalkerGlide","Glide"},
+        {"HOLLOWED_SpeedBoost","Speed Boost"},
+        {"HOLLOWED_ClimbSpeedBoost","Climb Speed Boost"},
+    }
+    local function autoMovementConflict()
+        for _,entry in ipairs(autoMovementBlockers) do
+            local toggle=library.Toggles and library.Toggles[entry[1]]
+            if toggle and toggle.Value then return entry[2] end
         end
+        if manager:GetFeatureState("InfiniteYieldNoclip") then return "Noclip" end
+        return nil
     end
-    local function autoApplySpeed(human)
-        if not (autoRunning and human and human.Parent) then return end
-        if autoSpeedOriginal[human]==nil then autoSpeedOriginal[human]=human.WalkSpeed end
-        if math.abs(human.WalkSpeed-autoWalkSpeed)>0.5 then
-            human.WalkSpeed=autoWalkSpeed
-        end
-    end
-    local function autoRestoreMovement()
-        autoClearLift()
-        local noclipFeature=manager._features and manager._features.InfiniteYieldNoclip
-        if noclipFeature and noclipFeature.SetTraversalSupport then
-            noclipFeature:SetTraversalSupport(false)
-        end
-        for human,speed in pairs(autoSpeedOriginal) do
-            if human and human.Parent then
-                pcall(function() human.WalkSpeed=speed end)
-            end
-            autoSpeedOriginal[human]=nil
-        end
-        if autoOwnsNoclip then
-            autoOwnsNoclip=false
-            manager:SetFeatureState("InfiniteYieldNoclip",false)
-            local t=library.Toggles and library.Toggles.HOLLOWED_InfiniteYieldNoclip
-            if t then pcall(function() t:SetValue(false) end) end
-        end
-        if autoOwnsNoFall then
-            autoOwnsNoFall=false
-            local t=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
-            if t then pcall(function() t:SetValue(false) end) end
-        end
-    end
-    automationBox:AddSlider("HOLLOWED_AutoChestSpeed",{
-        Text="Bot Movement Speed",
-        Default=55,Min=16,Max=145,Rounding=0,
-        Tooltip="Local WalkSpeed while the chest bot runs; the server may limit it.",
+    automationBox:AddSlider("HOLLOWED_AutoChestRange",{
+        Text="Chest Search Range",
+        Default=450,Min=100,Max=900,Rounding=0,
+        Tooltip="Nearby replicated chests only. Uses normal walking speed; does not force any movement ability.",
         Callback=function(value)
-            autoWalkSpeed=math.clamp(tonumber(value) or 55,16,145)
+            autoMaxRange=math.clamp(tonumber(value) or 450,100,900)
         end,
     })
     -- Prefer a real chest part / its matching interaction button over a
@@ -11170,18 +11144,26 @@ function Window.new(manager, placeId)
         end
         return pos
     end
+
     local function autoChestCandidates(root)
         local found,chosen,distance={},nil,autoMaxRange
+        local now=os.clock()
         local function consider(chest)
             if not (chest and (chest:IsA("Model") or chest:IsA("BasePart")))
-                or found[chest] or autoIgnored[chest] then return end
+                or found[chest] then return end
             found[chest]=true
-            local position=autoTargetPosition(chest)
-            if not position then return end
+            local ignored=autoIgnored[chest]
+            if ignored==true then return end
+            if type(ignored)=="number" then
+                if ignored>now then return end
+                autoIgnored[chest]=nil
+            end
+            local pos=autoTargetPosition(chest)
+            if not pos then return end
             local adornee=chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)
             if WorldProgress:IsCollected("Chest",chest,adornee) then return end
-            local d=(root.Position-position).Magnitude
-            if d<distance then chosen=chest;distance=d end
+            local dist=(root.Position-pos).Magnitude
+            if dist<distance then chosen=chest;distance=dist end
         end
         local esp=manager._features and manager._features.ChestESP
         if esp and esp._tracked then
@@ -11196,14 +11178,21 @@ function Window.new(manager, placeId)
                 end
             end
         end
-        for _,item in ipairs(workspace:GetDescendants()) do
-            if (item:IsA("Model") or item:IsA("BasePart"))
-                and item.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
-                consider(item)
+        -- Avoid a full workspace scan on every collection attempt.
+        if now-autoScanAt>=6 then
+            autoScanAt=now
+            autoCachedChests={}
+            for _,item in ipairs(workspace:GetDescendants()) do
+                if (item:IsA("Model") or item:IsA("BasePart"))
+                    and item.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+                    autoCachedChests[item]=true
+                end
             end
         end
+        for chest in pairs(autoCachedChests) do consider(chest) end
         return chosen,distance
     end
+
     local function autoStop()
         autoRunning=false
         autoGeneration+=1
@@ -11211,11 +11200,9 @@ function Window.new(manager, placeId)
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if human and root then pcall(function() human:MoveTo(root.Position) end) end
-        autoRestoreMovement()
         autoStatus:SetText("Chest bot: Stopped")
     end
-    -- Ground and wall-aware navigation. Never apply vertical thrust just
-    -- because the destination is higher: require a nearby reachable ledge.
+
     local autoPathService=game:GetService("PathfindingService")
     local function autoRayParams(character)
         local params=RaycastParams.new()
@@ -11226,58 +11213,55 @@ function Window.new(manager, placeId)
         return params
     end
     local function autoFloorAt(point,params,maxDrop)
-        local origin=point+Vector3.new(0,5,0)
-        local hit=workspace:Raycast(origin,Vector3.new(0,-(maxDrop+5),0),params)
-        if hit and hit.Normal.Y>=0.55 and point.Y-hit.Position.Y<=maxDrop then
-            return hit
-        end
-        return nil
+        local hit=workspace:Raycast(point+Vector3.new(0,5,0),
+            Vector3.new(0,-(maxDrop+5),0),params)
+        return hit and hit.Normal.Y>=0.55 and point.Y-hit.Position.Y<=maxDrop and hit or nil
     end
-    local function autoRouteGoal(destination,params)
-        -- Chests sometimes hover above ground: pathfind to the walkable
-        -- surface under the interaction instead of its model's pivot.
-        local floor=autoFloorAt(destination+Vector3.new(0,8,0),params,27)
-        if floor then return floor.Position+Vector3.new(0,3,0) end
-        return destination
-    end
-    local function autoNoclipSupport(grounded)
-        local feature=manager._features and manager._features.InfiniteYieldNoclip
-        if feature and feature.SetTraversalSupport then
-            feature:SetTraversalSupport(grounded)
-        end
-    end
-    local function autoWalkTo(point,params,char,human,root,token,started)
-        local waypointStarted=os.clock()
-        local lastMove=root.Position
-        local lastProgress=waypointStarted
-        while autoRunning and autoGeneration==token and not self._closed do
-            if char~=Players.LocalPlayer.Character or human.Health<=0 then
+    local function autoWalkTo(point,params,char,human,root,token,started,blocked)
+        local begin=os.clock()
+        local previousPos=root.Position
+        local previousAt=begin
+        local progressPos=previousPos
+        local progressAt=begin
+        while autoRunning and token==autoGeneration and not self._closed do
+            if Players.LocalPlayer.Character~=char or human.Health<=0 then
                 return false,"Character changed"
             end
+            if autoMovementConflict() then return false,"Movement toggle active" end
+            local now=os.clock()
             local current=root.Position
-            local displacement=point-current
-            local planar=Vector3.new(displacement.X,0,displacement.Z)
-            if planar.Magnitude<=3.5 and math.abs(displacement.Y)<=7 then
-                return true
+            local dt=now-previousAt
+            if dt>0 and dt<0.7 then
+                local actual=(current-previousPos).Magnitude
+                local allowed=math.max(25,
+                    math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
+                if actual>allowed then
+                    human:MoveTo(current)
+                    return false,"Position correction detected"
+                end
             end
-            if os.clock()-started>100 then return false,"Route timed out" end
-            if os.clock()-waypointStarted>14 then return false,"Waypoint timed out" end
-            if (current-lastMove).Magnitude>1.3 then
-                lastMove=current
-                lastProgress=os.clock()
-            elseif os.clock()-lastProgress>4 then
+            previousPos,previousAt=current,now
+            if root.Anchored or human.PlatformStand
+                or human:GetState()==Enum.HumanoidStateType.Physics then
+                return false,"Game controls character movement"
+            end
+            local delta=point-current
+            local planar=Vector3.new(delta.X,0,delta.Z)
+            if planar.Magnitude<=3.5 and math.abs(delta.Y)<=6 then return true end
+            if blocked and blocked() then return false,"Route blocked" end
+            if now-started>65 or now-begin>12 then return false,"Walking timeout" end
+            if (current-progressPos).Magnitude>1.3 then
+                progressPos,progressAt=current,now
+            elseif now-progressAt>3 then
                 return false,"Movement blocked"
             end
-            local direction=planar.Magnitude>0.1 and planar.Unit or Vector3.zero
-            if direction.Magnitude>0 then
-                local probe=current+direction*math.min(4,planar.Magnitude)
-                if not autoFloorAt(probe,params,9) then
+            if planar.Magnitude>0.1 then
+                local test=current+planar.Unit*math.min(4,planar.Magnitude)
+                if not autoFloorAt(test,params,9) then
                     human:MoveTo(current)
                     return false,"Unsafe gap ahead"
                 end
             end
-            autoNoclipSupport(true)
-            autoApplySpeed(human)
             human:MoveTo(point)
             task.wait(0.16)
         end
@@ -11296,134 +11280,78 @@ function Window.new(manager, placeId)
             return false,"No walkable route"
         end
         local waypoints=path:GetWaypoints()
-        if #waypoints==0 then return false,"No route waypoints" end
-        autoStatus:SetText("Chest bot: Walking terrain route ("..#waypoints.." points)")
-        for _,point in ipairs(waypoints) do
-            if not autoRunning or autoGeneration~=token then return false,"Stopped" end
-            if point.Action==Enum.PathWaypointAction.Jump then human.Jump=true end
-            local passed,reason=autoWalkTo(point.Position,params,char,human,root,token,started)
-            if not passed then return false,reason end
-        end
-        return true
-    end
-    local function autoFindLedge(root,destination,params)
-        -- Find a real wall AND a walkable ledge just above its top.
-        -- Never initiate an ascent over an unsupported pit.
-        if not autoFloorAt(root.Position,params,10) then return nil end
-        local delta=destination-root.Position
-        local planar=Vector3.new(delta.X,0,delta.Z)
-        if planar.Magnitude<0.5 then planar=root.CFrame.LookVector end
-        local forward=Vector3.new(planar.X,0,planar.Z).Unit
-        local best,bestScore=nil,math.huge
-        for n=0,11 do
-            local angle=n*math.pi/6
-            local dir=Vector3.new(
-                forward.X*math.cos(angle)-forward.Z*math.sin(angle),0,
-                forward.X*math.sin(angle)+forward.Z*math.cos(angle)
-            )
-            local wall=workspace:Raycast(root.Position+Vector3.new(0,1.5,0),dir*5,params)
-            if wall and math.abs(wall.Normal.Y)<0.3 then
-                local topOrigin=wall.Position-wall.Normal*2+Vector3.new(0,12,0)
-                local top=workspace:Raycast(topOrigin,Vector3.new(0,-13,0),params)
-                if top and top.Normal.Y>=0.6 then
-                    local gain=top.Position.Y-(root.Position.Y-3)
-                    local spot=top.Position-wall.Normal*2.5+Vector3.new(0,3,0)
-                    local score=(spot-destination).Magnitude+gain*2
-                    if gain>=3 and gain<=11 and score<bestScore then
-                        bestScore=score
-                        best={wall=wall,top=top,spot=spot}
-                    end
-                end
-            end
-        end
-        return best
-    end
-    local function autoClimbLedge(ledge,params,char,human,root,token)
-        -- Assisted short wall ascent only when a nearby solid wall and its
-        -- top surface are both verified. No sustained open-air flight.
-        local began=os.clock()
-        local normal=ledge.wall.Normal
-        local spot=ledge.spot
-        local targetY=spot.Y
+        if #waypoints==0 then return false,"No waypoints" end
+        local index=1
+        local isBlocked=false
+        local connection=path.Blocked:Connect(function(waypoint)
+            if waypoint>=index then isBlocked=true end
+        end)
         local function finish(success,reason)
-            autoClearLift()
-            autoNoclipSupport(true)
+            connection:Disconnect()
             return success,reason
         end
-        autoStatus:SetText("Chest bot: Traversing nearby wall ledge")
-        while autoRunning and autoGeneration==token and not self._closed do
-            if Players.LocalPlayer.Character~=char or human.Health<=0 then
-                return finish(false,"Character changed")
+        autoStatus:SetText("Chest bot: Safe walking route ("..#waypoints.." points)")
+        for i,waypoint in ipairs(waypoints) do
+            index=i
+            if not autoRunning or autoGeneration~=token then
+                return finish(false,"Stopped")
             end
-            local current=root.Position
-            if (current-spot).Magnitude<5 then return finish(true) end
-            if os.clock()-began>3.5 then return finish(false,"Wall ascent timeout") end
-            local towardWall=Vector3.new(-normal.X,0,-normal.Z)
-            local hit=workspace:Raycast(current+Vector3.new(0,0.5,0),towardWall*5,params)
-            local closeToWall=hit and math.abs(hit.Normal.Y)<0.4
-            if not closeToWall and current.Y<targetY-3 then
-                return finish(false,"Wall contact lost")
+            local vertical=waypoint.Position.Y-root.Position.Y
+            if vertical>7 or vertical< -10 then
+                return finish(false,"Unsafe height change")
             end
-            autoNoclipSupport(false)
-            if not autoLift or autoLift.Parent~=root then
-                autoClearLift()
-                autoLift=Instance.new("BodyVelocity")
-                autoLift.Name="HOLLOWED_ChestBotLedgeAssist"
-                autoLift.MaxForce=Vector3.new(0,math.max(10000,root.AssemblyMass*workspace.Gravity*2.5),0)
-                autoLift.P=9000
-                autoLift.Parent=root
-            end
-            autoLift.Velocity=Vector3.new(0,math.clamp((targetY-current.Y)*2,0,13),0)
-            if current.Y>=targetY-3 then
-                human:MoveTo(spot)
-            else
-                local standOff=ledge.wall.Position+normal*2.6
-                human:MoveTo(Vector3.new(standOff.X,current.Y,standOff.Z))
-            end
-            task.wait(0.1)
+            if waypoint.Action==Enum.PathWaypointAction.Jump then human.Jump=true end
+            local passed,reason=autoWalkTo(waypoint.Position,params,char,human,root,
+                token,started,function() return isBlocked end)
+            if not passed then return finish(false,reason) end
         end
-        return finish(false,"Stopped")
+        return finish(true)
     end
     local function autoNavigate(target,token)
-        local player=Players.LocalPlayer
-        local char=player.Character
+        local char=Players.LocalPlayer.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not (human and root and human.Health>0) then return false,"No living character" end
-        autoClearLift()
-        autoNoclipSupport(true)
+        if not (human and root and human.Health>0) then
+            return false,"No living character"
+        end
         local started=os.clock()
-        local climbs=0
-        local lastReason="No walkable route"
-        while autoRunning and autoGeneration==token and not self._closed do
+        local reason="No walkable route"
+        for attempt=1,3 do
+            if not autoRunning or autoGeneration~=token or self._closed then
+                return false,"Stopped"
+            end
+            if autoMovementConflict() then return false,"Movement toggle active" end
+            if Players.LocalPlayer.Character~=char or human.Health<=0 then
+                return false,"Character changed"
+            end
             local destination=autoTargetPosition(target)
             if not destination then return false,"Chest streamed out" end
-            if player.Character~=char or human.Health<=0 then return false,"Character changed" end
-            local offset=destination-root.Position
-            if offset.Magnitude<=9 then
-                autoClearLift()
-                return true
-            end
+            if (destination-root.Position).Magnitude<=9 then return true end
             local params=autoRayParams(char)
-            local goal=autoRouteGoal(destination,params)
-            local routed,reason=autoWalkPath(goal,params,char,human,root,token,started)
-            if routed then
-                if (destination-root.Position).Magnitude<=15 then return true end
-                reason="Route ended outside interaction range"
+            local floor=autoFloorAt(destination+Vector3.new(0,8,0),params,27)
+            if not floor then return false,"No ground beneath chest" end
+            local goal=floor.Position+Vector3.new(0,3,0)
+            autoStatus:SetText("Chest bot: Planning walk route ("..attempt.."/3)")
+            local reached,why=autoWalkPath(goal,params,char,human,root,token,started)
+            if reached then
+                local targetPos=autoTargetPosition(target)
+                if targetPos and (targetPos-root.Position).Magnitude<=15 then
+                    return true
+                end
+                why="Route ended outside interaction range"
             end
-            lastReason=reason or lastReason
-            if not autoRunning or autoGeneration~=token then break end
-            if os.clock()-started>100 then break end
-            if climbs>=5 or destination.Y-root.Position.Y<3 then break end
-            local ledge=autoFindLedge(root,destination,params)
-            if not ledge then break end
-            local ascended,climbReason=autoClimbLedge(ledge,params,char,human,root,token)
-            if not ascended then lastReason=climbReason or lastReason;break end
-            climbs+=1
+            reason=why or reason
+            if reason=="Position correction detected" or reason=="Unsafe gap ahead"
+                or reason=="Unsafe height change" or reason=="No walkable route"
+                or reason=="Movement toggle active"
+                or reason=="Game controls character movement" then
+                break
+            end
+            if os.clock()-started>65 then break end
+            human:MoveTo(root.Position)
+            task.wait(0.3)
         end
-        autoClearLift()
-        autoNoclipSupport(true)
-        return false,lastReason
+        return false,reason
     end
     local function autoInteract(chest)
         local char=Players.LocalPlayer.Character
@@ -11493,24 +11421,35 @@ function Window.new(manager, placeId)
         if not clicked then return false,"No usable chest opener (detector unavailable)" end
         return false,ok and "Opened interaction, but server confirmed no items" or "Claim request failed"
     end
+
     local function autoLoop(token)
         while autoRunning and autoGeneration==token and not self._closed do
             local char=Players.LocalPlayer.Character
             local root=char and char:FindFirstChild("HumanoidRootPart")
             local human=char and char:FindFirstChildOfClass("Humanoid")
-            if not (root and human and human.Health>0) then
+            local conflict=autoMovementConflict()
+            if conflict then
+                autoStatus:SetText("Chest bot: Paused - disable "..conflict)
+                task.wait(1)
+            elseif not (root and human and human.Health>0) then
                 autoStatus:SetText("Chest bot: Waiting for character")
                 task.wait(1)
             else
-                autoApplySpeed(human)
                 local chest,dist=autoChestCandidates(root)
                 if not chest then
-                    autoStatus:SetText("Chest bot: No available replicated chests")
-                    task.wait(3)
+                    autoStatus:SetText("Chest bot: No nearby chests")
+                    task.wait(2)
                 else
-                    autoStatus:SetText("Chest bot: Going to nearest ("..math.floor(dist).." studs)")
+                    autoStatus:SetText("Chest bot: Walking to chest ("..math.floor(dist).." studs)")
                     local reached,reason=autoNavigate(chest,token)
                     if not autoRunning or autoGeneration~=token then break end
+                    if reason=="Position correction detected" then
+                        local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
+                        if toggle and toggle.Value then toggle:SetValue(false)
+                        else autoStop() end
+                        autoStatus:SetText("Chest bot: STOPPED - position correction")
+                        break
+                    end
                     if reached then
                         autoStatus:SetText("Chest bot: Collecting...")
                         local collected,msg=autoInteract(chest)
@@ -11525,61 +11464,38 @@ function Window.new(manager, placeId)
                             autoStatus:SetText("Chest bot: "..msg)
                         end
                     else
-                        autoFailed+=1
-                        autoIgnored[chest]=os.clock()+40
+                        if reason~="Movement toggle active" then
+                            autoFailed+=1
+                            autoIgnored[chest]=os.clock()+60
+                        end
                         autoStatus:SetText("Chest bot: "..tostring(reason))
                     end
                     autoStats:SetText("Collected: "..autoCollected.." | Failed: "..autoFailed)
                     task.wait(0.6)
                 end
-                -- Expire temporary failures so streamed-in or blocked
-                -- chests can be revisited; confirmed collections stay ignored.
-                for target,untilTime in pairs(autoIgnored) do
-                    if type(untilTime)=="number" and os.clock()>=untilTime then
-                        autoIgnored[target]=nil
-                    end
-                end
             end
         end
     end
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
-        Text="Auto Collect Nearest Chest",
+        Text="Auto Collect Nearest Chest (Ground Only)",
         Default=false,
-        Tooltip="Checks the ground and finds walkable routes; only assists short wall ledges. Skips unsafe gaps. Noclip and No Fall are enabled automatically.",
+        Tooltip="Normal walking and jumps, terrain pathfinding, automatic replans. Skips unsafe gaps; never enables Noclip, No Fall, Fly, or artificial speed.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
-            -- No Fall Damage uses the existing movement toggle, so the bot
-            -- does not install a second hook or alter the feature's logic.
-            local noFallToggle=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
-            if noFallToggle and not noFallToggle.Value then
-                local ok=pcall(function() noFallToggle:SetValue(true) end)
-                if ok then autoOwnsNoFall=true end
-            end
-            if not manager:GetFeatureState("InfiniteYieldNoclip") then
-                local ok=manager:SetFeatureState("InfiniteYieldNoclip",true)
-                if ok then
-                    autoOwnsNoclip=true
-                    local t=library.Toggles and library.Toggles.HOLLOWED_InfiniteYieldNoclip
-                    if t then pcall(function() t:SetValue(true) end) end
-                else
-                    autoStatus:SetText("Chest bot: Could not enable Noclip")
-                end
-            end
             autoGeneration+=1
-            local token=autoGeneration
-            autoStatus:SetText("Chest bot: Scanning...")
-            task.spawn(autoLoop,token)
+            autoStatus:SetText("Chest bot: Scanning safe walking routes...")
+            task.spawn(autoLoop,autoGeneration)
         end,
     })
     automationBox:AddButton({
         Text="Stop Chest Bot",
         Func=function()
             autoStop()
-            local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
-            if t then pcall(function() t:SetValue(false) end) end
+            local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
+            if toggle then pcall(function() toggle:SetValue(false) end) end
         end,
     })
     self._autoChestCleanup=autoStop
