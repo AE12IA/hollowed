@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-edge-follow-142
--- ReleaseNumber: 142
+-- Revision: chest-jump-and-landing-143
+-- ReleaseNumber: 143
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 142)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-142")
+    self._gui:SetAttribute("HOLLOWED_Release", 143)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-143")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-142")
+    configurationBox:AddLabel("color-v1 / JOIN-143")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11202,9 +11202,41 @@ function Window.new(manager, placeId)
         return chosen,distance,skippedForCooldown,inRange
     end
 
+
+    local autoMotion={speeds=setmetatable({},{__mode="k"}),failedJumps={},
+        maxAir=2.5,airTimedOut=false}
+    function autoMotion.speed(human)
+        if not autoRunning or not human or not human.Parent then return end
+        local rec=autoMotion.speeds[human]
+        if not rec then
+            local base=human.WalkSpeed
+            if type(base)~="number" or base<10 or base>36 then return end
+            rec={base=base,applied=base,since=os.clock()}
+            autoMotion.speeds[human]=rec
+        end
+        if math.abs(human.WalkSpeed-rec.applied)>0.65 then return end
+        local target=math.min(rec.base*1.18,rec.base+3.5)
+        local alpha=math.clamp((os.clock()-rec.since)/0.75,0,1)
+        local desired=rec.base+(target-rec.base)*alpha
+        if math.abs(human.WalkSpeed-desired)>0.07 then
+            human.WalkSpeed=desired
+            rec.applied=desired
+        end
+    end
+    function autoMotion.restoreSpeed()
+        for human,rec in pairs(autoMotion.speeds) do
+            if human.Parent and math.abs(human.WalkSpeed-rec.applied)<0.7 then
+                pcall(function() human.WalkSpeed=rec.base end)
+            end
+            autoMotion.speeds[human]=nil
+        end
+    end
     local function autoStop()
         autoRunning=false
         autoGeneration+=1
+        autoMotion.restoreSpeed()
+        table.clear(autoMotion.failedJumps)
+        autoMotion.airTimedOut=false
         local char=Players.LocalPlayer.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
@@ -11876,12 +11908,14 @@ function Window.new(manager, placeId)
             local human=char and char:FindFirstChildOfClass("Humanoid")
             local conflict=autoMovementConflict()
             if conflict then
+                autoMotion.restoreSpeed()
                 autoStatus:SetText("Chest bot: Paused - disable "..conflict)
                 task.wait(1)
             elseif not (root and human and human.Health>0) then
                 autoStatus:SetText("Chest bot: Waiting for character")
                 task.wait(1)
             else
+                autoMotion.speed(human)
                 local chest,dist,skipped,nearby=autoChestCandidates(root)
                 if not chest then
                     if nearby>0 and skipped>0 then
