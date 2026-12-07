@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-ingredient-waypoints-160
--- ReleaseNumber: 160
+-- Revision: hydroxide-spawn-location-esp-161
+-- ReleaseNumber: 161
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 160)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-160")
+    self._gui:SetAttribute("HOLLOWED_Release", 161)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-161")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-160")
+    configurationBox:AddLabel("color-v1 / JOIN-161")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12061,6 +12061,207 @@ function Window.new(manager, placeId)
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only currently replicated Vanta Black")
     addToggle(ingredientBox, "FireRootESP", "Fire Root ESP", "Only currently replicated Fire Root")
     addToggle(ingredientBox, "BirdPlantESP", "Bird Plant ESP", "Only currently replicated Bird Plants")
+
+    -- Long-range ingredient / item-spawn location overlay.
+    -- The exported TrinketLoad client script obtains potential spawn positions
+    -- from RequestSharedTable and uses RenderRequest for the actual item type.
+    -- Do not misrepresent potential item positions as confirmed plant spawns.
+    do
+        (function()
+            local enabled=false
+            local generation=0
+            local radius=3000
+            local cap=140
+            local shared=nil
+            local status=ingredientBox:AddLabel("Spawn locations: Off")
+            local anchors={}
+            local observed={}
+            local elapsed=0
+            local lastCenter=nil
+            local function spotKey(v)
+                return string.format("%.1f/%.1f/%.1f",v.X,v.Y,v.Z)
+            end
+            local function removeMarker(key)
+                local m=anchors[key]
+                if not m then return end
+                anchors[key]=nil
+                if m.gui then m.gui:Destroy() end
+                if m.anchor then m.anchor:Destroy() end
+            end
+            local function clearMarkers()
+                for key in pairs(anchors) do removeMarker(key) end
+            end
+            local function makeMarker(key,position)
+                local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                if not pg then return nil end
+                local anchor=Instance.new("Part")
+                anchor.Name="HOLLOWED_PotentialSpawnAnchor"
+                anchor.Size=Vector3.new(0.2,0.2,0.2)
+                anchor.Position=position
+                anchor.Anchored=true
+                anchor.CanCollide=false
+                anchor.CanTouch=false
+                anchor.CanQuery=false
+                anchor.Transparency=1
+                anchor.Parent=workspace
+                local gui=Instance.new("BillboardGui")
+                gui.Name="HOLLOWED_IngredientSpawnLocationESP"
+                gui.Adornee=anchor
+                gui.Size=UDim2.fromOffset(195,40)
+                gui.StudsOffsetWorldSpace=Vector3.new(0,2.1,0)
+                gui.AlwaysOnTop=true
+                gui.MaxDistance=6000
+                gui.LightInfluence=0
+                local lbl=Instance.new("TextLabel")
+                lbl.BackgroundTransparency=1
+                lbl.Size=UDim2.fromScale(1,1)
+                lbl.Font=Enum.Font.GothamBold
+                lbl.TextSize=12
+                lbl.TextWrapped=true
+                lbl.TextStrokeTransparency=0.25
+                lbl.Parent=gui
+                gui.Parent=pg
+                local marker={anchor=anchor,gui=gui,label=lbl}
+                anchors[key]=marker
+                return marker
+            end
+            local function collectObserved()
+                local interactions=workspace:FindFirstChild("Interactions")
+                if not interactions then return end
+                local plants=game:GetService("ReplicatedStorage"):FindFirstChild("Models")
+                plants=plants and plants:FindFirstChild("Plants")
+                if not plants then return end
+                for _,folderName in ipairs({"Mouse","Button"}) do
+                    local folder=interactions:FindFirstChild(folderName)
+                    if folder then
+                        for _,spot in ipairs(folder:GetChildren()) do
+                            if spot:IsA("BasePart") and spot.Name=="TrinketSpot" then
+                                local val=spot:FindFirstChild("MainObj")
+                                local obj=val and val:IsA("ObjectValue") and val.Value
+                                if obj and plants:FindFirstChild(obj.Name) then
+                                    observed[spotKey(spot.Position)]={position=spot.Position,name=obj.Name}
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            local function refresh()
+                if not enabled then return end
+                local root=Players.LocalPlayer.Character
+                root=root and root:FindFirstChild("HumanoidRootPart")
+                if not root then clearMarkers();return end
+                local center=root.Position
+                collectObserved()
+                local candidates={}
+                local unique={}
+                local function add(position,plantName)
+                    if typeof(position)~="Vector3" then return end
+                    local distance=(position-center).Magnitude
+                    if distance>radius then return end
+                    local key=spotKey(position)
+                    local old=unique[key]
+                    if old then
+                        if plantName then old.plant=plantName end
+                        return
+                    end
+                    local entry={key=key,position=position,distance=distance,plant=plantName}
+                    unique[key]=entry
+                    candidates[#candidates+1]=entry
+                end
+                if type(shared)=="table" then
+                    local cx=math.floor(center.X/100)
+                    local cz=math.floor(center.Z/100)
+                    local cells=math.ceil(radius/100)+1
+                    for x=cx-cells,cx+cells do
+                        for z=cz-cells,cz+cells do
+                            local batch=shared[x.."/"..z]
+                            if type(batch)=="table" then
+                                for _,position in pairs(batch) do add(position,nil) end
+                            end
+                        end
+                    end
+                end
+                for _,record in pairs(observed) do
+                    add(record.position,record.name)
+                end
+                table.sort(candidates,function(a,b) return a.distance<b.distance end)
+                local visible={}
+                local count=math.min(cap,#candidates)
+                for i=1,count do
+                    local entry=candidates[i]
+                    visible[entry.key]=true
+                    local m=anchors[entry.key] or makeMarker(entry.key,entry.position)
+                    if m then
+                        m.label.Text=entry.plant
+                            and ("Observed plant spot: "..entry.plant.." ["..math.floor(entry.distance).." studs]")
+                            or ("Potential item spawn ["..math.floor(entry.distance).." studs]")
+                        m.label.TextColor3=entry.plant
+                            and Color3.fromRGB(90,255,170)
+                            or Color3.fromRGB(255,215,95)
+                    end
+                end
+                for key in pairs(anchors) do
+                    if not visible[key] then removeMarker(key) end
+                end
+                status:SetText(string.format("Spawn locations: %d visible / %d in range (possible item + observed plants)",count,#candidates))
+            end
+            ingredientBox:AddToggle("HOLLOWED_IngredientSpawnLocationESP",{
+                Text="Ingredient / Item Spawn Locations",
+                Default=false,
+                Tooltip="Yellow: possible item spawns, including trinkets. Green: ingredient spot actually observed this session. Not a guarantee that a plant will spawn.",
+                Callback=function(value)
+                    enabled=value==true
+                    generation+=1
+                    local myGeneration=generation
+                    if not enabled then
+                        clearMarkers()
+                        status:SetText("Spawn locations: Off")
+                        return
+                    end
+                    status:SetText("Spawn locations: requesting known item coordinates...")
+                    task.spawn(function()
+                        if shared==nil then
+                            local ok,result=pcall(function()
+                                local folder=workspace:WaitForChild("ItemSpawns",6)
+                                local trinket=folder and folder:WaitForChild("Trinket",6)
+                                local call=trinket and trinket:WaitForChild("Call",6)
+                                return call and call:InvokeServer("RequestSharedTable")
+                            end)
+                            if ok and type(result)=="table" then shared=result end
+                        end
+                        if enabled and myGeneration==generation then
+                            if type(shared)~="table" then
+                                status:SetText("Spawn locations: coordinate table unavailable; observed plants only")
+                            end
+                            refresh()
+                        end
+                    end)
+                end,
+            })
+            ingredientBox:AddSlider("HOLLOWED_IngredientSpawnRange",{
+                Text="Spawn ESP Range (studs)",
+                Default=3000,Min=500,Max=6000,Rounding=0,
+                Callback=function(value)
+                    radius=math.clamp(tonumber(value) or 3000,500,6000)
+                    if enabled then refresh() end
+                end,
+            })
+            self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+                if self._closed or not enabled then return end
+                elapsed+=dt
+                if elapsed<2.5 then return end
+                elapsed=0
+                refresh()
+            end))
+            self._ingredientSpawnCleanup=function()
+                enabled=false
+                generation+=1
+                clearMarkers()
+            end
+        end)()
+    end
+
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
