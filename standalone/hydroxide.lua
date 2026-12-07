@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: scoped-spectate-progression-registers-135
--- ReleaseNumber: 135
+-- Revision: fly-platformstand-compat-136
+-- ReleaseNumber: 136
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 135)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-135")
+    self._gui:SetAttribute("HOLLOWED_Release", 136)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-136")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-135")
+    configurationBox:AddLabel("color-v1 / JOIN-136")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11637,8 +11637,11 @@ function Window.new(manager, placeId)
         end
         if flyHumanoid and flyHumanoid.Parent and flyOriginal then
             pcall(function()
-                flyHumanoid.PlatformStand=flyOriginal.platformStand
-                flyHumanoid.AutoRotate=flyOriginal.autoRotate
+                -- Never undo the game's current ragdoll / knockback state.
+                if not flyHumanoid.PlatformStand
+                    and flyHumanoid:GetState()~=Enum.HumanoidStateType.Physics then
+                    flyHumanoid.AutoRotate=flyOriginal.autoRotate
+                end
             end)
         end
         flyCharacter=nil
@@ -11721,11 +11724,17 @@ function Window.new(manager, placeId)
         if not (human and root and human.Health>0 and not root.Anchored) then
             return false
         end
+        local ragdoll=character:FindFirstChild("Ragdoll")
+        if human.PlatformStand
+            or human:GetState()==Enum.HumanoidStateType.Physics
+            or (ragdoll and ragdoll:IsA("BoolValue") and ragdoll.Value) then
+            return false
+        end
         flyStopMotion()
         flyCharacter=character
         flyHumanoid=human
         flyRoot=root
-        flyOriginal={platformStand=human.PlatformStand,autoRotate=human.AutoRotate}
+        flyOriginal={autoRotate=human.AutoRotate}
         local ok,reason=pcall(function()
             local attach=Instance.new("Attachment")
             attach.Name="HOLLOWED_FlyAttachment"
@@ -11749,7 +11758,8 @@ function Window.new(manager, placeId)
             orientation.Responsiveness=12
             orientation.Parent=root
             flyOrientation=orientation
-            human.PlatformStand=true
+            -- Keep the game's humanoid state machine in control: PlatformStand
+            -- can overlap with its PlatformStanding/Physics recovery handlers.
             human.AutoRotate=false
         end)
         if not ok then
@@ -11771,7 +11781,21 @@ function Window.new(manager, placeId)
             flyStopMotion()
             return
         end
-        if not human.PlatformStand then human.PlatformStand=true end
+        -- Suspend constraints while the game owns Physics / ragdoll / anchored
+        -- movement instead of fighting its recovery positioning.
+        local ragdoll=character:FindFirstChild("Ragdoll")
+        local stun=character:FindFirstChild("Stun")
+        local blocked=root.Anchored or human.PlatformStand
+            or human:GetState()==Enum.HumanoidStateType.Physics
+            or (ragdoll and ragdoll:IsA("BoolValue") and ragdoll.Value)
+            or (stun and stun:IsA("BoolValue") and stun.Value)
+        if blocked then
+            flyVelocity.Enabled=false
+            if flyOrientation then flyOrientation.Enabled=false end
+            return
+        end
+        flyVelocity.Enabled=true
+        if flyOrientation then flyOrientation.Enabled=true end
         local camera=workspace.CurrentCamera
         local look=camera and camera.CFrame.LookVector or root.CFrame.LookVector
         local planarLook=Vector3.new(look.X,0,look.Z)
