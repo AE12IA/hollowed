@@ -11555,6 +11555,172 @@ function Window.new(manager, placeId)
         return result,reason
     end
 
+
+    function autoMotion.hoverLanding(origin,target,params)
+        local home=autoFloorAt(origin,params,8)
+        if not home then return nil end
+        local planar=Vector3.new(target.X-origin.X,0,target.Z-origin.Z)
+        if planar.Magnitude<5 then return nil end
+        local forward=planar.Unit
+        local right=Vector3.new(-forward.Z,0,forward.X)
+        local best,bestScore=nil,math.huge
+        -- Fallback sampling only (not per-frame): 5 distances by 5 offsets.
+        for _,distance in ipairs({7,10,14,18,22}) do
+            for _,side in ipairs({0,-2.5,2.5,-5,5}) do
+                local point=origin+forward*distance+right*side
+                local function floorAt(p)
+                    local hit=workspace:Raycast(p+Vector3.new(0,12,0),
+                        Vector3.new(0,-29,0),params)
+                    return hit and hit.Normal.Y>=0.68 and hit or nil
+                end
+                local hit=floorAt(point)
+                if hit then
+                    local height=hit.Position.Y-origin.Y
+                    if height>=-8 and height<=9 then
+                        local l=floorAt(point+right*1.35)
+                        local r=floorAt(point-right*1.35)
+                        if l and r
+                            and math.abs(l.Position.Y-hit.Position.Y)<=1.25
+                            and math.abs(r.Position.Y-hit.Position.Y)<=1.25 then
+                            local ceiling=workspace:Raycast(
+                                hit.Position+Vector3.new(0,0.3,0),
+                                Vector3.new(0,4.7,0),params)
+                            local upper=workspace:Raycast(
+                                origin+Vector3.new(0,9.5,0),
+                                Vector3.new(point.X-origin.X,0,point.Z-origin.Z),params)
+                            if not ceiling and not upper then
+                                local landing=hit.Position+Vector3.new(0,3,0)
+                                local rank=(landing-target).Magnitude
+                                    +distance*0.2+math.abs(side)*0.45
+                                    +math.abs(height)*0.3
+                                if rank<bestScore then best,bestScore=landing,rank end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Real, client-side local velocity assist. It is not the game's Skywalker
+    -- ability and it does not grant server permission for flight.
+    -- The constraint is destroyed within 2.5 seconds, even if the bot stops.
+    function autoMotion.hover(target,params,char,human,root,token)
+        if not autoMotion.allowHover then return false,"Short hover disabled" end
+        if not autoRunning or autoGeneration~=token then return false,"Stopped" end
+        if root.Anchored or human.PlatformStand then
+            return false,"Game controls character movement"
+        end
+        if human.FloorMaterial==Enum.Material.Air
+            or not autoFloorAt(root.Position,params,8) then
+            return false,"Short hover needs solid takeoff ground"
+        end
+        if os.clock()-autoMotion.lastHover<5 then
+            return false,"Short hover cooldown"
+        end
+        local start=root.Position
+        local destination=autoMotion.hoverLanding(start,target,params)
+        if not destination then return false,"No verified short-hover landing" end
+        local attachment=Instance.new("Attachment")
+        attachment.Name="HOLLOWED_ChestHoverAttachment"
+        attachment.Parent=root
+        local velocity=Instance.new("LinearVelocity")
+        velocity.Name="HOLLOWED_ChestShortHover"
+        velocity.Attachment0=attachment
+        velocity.RelativeTo=Enum.ActuatorRelativeTo.World
+        velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+        velocity.ForceLimitsEnabled=true
+        velocity.MaxForce=math.max(3400,root.AssemblyMass*260)
+        velocity.VectorVelocity=Vector3.zero
+        velocity.Parent=root
+        local active=true
+        local function cleanup()
+            if not active then return end
+            active=false
+            if velocity.Parent then velocity:Destroy() end
+            if attachment.Parent then attachment:Destroy() end
+            if autoMotion.hoverCleanup==cleanup then
+                autoMotion.hoverCleanup=nil
+            end
+        end
+        autoMotion.hoverCleanup=cleanup
+        autoMotion.lastHover=os.clock()
+        task.delay(2.5,cleanup)
+        autoStatus:SetText("Chest bot: Short hover toward verified ground (2.5s)")
+        local began=os.clock()
+        local lastPosition=start
+        local lastTime=began
+        local groundedSince=nil
+        local lastLandingScan=began
+        local success=false
+        local reason="Aerial hover limit (2.5s)"
+        while active and autoRunning and token==autoGeneration
+            and char==Players.LocalPlayer.Character and human.Health>0 do
+            local now=os.clock()
+            if now-began>=2.4 then
+                autoMotion.airTimedOut=true
+                break
+            end
+            local current=root.Position
+            local dt=now-lastTime
+            if dt>0 and dt<0.7 and (current-lastPosition).Magnitude
+                >math.max(30,root.AssemblyLinearVelocity.Magnitude*dt*2.7+14) then
+                reason="Position correction during short hover"
+                break
+            end
+            lastPosition,lastTime=current,now
+            if root.Anchored or human.PlatformStand
+                or human:GetState()==Enum.HumanoidStateType.Physics then
+                reason="Character movement interrupted"
+                break
+            end
+            local delta=destination-current
+            local planar=Vector3.new(delta.X,0,delta.Z)
+            if human.FloorMaterial~=Enum.Material.Air and now-began>0.23 then
+                velocity.VectorVelocity=Vector3.zero
+                groundedSince=groundedSince or now
+                if now-groundedSince>=0.17 then
+                    if (current-destination).Magnitude<=6
+                        and autoFloorAt(current,params,7) then
+                        success=true
+                        reason="Short hover landed on safe ground"
+                    else
+                        reason="Touched unintended ground; replanning"
+                    end
+                    break
+                end
+            else
+                groundedSince=nil
+                if now-lastLandingScan>=0.65 then
+                    lastLandingScan=now
+                    local alternative=autoMotion.hoverLanding(current,target,params)
+                    if alternative and (alternative-target).Magnitude
+                        <(destination-target).Magnitude-3 then
+                        destination=alternative
+                    end
+                end
+                local vx=planar.Magnitude>1 and planar.Unit*math.min(14,planar.Magnitude*2.6)
+                    or Vector3.zero
+                local targetHeight=math.max(start.Y+1.25,destination.Y+1)
+                local vy
+                if planar.Magnitude<3.2 then
+                    vy=-6
+                else
+                    vy=math.clamp((targetHeight-current.Y)*1.6,-4,7)
+                end
+                velocity.VectorVelocity=vx+Vector3.new(0,vy,0)
+            end
+            task.wait(0.10)
+        end
+        autoStopAt(root,human)
+        cleanup()
+        if not success and reason=="Aerial hover limit (2.5s)" then
+            autoMotion.airTimedOut=true
+        end
+        return success,reason
+    end
+
     local function autoWalkTo(point,params,char,human,root,token,started,blocked,jumpWaypoint)
         local began=os.clock()
         local previous=root.Position
