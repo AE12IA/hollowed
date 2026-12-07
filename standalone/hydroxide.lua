@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-multi-chest-point-150
--- ReleaseNumber: 150
+-- Revision: hydroxide-config-tab-order-151
+-- ReleaseNumber: 151
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,13 +10975,13 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 150)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-150")
+    self._gui:SetAttribute("HOLLOWED_Release", 151)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-151")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
-    local configTab = main:AddTab("Config", "save")
     local automationTab = main:AddTab("Automation", "bot")
+    local configTab = main:AddTab("Config", "save")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local enemyBox = visualTab:AddLeftGroupbox("Enemy ESP")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-150")
+    configurationBox:AddLabel("color-v1 / JOIN-151")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
