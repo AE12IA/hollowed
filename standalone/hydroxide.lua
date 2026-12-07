@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-radius-153
--- ReleaseNumber: 153
+-- Revision: hydroxide-chest-interaction-154
+-- ReleaseNumber: 154
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 153)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-153")
+    self._gui:SetAttribute("HOLLOWED_Release", 154)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-154")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-153")
+    configurationBox:AddLabel("color-v1 / JOIN-154")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11660,7 +11660,11 @@ function Window.new(manager, placeId)
                 local panel=main and main:FindFirstChild("ChestPanel",true)
                 return panel and panel.Visible==true
             end
-            local function openNearbyChest(info)
+            -- Based on the exported chest modules: a chest's server-side
+            -- SetupInteraction creates a RemoteFunction named Trigger on the
+            -- chest model. Use the ordinary E interaction first; if that does
+            -- not open ChestView, retry the same server interaction endpoint.
+            local function openNearbyChest(info,chest)
                 if info and info.Parent then
                     for _,obj in ipairs(info.Parent:GetDescendants()) do
                         if obj:IsA("ProximityPrompt") and type(fireproximityprompt)=="function" then
@@ -11670,18 +11674,34 @@ function Window.new(manager, placeId)
                         end
                     end
                 end
+                local keySent=false
                 if type(keypress)=="function" and type(keyrelease)=="function" then
                     local down=pcall(keypress,0x45)
                     task.wait(0.13)
                     pcall(keyrelease,0x45)
-                    if down then return end
+                    keySent=down
                 end
-                pcall(function()
-                    local vim=game:GetService("VirtualInputManager")
-                    vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
-                    task.wait(0.13)
-                    vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
-                end)
+                if not keySent then
+                    keySent=pcall(function()
+                        local vim=game:GetService("VirtualInputManager")
+                        vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                        task.wait(0.13)
+                        vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
+                    end)
+                end
+                if chest and chest:IsDescendantOf(workspace) then
+                    -- The export shows Trigger as a child of each chest model;
+                    -- some executor-simulated keys do not reach the custom E UI.
+                    local trigger=chest:FindFirstChild("Trigger")
+                    if trigger and trigger:IsA("RemoteFunction") then
+                        task.spawn(function()
+                            task.wait(0.25)
+                            if not chestPanelVisible() and chest:IsDescendantOf(workspace) then
+                                pcall(function() trigger:InvokeServer() end)
+                            end
+                        end)
+                    end
+                end
             end
             local function lootChestPoint(index,point,token)
                 local done={}
@@ -11768,7 +11788,7 @@ function Window.new(manager, placeId)
                             if not chestPanelVisible() and now-nextOpen>=1.0 then
                                 nextOpen=now
                                 uiStatus:SetText("Path bot: Chest "..index.." - pressing E ("..(completed+1)..")")
-                                openNearbyChest(target.info)
+                                openNearbyChest(target.info,chest)
                             end
                             if now-started>20 then
                                 uiStatus:SetText("Path bot: Chest "..index.." - waiting for confirmed loot")
