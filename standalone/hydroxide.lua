@@ -11405,42 +11405,46 @@ function Window.new(manager, placeId)
 
     local function autoWalkTo(point,params,char,human,root,token,started,blocked,jumpWaypoint)
         local began=os.clock()
-        local previousPos=root.Position
+        local previous=root.Position
         local previousAt=began
-        local progressPos=previousPos
+        local progressPos=previous
         local progressAt=began
-        local jumpGrace=jumpWaypoint and began+1.10 or -1e9
-        local lastJump=-1e9
         local unsupportedAt=nil
+        if jumpWaypoint and (point-root.Position).Magnitude>=4 then
+            local ok,reason=autoMotion.jump(point,params,char,human,root,token,"waypoint")
+            if not ok then return false,reason end
+        end
+        local lastMove=-1e9
         while autoRunning and token==autoGeneration and not self._closed do
-            if Players.LocalPlayer.Character~=char or human.Health<=0 then
+            if autoMotion.airTimedOut then return false,"Aerial steering limit (2.5s)" end
+            if char~=Players.LocalPlayer.Character or human.Health<=0 then
                 return false,"Character changed"
             end
             if autoMovementConflict() then return false,"Movement toggle active" end
+            autoMotion.speed(human)
             local now=os.clock()
             local current=root.Position
             local dt=now-previousAt
             if dt>0 and dt<0.7 then
-                local actual=(current-previousPos).Magnitude
-                local allowed=math.max(25,
+                local actual=(current-previous).Magnitude
+                local limit=math.max(25,
                     math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
-                if actual>allowed then
+                if actual>limit then
                     autoStopAt(root,human)
                     return false,"Position correction detected"
                 end
             end
-            previousPos,previousAt=current,now
-            local state=human:GetState()
+            previous,previousAt=current,now
             if root.Anchored or human.PlatformStand
-                or state==Enum.HumanoidStateType.Physics then
+                or human:GetState()==Enum.HumanoidStateType.Physics then
                 return false,"Game controls character movement"
             end
-            local delta=point-current
-            local planar=Vector3.new(delta.X,0,delta.Z)
-            if planar.Magnitude<=3.5 and math.abs(delta.Y)<=6 then return true end
+            local difference=point-current
+            local planar=Vector3.new(difference.X,0,difference.Z)
+            if planar.Magnitude<=3.5 and math.abs(difference.Y)<=6 then return true end
             if blocked and blocked() then return false,"Route blocked" end
-            if now-started>70 or now-began>13 then
-                return false,"Walking timeout"
+            if now-started>75 or now-began>13 then
+                return false,"Waypoint timed out"
             end
             if (current-progressPos).Magnitude>1.3 then
                 progressPos,progressAt=current,now
@@ -11452,56 +11456,40 @@ function Window.new(manager, placeId)
                 unsupportedAt=nil
             else
                 unsupportedAt=unsupportedAt or now
-                if now>jumpGrace and now-unsupportedAt>0.85 then
+                if now-unsupportedAt>0.75 then
                     autoStopAt(root,human)
-                    return false,"No nearby supporting ground"
+                    return false,"Unsupported movement"
                 end
             end
-            if planar.Magnitude>0.1 then
+            if supported and planar.Magnitude>0.1 then
                 local direction=planar.Unit
-                local probeDist=math.min(3.5,planar.Magnitude)
-                local ahead=current+direction*probeDist
-                local aheadFloor=autoFloorAt(ahead,params,8)
-                -- Before stepping off a ledge, check for a close landing.
-                -- A normal jump is allowed only across a short, supported gap.
-                if not aheadFloor and now>jumpGrace then
-                    local landing=autoFloorAt(current+direction*6,params,7)
-                    local relativeY=landing and landing.Position.Y+3-current.Y or math.huge
-                    if supported and landing and relativeY>=-4 and relativeY<=3.5
-                        and now-lastJump>1.3 and planar.Magnitude>=3 then
-                        human.Jump=true
-                        lastJump=now
-                        jumpGrace=now+1.05
-                        autoStatus:SetText("Chest bot: Short jump to nearby ground")
-                    else
-                        autoStopAt(root,human)
-                        return false,"Gap too wide - rerouting"
+                local ahead=current+direction*math.min(3.2,planar.Magnitude)
+                local kind=nil
+                if not autoFloorAt(ahead,params,8) then
+                    kind="gap"
+                else
+                    local obstacle=workspace:Raycast(
+                        current+Vector3.new(0,0.65,0),
+                        direction*math.min(2.8,planar.Magnitude),params)
+                    if obstacle and math.abs(obstacle.Normal.Y)<0.4 then
+                        kind="wall"
                     end
                 end
-                -- A tall wall isn't traversable. Try another path instead
-                -- of using vertical thrust or a noclip climb.
-                if supported and now>jumpGrace then
-                    local wall=workspace:Raycast(current+Vector3.new(0,0.5,0),
-                        direction*math.min(2.6,planar.Magnitude),params)
-                    if wall and wall.Normal.Y<0.35 then
-                        local topPoint=wall.Position+direction*2+Vector3.new(0,4.5,0)
-                        local top=autoFloorAt(topPoint,params,7)
-                        local gain=top and (top.Position.Y+3-current.Y) or math.huge
-                        if top and gain>=-1 and gain<=4
-                            and now-lastJump>1.3 then
-                            human.Jump=true
-                            lastJump=now
-                            jumpGrace=now+1.05
-                            autoStatus:SetText("Chest bot: Jumping short obstacle")
-                        else
-                            autoStopAt(root,human)
-                            return false,"High wall - seeking alternative route"
-                        end
+                if kind then
+                    local ok,reason=autoMotion.jump(point,params,char,human,root,token,kind)
+                    if not ok then
+                        autoStopAt(root,human)
+                        return false,kind..": "..tostring(reason)
                     end
+                    previous,previousAt=root.Position,os.clock()
+                    progressPos,progressAt=previous,previousAt
                 end
             end
-            human:MoveTo(point)
-            task.wait(0.16)
+            if now-lastMove>=0.45 then
+                human:MoveTo(point)
+                lastMove=now
+            end
+            task.wait(0.14)
         end
         return false,"Stopped"
     end
@@ -11539,7 +11527,7 @@ function Window.new(manager, placeId)
                 return finish(false,"Height change too large")
             end
             local jump=waypoint.Action==Enum.PathWaypointAction.Jump
-            if jump then human.Jump=true end
+            -- A jump waypoint uses monitored takeoff, steering and landing.
             local arrived,reason=autoWalkTo(waypoint.Position,params,char,human,root,
                 token,started,function() return routeBlocked end,jump)
             if not arrived then return finish(false,reason) end
