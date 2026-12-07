@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-bot-speed-noclip-open-125
--- ReleaseNumber: 125
+-- Revision: direct-chest-position-navigation-126
+-- ReleaseNumber: 126
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 125)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-125")
+    self._gui:SetAttribute("HOLLOWED_Release", 126)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-126")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10983,7 +10983,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-125")
+    configurationBox:AddLabel("color-v1 / JOIN-126")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11101,13 +11101,44 @@ function Window.new(manager, placeId)
             autoWalkSpeed=math.clamp(tonumber(value) or 55,16,145)
         end,
     })
+    -- Prefer a real chest part / its matching interaction button over a
+    -- model pivot: many chest models have an offset pivot or spawn marker.
     local function autoPosition(instance)
         if not (instance and instance:IsDescendantOf(workspace)) then return nil end
         local ok,pos=pcall(function()
-            return instance:IsA("Model") and instance:GetPivot().Position
-                or (instance:IsA("BasePart") and instance.Position)
+            if instance:IsA("BasePart") then return instance.Position end
+            if not instance:IsA("Model") then return nil end
+            local best=instance.PrimaryPart
+            if not best then
+                for _,obj in ipairs(instance:GetDescendants()) do
+                    if obj:IsA("BasePart") then
+                        if obj.Name=="Main" or obj.Name=="HumanoidRootPart"
+                            or obj.Name=="Handle" or obj.Name=="Chest" then
+                            best=obj;break
+                        end
+                        best=best or obj
+                    end
+                end
+            end
+            return best and best.Position or instance:GetPivot().Position
         end)
         return ok and typeof(pos)=="Vector3" and pos or nil
+    end
+    local function autoTargetPosition(chest)
+        local pos=autoPosition(chest)
+        if not pos then return nil end
+        local interactions=workspace:FindFirstChild("Interactions")
+        local buttons=interactions and interactions:FindFirstChild("Button")
+        if buttons then
+            for _,info in ipairs(buttons:GetDescendants()) do
+                if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value==chest then
+                    local part=info.Parent
+                    while part and not part:IsA("BasePart") do part=part.Parent end
+                    if part then return part.Position end
+                end
+            end
+        end
+        return pos
     end
     local function autoChestCandidates(root)
         local found,chosen,distance={},nil,autoMaxRange
@@ -11115,7 +11146,7 @@ function Window.new(manager, placeId)
             if not (chest and (chest:IsA("Model") or chest:IsA("BasePart")))
                 or found[chest] or autoIgnored[chest] then return end
             found[chest]=true
-            local position=autoPosition(chest)
+            local position=autoTargetPosition(chest)
             if not position then return end
             local adornee=chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)
             if WorldProgress:IsCollected("Chest",chest,adornee) then return end
@@ -11153,64 +11184,63 @@ function Window.new(manager, placeId)
         autoRestoreMovement()
         autoStatus:SetText("Chest bot: Stopped")
     end
+    -- Direct position steering. Pathfinding previously chose waypoints that
+    -- missed the chest or got stuck at model pivots. Noclip is already active,
+    -- so steer horizontally to the actual interaction position each tick.
     local function autoNavigate(target,token)
         local player=Players.LocalPlayer
         local char=player.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not (human and root and human.Health>0) then return false,"No living character" end
-        local targetPos=autoPosition(target)
-        if not targetPos then return false,"Target disappeared" end
-        autoApplySpeed(human)
-        local pathService=game:GetService("PathfindingService")
-        local waypoints={}
-        local ok,path=pcall(function()
-            local p=pathService:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
-            p:ComputeAsync(root.Position,targetPos)
-            return p
-        end)
-        if ok and path and path.Status==Enum.PathStatus.Success then
-            waypoints=path:GetWaypoints()
-        else
-            waypoints={{Position=targetPos}}
-        end
-        local overall=os.clock()
-        for _,waypoint in ipairs(waypoints) do
-            if not autoRunning or autoGeneration~=token then return false,"Stopped" end
-            local pos=autoPosition(target)
-            if not pos or player.Character~=char then return false,"Character or chest changed" end
-            if (root.Position-pos).Magnitude<=9 then return true end
-            if waypoint.Action==Enum.PathWaypointAction.Jump then human.Jump=true end
-            autoApplySpeed(human)
-            human:MoveTo(waypoint.Position)
-            local began=os.clock()
-            local lastPosition=root.Position
-            local lastMoved=os.clock()
-            while autoRunning and autoGeneration==token do
-                autoApplySpeed(human)
-                if human.Health<=0 or player.Character~=char then return false,"Respawned" end
-                local actual=autoPosition(target)
-                if not actual then return false,"Target streamed out" end
-                if (root.Position-actual).Magnitude<=9 then return true end
-                if (root.Position-waypoint.Position).Magnitude<=3.5 then break end
-                if (root.Position-lastPosition).Magnitude>1.5 then
-                    lastPosition=root.Position
-                    lastMoved=os.clock()
-                end
-                if os.clock()-lastMoved>3 or os.clock()-began>10
-                    or os.clock()-overall>65 then
-                    return false,"Path blocked or timed out"
-                end
-                task.wait(0.15)
+        local started=os.clock()
+        local lastMoved=started
+        local previous=root.Position
+        local lastRefresh=0
+        local destination=nil
+        local lastStatus=0
+        while autoRunning and autoGeneration==token and not self._closed do
+            if player.Character~=char or human.Health<=0 then return false,"Character changed" end
+            if os.clock()-lastRefresh>=0.5 or not destination then
+                destination=autoTargetPosition(target)
+                lastRefresh=os.clock()
             end
+            if not destination then return false,"Chest streamed out" end
+            local current=root.Position
+            local offset=destination-current
+            local planar=Vector3.new(offset.X,0,offset.Z)
+            local distance=planar.Magnitude
+            -- A chest can be higher or lower than the character. Avoid
+            -- requiring the Humanoid to walk into a vertical coordinate.
+            if distance<=5 and math.abs(offset.Y)<=14 then
+                human:MoveTo(current)
+                return true
+            end
+            if os.clock()-started>75 then return false,"Navigation timeout" end
+            if (current-previous).Magnitude>1 then
+                lastMoved=os.clock()
+                previous=current
+            elseif os.clock()-lastMoved>5 then
+                return false,"No movement toward chest"
+            end
+            autoApplySpeed(human)
+            if distance>0.1 then
+                local step=math.min(distance,14)
+                local goal=current+planar.Unit*step
+                human:MoveTo(Vector3.new(goal.X,current.Y,goal.Z))
+            end
+            if os.clock()-lastStatus>1 then
+                autoStatus:SetText("Chest bot: Closing in ("..math.floor(distance).." studs)")
+                lastStatus=os.clock()
+            end
+            task.wait(0.13)
         end
-        local pos=autoPosition(target)
-        return pos~=nil and (root.Position-pos).Magnitude<=11,"Not within chest range"
+        return false,"Stopped"
     end
     local function autoInteract(chest)
         local char=Players.LocalPlayer.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
-        local pos=autoPosition(chest)
+        local pos=autoTargetPosition(chest)
         if not (root and pos and (root.Position-pos).Magnitude<=15) then
             return false,"Chest not in interaction range"
         end
@@ -11327,7 +11357,7 @@ function Window.new(manager, placeId)
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
         Text="Auto Collect Nearest Chest",
         Default=false,
-        Tooltip="Uses adjustable local speed and automatic Noclip, opens nearby chest detectors and requests server-confirmed Collect All. No teleport.",
+        Tooltip="Steers directly to the nearest chest's interaction position with adjustable speed and automatic Noclip. No teleport.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
