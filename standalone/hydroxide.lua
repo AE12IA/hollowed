@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: camera-flight-controls-130
--- ReleaseNumber: 130
+-- Revision: skywalker-force-wings-131
+-- ReleaseNumber: 131
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 130)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-130")
+    self._gui:SetAttribute("HOLLOWED_Release", 131)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-131")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-130")
+    configurationBox:AddLabel("color-v1 / JOIN-131")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11593,9 +11593,10 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
-    -- Client-side experimental flight controller. Keeps the Typhoon
-    -- NumberValues as local test state; only the velocity constraint moves
-    -- the character. It does NOT authorize Skywalker flight on the server.
+    -- Client-side experimental Skywalker flight state. Keep the two Typhoon
+    -- NumberValues at 100 and ForceTyphoonWings BoolValue true while flying.
+    -- Motion still uses the existing local velocity controller; these values
+    -- do not grant any server-authorized Skywalker ability.
     local flyEnabled=false
     local flyTracked={}
     local flySpeed=40
@@ -11655,14 +11656,28 @@ function Window.new(manager, placeId)
         end
         flyStatus:SetText("Fly: Off")
     end
-    local function flySet(instance,created)
+    local function flySet(instance,created,targetValue)
         if not flyTracked[instance] then
             flyTracked[instance]={created=created,original=instance.Value}
         end
-        if instance.Value~=100 then instance.Value=100 end
+        if instance.Value~=targetValue then instance.Value=targetValue end
     end
     local function flyApply(character)
         if not flyEnabled or not character or not character.Parent then return end
+        local forceWings=character:FindFirstChild("ForceTyphoonWings")
+        if forceWings and not forceWings:IsA("BoolValue") then
+            flyStatus:SetText("Fly: ForceTyphoonWings is not a BoolValue")
+            return
+        end
+        if not forceWings then
+            forceWings=Instance.new("BoolValue")
+            forceWings.Name="ForceTyphoonWings"
+            forceWings.Value=true
+            flySet(forceWings,true,true)
+            forceWings.Parent=character
+        else
+            flySet(forceWings,false,true)
+        end
         local timer=character:FindFirstChild("TyphoonWingsTime")
         if timer and not timer:IsA("NumberValue") then
             flyStatus:SetText("Fly: TyphoonWingsTime is not a NumberValue")
@@ -11672,10 +11687,10 @@ function Window.new(manager, placeId)
             timer=Instance.new("NumberValue")
             timer.Name="TyphoonWingsTime"
             timer.Value=100
-            flySet(timer,true)
+            flySet(timer,true,100)
             timer.Parent=character
         else
-            flySet(timer,false)
+            flySet(timer,false,100)
         end
         local maxFly=timer:FindFirstChild("MaxFly")
         if maxFly and not maxFly:IsA("NumberValue") then
@@ -11686,12 +11701,12 @@ function Window.new(manager, placeId)
             maxFly=Instance.new("NumberValue")
             maxFly.Name="MaxFly"
             maxFly.Value=100
-            flySet(maxFly,true)
+            flySet(maxFly,true,100)
             maxFly.Parent=timer
         else
-            flySet(maxFly,false)
+            flySet(maxFly,false,100)
         end
-        flyStatus:SetText("Fly: ON | "..math.floor(flySpeed).." speed | Values 100 (local)")
+        flyStatus:SetText("Fly: ON | "..math.floor(flySpeed).." speed | Wings true / 100 / 100 (local)")
     end
     local function flyStartMotion(character)
         if not flyEnabled or not character or not character.Parent then return false end
@@ -11783,7 +11798,7 @@ function Window.new(manager, placeId)
     movementBox:AddToggle("HOLLOWED_TyphoonFly",{
         Text="Fly",
         Default=false,
-        Tooltip="WASD move, Space up, Ctrl down; adds local Typhoon values at 100. Does not grant server-authorized flight.",
+        Tooltip="WASD move, Space up, Ctrl down. Sets ForceTyphoonWings=true, TyphoonWingsTime=100, MaxFly=100 locally. Does not grant server-authorized flight.",
         Callback=function(enabled)
             if self._closed then return end
             if enabled then
