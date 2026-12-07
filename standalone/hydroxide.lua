@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-config-tab-order-151
--- ReleaseNumber: 151
+-- Revision: hydroxide-bot-autonofall-152
+-- ReleaseNumber: 152
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 151)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-151")
+    self._gui:SetAttribute("HOLLOWED_Release", 152)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-152")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-151")
+    configurationBox:AddLabel("color-v1 / JOIN-152")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11501,9 +11501,19 @@ function Window.new(manager, placeId)
                 return false,string.format(
                     "HYDROXIDE tween could not reach point %d; server may have corrected movement",index)
             end
+            local botNoFallPrevious=nil
             local function stop()
                 bot.path_running=false
                 bot.token+=1
+                -- Restore the user's No Fall preference when the bot ends.
+                if botNoFallPrevious~=nil then
+                    local prior=botNoFallPrevious
+                    botNoFallPrevious=nil
+                    local toggle=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
+                    if toggle and type(toggle.SetValue)=="function" then
+                        pcall(function() toggle:SetValue(prior) end)
+                    end
+                end
                 cancelTween()
                 bot.current_index=0
                 local root,human=rootAndHuman()
@@ -11828,6 +11838,14 @@ function Window.new(manager, placeId)
                 local root,human=rootAndHuman()
                 if not (root and human and human.Health>0) then
                     tell("Character not found");return
+                end
+                -- Running any route automatically enables No Fall for the
+                -- whole run, including Test Path; stop restores prior state.
+                local noFallToggle=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
+                botNoFallPrevious=nil
+                if noFallToggle and type(noFallToggle.SetValue)=="function" then
+                    botNoFallPrevious=noFallToggle.Value==true
+                    pcall(function() noFallToggle:SetValue(true) end)
                 end
                 bot.path_running=true
                 bot.token+=1
