@@ -11371,7 +11371,7 @@ function Window.new(manager, placeId)
             if human.FloorMaterial==Enum.Material.Air then
                 airborne=true
                 groundedSince=nil
-                if now-lastScan>=0.3 then
+                if now-lastScan>=0.6 then
                     lastScan=now
                     local alternative=autoMotion.landing(root.Position,target,params)
                     if alternative and (alternative-target).Magnitude
@@ -11740,6 +11740,9 @@ function Window.new(manager, placeId)
             return autoWalkTo(point,params,char,human,root,token,started,nil,false)
         end
         local function validSession()
+            if autoMotion.airTimedOut then
+                return false,"Aerial steering limit (2.5s)"
+            end
             if not autoRunning or autoGeneration~=token or self._closed then
                 return false,"Stopped"
             end
@@ -11882,6 +11885,9 @@ function Window.new(manager, placeId)
         local goalAttempts={}
         local reason="No reachable route"
         for phase=1,4 do
+            if autoMotion.airTimedOut then
+                return false,"Aerial steering limit (2.5s)"
+            end
             if not autoRunning or autoGeneration~=token or self._closed then
                 return false,"Stopped"
             end
@@ -11922,7 +11928,7 @@ function Window.new(manager, placeId)
                     else
                         reason=why or reason
                     end
-                    if reason=="Position correction detected"
+                    if autoMotion.airTimedOut or reason=="Position correction detected"
                         or reason=="Movement toggle active"
                         or reason=="Game controls character movement"
                         or reason=="Character changed" or reason=="Stopped" then
@@ -11938,7 +11944,7 @@ function Window.new(manager, placeId)
             local traced,why=autoTraceEdge(
                 edgeGoal,targetPos,params,char,human,root,token,started,memory)
             reason=why or reason
-            if reason=="Position correction detected"
+            if autoMotion.airTimedOut or reason=="Position correction detected"
                 or reason=="Movement toggle active"
                 or reason=="Game controls character movement"
                 or reason=="Character changed" or reason=="Stopped" then
@@ -12053,12 +12059,14 @@ function Window.new(manager, placeId)
                     autoStatus:SetText("Chest bot: Walking to chest ("..math.floor(dist).." studs)")
                     local reached,reason=autoNavigate(chest,token)
                     if not autoRunning or autoGeneration~=token then break end
-                    if reason=="Position correction detected" then
-                        autoLastRoute:SetText("Last route: "..tostring(reason))
+                    if reason=="Position correction detected" or autoMotion.airTimedOut then
+                        local stopReason=autoMotion.airTimedOut
+                            and "Aerial steering limit (2.5s)" or reason
+                        autoLastRoute:SetText("Last route: "..tostring(stopReason))
                         local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
                         if toggle and toggle.Value then toggle:SetValue(false)
                         else autoStop() end
-                        autoStatus:SetText("Chest bot: STOPPED - position correction")
+                        autoStatus:SetText("Chest bot: STOPPED - "..tostring(stopReason))
                         break
                     end
                     if reached then
@@ -12095,12 +12103,13 @@ function Window.new(manager, placeId)
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
         Text="Auto Collect Chests (Edge Navigation)",
         Default=false,
-        Tooltip="Ground-first pathfinding. Follows detected terrain edges, traces corners, remembers failed segments, uses verified short descents, and replans after changes. No noclip or flight.",
+        Tooltip="18% gentle walking boost, monitored normal jumps (2.5s steering limit), stable landing checks, edge-following and retry memory. No sustained flight.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
+            autoMotion.airTimedOut=false
             autoGeneration+=1
             autoStatus:SetText("Chest bot: Scanning safe walking routes...")
             task.spawn(autoLoop,autoGeneration)
