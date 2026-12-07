@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-loot-point-148
--- ReleaseNumber: 148
+-- Revision: hydroxide-chest-loot-point-149
+-- ReleaseNumber: 149
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 148)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-148")
+    self._gui:SetAttribute("HOLLOWED_Release", 149)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-149")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-148")
+    configurationBox:AddLabel("color-v1 / JOIN-149")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11637,10 +11637,16 @@ function Window.new(manager, placeId)
                 -- The normal chest interaction shows E in the player's UI.
                 -- Send an ordinary keypress as a fallback for interaction types
                 -- without a ProximityPrompt or ClickDetector.
+                if type(keypress)=="function" and type(keyrelease)=="function" then
+                    local down=pcall(keypress,0x45)
+                    task.wait(0.13)
+                    pcall(keyrelease,0x45)
+                    if down then return end
+                end
                 pcall(function()
                     local vim=game:GetService("VirtualInputManager")
                     vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
-                    task.wait(0.10)
+                    task.wait(0.13)
                     vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
                 end)
             end
@@ -11652,6 +11658,22 @@ function Window.new(manager, placeId)
                 local lastOpen=0
                 while bot.path_running and bot.token==token and not self._closed do
                     local chest,info=nearbyChestTarget()
+                    -- The [E] prompt can exist without any replicated ChestInfo.
+                    -- Open first, then resolve the chest after ChestView appears.
+                    if not chest and not chestPanelVisible() then
+                        local now=os.clock()
+                        if now-lastOpen>=1.0 then
+                            lastOpen=now
+                            uiStatus:SetText("Path bot: Chest "..index.." - pressing E")
+                            openNearbyChest(nil)
+                        end
+                    elseif not chest and chestPanelVisible() then
+                        local picker=manager._features and manager._features.InstantChestPickup
+                        if picker then
+                            local ok,active=pcall(function() return picker:_findChest() end)
+                            if ok then chest=active end
+                        end
+                    end
                     if not chest then
                         if seenChest and (not lastChest or not lastChest:IsDescendantOf(workspace)
                             or collectedSomething or WorldProgress:IsCollected("Chest",lastChest)) then
