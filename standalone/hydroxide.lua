@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-surface-routing-139
--- ReleaseNumber: 139
+-- Revision: chest-safe-descent-140
+-- ReleaseNumber: 140
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 139)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-139")
+    self._gui:SetAttribute("HOLLOWED_Release", 140)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-140")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-139")
+    configurationBox:AddLabel("color-v1 / JOIN-140")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11080,7 +11080,7 @@ function Window.new(manager, placeId)
     local autoCollected=0
     local autoFailed=0
     local autoIgnored={}
-    local autoMaxRange=450
+    local autoMaxRange=1000
     local autoScanAt=-1e9
     local autoCachedChests={}
     local autoMovementBlockers={
@@ -11099,10 +11099,10 @@ function Window.new(manager, placeId)
     end
     automationBox:AddSlider("HOLLOWED_AutoChestRange",{
         Text="Chest Search Range",
-        Default=450,Min=100,Max=900,Rounding=0,
+        Default=1000,Min=100,Max=1800,Rounding=0,
         Tooltip="Nearby replicated chests only. Uses normal walking speed; does not force any movement ability.",
         Callback=function(value)
-            autoMaxRange=math.clamp(tonumber(value) or 450,100,900)
+            autoMaxRange=math.clamp(tonumber(value) or 1000,100,1800)
         end,
     })
     -- Prefer a real chest part / its matching interaction button over a
@@ -11148,21 +11148,29 @@ function Window.new(manager, placeId)
     local function autoChestCandidates(root)
         local found,chosen,distance={},nil,autoMaxRange
         local now=os.clock()
+        local skippedForCooldown=0
+        local inRange=0
         local function consider(chest)
             if not (chest and (chest:IsA("Model") or chest:IsA("BasePart")))
                 or found[chest] then return end
             found[chest]=true
             local ignored=autoIgnored[chest]
             if ignored==true then return end
-            if type(ignored)=="number" then
-                if ignored>now then return end
-                autoIgnored[chest]=nil
-            end
             local pos=autoTargetPosition(chest)
             if not pos then return end
             local adornee=chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)
             if WorldProgress:IsCollected("Chest",chest,adornee) then return end
             local dist=(root.Position-pos).Magnitude
+            if dist>autoMaxRange then return end
+            inRange+=1
+            if type(ignored)=="number" and ignored<=now then
+                autoIgnored[chest]=nil
+                ignored=nil
+            end
+            if ignored==true or type(ignored)=="number" then
+                skippedForCooldown+=1
+                return
+            end
             if dist<distance then chosen=chest;distance=dist end
         end
         local esp=manager._features and manager._features.ChestESP
@@ -11190,7 +11198,7 @@ function Window.new(manager, placeId)
             end
         end
         for chest in pairs(autoCachedChests) do consider(chest) end
-        return chosen,distance
+        return chosen,distance,skippedForCooldown,inRange
     end
 
     local function autoStop()
@@ -11433,6 +11441,103 @@ function Window.new(manager, placeId)
         end
         return best
     end
+
+    -- A nearby lower ledge can be reached with ordinary walking/falling.
+    -- Only consider real, collidable landing floors after checking height,
+    -- headroom and the line of approach. Never use noclip or root forces.
+    local function autoFindShortDescent(root,destination,params)
+        local upper=autoFloorAt(root.Position,params,7)
+        if not upper then return nil end
+        local planar=Vector3.new(destination.X-root.Position.X,0,
+            destination.Z-root.Position.Z)
+        if planar.Magnitude<2 then return nil end
+        local forward=planar.Unit
+        local side=Vector3.new(-forward.Z,0,forward.X)
+        local best,bestScore=nil,math.huge
+        for _,radius in ipairs({4.5,6.5,9}) do
+            for _,angle in ipairs({0,math.pi/6,-math.pi/6,
+                math.pi/3,-math.pi/3,math.pi/2,-math.pi/2,
+                2*math.pi/3,-2*math.pi/3,math.pi}) do
+                local direction=forward*math.cos(angle)+side*math.sin(angle)
+                local point=root.Position+direction*radius
+                local lower=autoFloorAt(point,params,20)
+                if lower and lower.Normal.Y>=0.68 then
+                    local drop=upper.Position.Y-lower.Position.Y
+                    if drop>=2.5 and drop<=9.5 then
+                        local landing=lower.Position+Vector3.new(0,3,0)
+                        local above=workspace:Raycast(lower.Position+Vector3.new(0,0.5,0),
+                            Vector3.new(0,4,0),params)
+                        local across=workspace:Raycast(root.Position+Vector3.new(0,0.7,0),
+                            direction*radius,params)
+                        if not above and not across then
+                            local score=(landing-destination).Magnitude
+                                +radius*0.2 + drop*0.5
+                                +math.max(0,-direction:Dot(forward))*12
+                            if score<bestScore then
+                                best=landing
+                                bestScore=score
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+    local function autoShortDescent(landing,params,char,human,root,token)
+        local started=os.clock()
+        local startedY=root.Position.Y
+        local prior=root.Position
+        local priorTime=started
+        local unsupportedSince=nil
+        autoStatus:SetText("Chest bot: Stepping down to lower ground")
+        while autoRunning and token==autoGeneration and not self._closed do
+            if Players.LocalPlayer.Character~=char or human.Health<=0 then
+                return false,"Character changed"
+            end
+            if autoMovementConflict() then return false,"Movement toggle active" end
+            local now=os.clock()
+            local current=root.Position
+            local dt=now-priorTime
+            if dt>0 and dt<0.7 then
+                local actual=(current-prior).Magnitude
+                local allowed=math.max(25,
+                    math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
+                if actual>allowed then
+                    autoStopAt(root,human)
+                    return false,"Position correction detected"
+                end
+            end
+            prior,priorTime=current,now
+            if root.Anchored or human.PlatformStand
+                or human:GetState()==Enum.HumanoidStateType.Physics then
+                autoStopAt(root,human)
+                return false,"Game controls character movement"
+            end
+            if (current-landing).Magnitude<=4.2
+                and current.Y<=startedY-1.6
+                and human.FloorMaterial~=Enum.Material.Air then
+                autoStopAt(root,human)
+                return true
+            end
+            if now-started>2.8 then
+                autoStopAt(root,human)
+                return false,"Lower ledge not reachable by walking"
+            end
+            if autoFloorAt(current,params,6) then
+                unsupportedSince=nil
+            else
+                unsupportedSince=unsupportedSince or now
+                if now-unsupportedSince>1.0 then
+                    autoStopAt(root,human)
+                    return false,"Unsupported descent"
+                end
+            end
+            human:MoveTo(landing)
+            task.wait(0.13)
+        end
+        return false,"Stopped"
+    end
     local function autoNavigate(target,token)
         local char=Players.LocalPlayer.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
@@ -11449,6 +11554,7 @@ function Window.new(manager, placeId)
         if #goals==0 then return false,"No accessible ground by chest" end
         local lastReason="No walkable route"
         local detoursUsed=0
+        local descentsUsed=0
         local attempts=math.min(#goals,7)
         for index=1,attempts do
             if not autoRunning or autoGeneration~=token or self._closed then
@@ -11476,6 +11582,38 @@ function Window.new(manager, placeId)
                 or reason=="Game controls character movement"
                 or reason=="Character changed" or reason=="Stopped" then
                 return false,reason
+            end
+            -- Prefer a routed ramp or stairs. If pathfinding cannot reach a
+            -- chest well below us, test for a SHORT physical step-down and
+            -- replan from its landed position. Never traverse a tall cliff.
+            if descentsUsed<3 and destination.Y<root.Position.Y-4
+                and os.clock()-started<54 then
+                local lower=autoFindShortDescent(root,destination,params)
+                if lower then
+                    local descended,descendReason=autoShortDescent(
+                        lower,params,char,human,root,token)
+                    if descendReason=="Position correction detected" then
+                        return false,descendReason
+                    end
+                    if descended then
+                        descentsUsed+=1
+                        autoStatus:SetText("Chest bot: Lower ground reached, replanning")
+                        local retried,retryReason=autoWalkPath(goal,params,
+                            char,human,root,token,started)
+                        if retried then
+                            local currentDestination=autoTargetPosition(target)
+                            if currentDestination
+                                and (currentDestination-root.Position).Magnitude<=15 then
+                                return true
+                            end
+                        elseif retryReason=="Position correction detected" then
+                            return false,retryReason
+                        end
+                        lastReason=retryReason or "Continue from lower ground"
+                    else
+                        lastReason=descendReason or lastReason
+                    end
+                end
             end
             -- When the path hits a wall/gap, make at most one short, grounded
             -- lateral detour before recomputing the destination route.
@@ -11591,9 +11729,15 @@ function Window.new(manager, placeId)
                 autoStatus:SetText("Chest bot: Waiting for character")
                 task.wait(1)
             else
-                local chest,dist=autoChestCandidates(root)
+                local chest,dist,skipped,nearby=autoChestCandidates(root)
                 if not chest then
-                    autoStatus:SetText("Chest bot: No nearby chests")
+                    if nearby>0 and skipped>0 then
+                        autoStatus:SetText("Chest bot: "..skipped
+                            .." chests temporarily skipped; retrying soon")
+                    else
+                        autoStatus:SetText("Chest bot: No uncollected chests within "
+                            ..autoMaxRange.." studs")
+                    end
                     task.wait(2)
                 else
                     autoStatus:SetText("Chest bot: Walking to chest ("..math.floor(dist).." studs)")
@@ -11622,7 +11766,9 @@ function Window.new(manager, placeId)
                     else
                         if reason~="Movement toggle active" then
                             autoFailed+=1
-                            autoIgnored[chest]=os.clock()+60
+                            -- Terrain failures retry sooner than an unopened
+                            -- chest, but are still throttled to avoid loops.
+                            autoIgnored[chest]=os.clock()+25
                         end
                         autoStatus:SetText("Chest bot: "..tostring(reason))
                     end
@@ -11633,9 +11779,9 @@ function Window.new(manager, placeId)
         end
     end
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
-        Text="Auto Collect Chests (Surface Routes)",
+        Text="Auto Collect Chests (Safe Descent)",
         Default=false,
-        Tooltip="Stays near real terrain, uses short normal jumps, tries alternate approaches and detours around high walls. No forced flight or noclip.",
+        Tooltip="Walks on real terrain; detects nearby lower ledges and short descents, then replans. Finds chests farther away. No forced flight or noclip.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
