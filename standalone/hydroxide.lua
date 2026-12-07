@@ -11268,6 +11268,141 @@ function Window.new(manager, placeId)
     local function autoStopAt(root,human)
         if human and root then pcall(function() human:MoveTo(root.Position) end) end
     end
+
+    -- Candidate landings require flat support across the body width,
+    -- acceptable height change and unblocked head clearance.
+    function autoMotion.landing(origin,target,params)
+        local base=autoFloorAt(origin,params,8)
+        if not base then return nil end
+        local toward=Vector3.new(target.X-origin.X,0,target.Z-origin.Z)
+        if toward.Magnitude<1.6 then return nil end
+        local direction=toward.Unit
+        local right=Vector3.new(-direction.Z,0,direction.X)
+        local best,score=nil,math.huge
+        for _,distance in ipairs({4.2,6,7.8,9.5}) do
+            for _,side in ipairs({0,-1.5,1.5,-3,3}) do
+                local point=origin+direction*distance+right*side
+                local floor=autoFloorAt(point,params,12)
+                if floor and floor.Normal.Y>=0.68 then
+                    local elevation=floor.Position.Y-base.Position.Y
+                    if elevation>=-4 and elevation<=4.25 then
+                        local l=autoFloorAt(point+right*1.15,params,12)
+                        local r=autoFloorAt(point-right*1.15,params,12)
+                        if l and r and l.Normal.Y>=0.66 and r.Normal.Y>=0.66
+                            and math.abs(l.Position.Y-floor.Position.Y)<1.25
+                            and math.abs(r.Position.Y-floor.Position.Y)<1.25 then
+                            local ceiling=workspace:Raycast(
+                                floor.Position+Vector3.new(0,0.35,0),
+                                Vector3.new(0,4.7,0),params)
+                            local upper=workspace:Raycast(
+                                origin+Vector3.new(0,4.3,0),
+                                Vector3.new(point.X-origin.X,0,point.Z-origin.Z),params)
+                            if not ceiling and not upper then
+                                local landing=floor.Position+Vector3.new(0,3,0)
+                                local rank=(landing-target).Magnitude
+                                    +distance*0.15+math.abs(side)*0.55
+                                if rank<score then best,score=landing,rank end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Normal jump, with client MoveTo steering for at most 2.5 seconds.
+    -- This does not increase physical airtime or create flight forces.
+    function autoMotion.jump(target,params,char,human,root,token,kind)
+        if not autoRunning or token~=autoGeneration or self._closed then
+            return false,"Stopped"
+        end
+        if root.Anchored or human.FloorMaterial==Enum.Material.Air
+            or not autoFloorAt(root.Position,params,7) then
+            return false,"No grounded takeoff"
+        end
+        local start=root.Position
+        local heading=Vector3.new(target.X-start.X,0,target.Z-start.Z)
+        if heading.Magnitude<1.6 then return false,"Jump target too close" end
+        heading=heading.Unit
+        local key=string.format("%d/%d/%d",math.floor(start.X/5+0.5),
+            math.floor(start.Z/5+0.5),
+            math.floor((math.atan2(heading.Z,heading.X)+math.pi)*2))
+        local recent=autoMotion.failedJumps[key]
+        if recent and os.clock()-recent<35 then
+            return false,"Failed jump on cooldown - reroute"
+        end
+        if kind=="wall" then
+            local highWall=workspace:Raycast(
+                start+Vector3.new(0,5.3,0),heading*3.2,params)
+            if highWall and math.abs(highWall.Normal.Y)<0.4 then
+                autoMotion.failedJumps[key]=os.clock()
+                return false,"Wall too high to jump"
+            end
+        end
+        local landing=autoMotion.landing(start,target,params)
+        if not landing then
+            autoMotion.failedJumps[key]=os.clock()
+            return false,"No stable landing nearby"
+        end
+        autoStatus:SetText("Chest bot: Normal jump / landing (max 2.5s)")
+        local began=os.clock()
+        local airborne=false
+        local groundedSince=nil
+        local lastScan=-1e9
+        human.Jump=true
+        while autoRunning and token==autoGeneration and not self._closed do
+            if char~=Players.LocalPlayer.Character or human.Health<=0 then
+                return false,"Character changed during jump"
+            end
+            if autoMovementConflict() then return false,"Movement toggle active" end
+            local now=os.clock()
+            if now-began>=autoMotion.maxAir then
+                autoStopAt(root,human)
+                autoMotion.airTimedOut=true
+                autoMotion.failedJumps[key]=now
+                return false,"Aerial steering limit (2.5s)"
+            end
+            if root.Anchored or human.PlatformStand
+                or human:GetState()==Enum.HumanoidStateType.Physics then
+                autoStopAt(root,human)
+                return false,"Game controls character movement"
+            end
+            if human.FloorMaterial==Enum.Material.Air then
+                airborne=true
+                groundedSince=nil
+                if now-lastScan>=0.3 then
+                    lastScan=now
+                    local alternative=autoMotion.landing(root.Position,target,params)
+                    if alternative and (alternative-target).Magnitude
+                        <(landing-target).Magnitude-2 then
+                        landing=alternative
+                    end
+                end
+                human:MoveTo(landing)
+            elseif airborne then
+                groundedSince=groundedSince or now
+                autoStopAt(root,human)
+                if now-groundedSince>=0.18 then
+                    if autoFloorAt(root.Position,params,6)
+                        and (root.Position-landing).Magnitude<=7 then
+                        autoStatus:SetText("Chest bot: Stable landing confirmed")
+                        return true
+                    end
+                    autoMotion.failedJumps[key]=now
+                    return false,"Landed outside safe landing region"
+                end
+            elseif now-began>0.55 then
+                autoMotion.failedJumps[key]=now
+                return false,"Normal jump unavailable"
+            else
+                human:MoveTo(landing)
+            end
+            task.wait(0.10)
+        end
+        return false,"Stopped"
+    end
+
     local function autoWalkTo(point,params,char,human,root,token,started,blocked,jumpWaypoint)
         local began=os.clock()
         local previousPos=root.Position
