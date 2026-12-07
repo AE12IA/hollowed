@@ -11204,7 +11204,20 @@ function Window.new(manager, placeId)
 
 
     local autoMotion={speeds=setmetatable({},{__mode="k"}),failedJumps={},
-        maxAir=2.5,airTimedOut=false}
+        maxAir=2.5,airTimedOut=false,allowPhase=true,allowHover=true,
+        phaseCleanup=nil,hoverCleanup=nil,lastHover=-1e9}
+    automationBox:AddToggle("HOLLOWED_AutoChestGroundPhase",{
+        Text="Ground Wall Phase (Experimental)",
+        Default=true,
+        Tooltip="Briefly ignore collision with one nearby wall while keeping floor collision. Client-only; server may correct movement.",
+        Callback=function(enabled) autoMotion.allowPhase=enabled==true end,
+    })
+    automationBox:AddToggle("HOLLOWED_AutoChestShortHover",{
+        Text="Short Hover (Max 2.5s)",
+        Default=true,
+        Tooltip="Use temporary client-side lift only if normal routes fail and a stable landing is detected. Not server-authorized flight.",
+        Callback=function(enabled) autoMotion.allowHover=enabled==true end,
+    })
     function autoMotion.speed(human)
         if not autoRunning or not human or not human.Parent then return end
         local rec=autoMotion.speeds[human]
@@ -11235,6 +11248,8 @@ function Window.new(manager, placeId)
         autoRunning=false
         autoGeneration+=1
         autoMotion.restoreSpeed()
+        if autoMotion.phaseCleanup then pcall(autoMotion.phaseCleanup) end
+        if autoMotion.hoverCleanup then pcall(autoMotion.hoverCleanup) end
         table.clear(autoMotion.failedJumps)
         autoMotion.airTimedOut=false
         local char=Players.LocalPlayer.Character
@@ -11244,9 +11259,9 @@ function Window.new(manager, placeId)
         autoStatus:SetText("Chest bot: Stopped")
     end
 
-    -- Surface-aware navigation. The bot uses ordinary Humanoid walking and
-    -- short normal jumps; it does not phase through ground, force root velocity,
-    -- or synthesize a server-authorized movement ability.
+    -- Ground pathfinding remains first choice. Experimental wall collision
+    -- exclusions and short airborne movement are isolated and time-bounded;
+    -- neither changes or imitates the game's server authorization.
     local autoPathService=game:GetService("PathfindingService")
     local function autoRayParams(character)
         local params=RaycastParams.new()
@@ -11401,6 +11416,143 @@ function Window.new(manager, placeId)
             task.wait(0.10)
         end
         return false,"Stopped"
+    end
+
+
+    -- Wall-only phase using NoCollisionConstraint. Floor and other world
+    -- collisions are untouched, so this is not full-character noclip.
+    function autoMotion.phase(target,params,char,human,root,token)
+        if not autoMotion.allowPhase then return false,"Wall phase disabled" end
+        if not autoRunning or autoGeneration~=token then return false,"Stopped" end
+        if root.Anchored or human.FloorMaterial==Enum.Material.Air then
+            return false,"Wall phase requires grounded character"
+        end
+        local position=root.Position
+        local offset=Vector3.new(target.X-position.X,0,target.Z-position.Z)
+        if offset.Magnitude<3 then return false,"Wall goal too close" end
+        local direction=offset.Unit
+        local hit=workspace:Raycast(position+Vector3.new(0,0.2,0),
+            direction*4.5,params)
+        local wall=hit and hit.Instance
+        if not wall or not wall:IsA("BasePart") or not wall.CanCollide
+            or not wall.Anchored or math.abs(hit.Normal.Y)>0.42 then
+            return false,"No short static wall to phase"
+        end
+        -- Compute the exit from the oriented wall bounding box.
+        local entry=wall.CFrame:PointToObjectSpace(position+Vector3.new(0,0.2,0))
+        local localDirection=wall.CFrame:VectorToObjectSpace(direction)
+        local half=wall.Size*0.5
+        local far=math.huge
+        local near=-math.huge
+        for _,axis in ipairs({"X","Y","Z"}) do
+            local d=localDirection[axis]
+            local v=entry[axis]
+            local radius=half[axis]
+            if math.abs(d)<0.0001 then
+                if math.abs(v)>radius then
+                    return false,"Wall crossing geometry invalid"
+                end
+            else
+                local a=(-radius-v)/d
+                local b=(radius-v)/d
+                if a>b then a,b=b,a end
+                near=math.max(near,a)
+                far=math.min(far,b)
+            end
+        end
+        if far<near or far<0 or far>10.5 then
+            return false,"Wall too thick for short phase"
+        end
+        local distance=far+2.7
+        if distance<3 or distance>12 then return false,"No safe wall exit" end
+        local exit=position+direction*distance
+        -- Exclude the wall ONLY from floor raycasts, allowing collision with
+        -- the real floor beneath it to remain untouched.
+        local floorParams=RaycastParams.new()
+        floorParams.FilterType=Enum.RaycastFilterType.Exclude
+        floorParams.FilterDescendantsInstances={char,wall}
+        floorParams.RespectCanCollide=true
+        floorParams.IgnoreWater=true
+        local startFloor=autoFloorAt(position,floorParams,7)
+        if not startFloor then return false,"No starting ground under wall" end
+        for _,step in ipairs({0.33,0.66,1}) do
+            local where=position+direction*distance*step
+            local support=autoFloorAt(where,floorParams,8)
+            if not support or support.Normal.Y<0.6
+                or math.abs(support.Position.Y-startFloor.Position.Y)>2 then
+                return false,"No continuous floor through wall"
+            end
+        end
+        local headroom=workspace:Raycast(exit+Vector3.new(0,-1.7,0),
+            Vector3.new(0,4.2,0),floorParams)
+        if headroom and headroom.Instance~=wall then
+            return false,"Exit has no headroom"
+        end
+        local bag=Instance.new("Folder")
+        bag.Name="HOLLOWED_ChestWallPhase"
+        bag.Parent=char
+        local created=0
+        for _,part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part~=wall and created<28 then
+                local nc=Instance.new("NoCollisionConstraint")
+                nc.Part0=part
+                nc.Part1=wall
+                nc.Enabled=true
+                nc.Parent=bag
+                created+=1
+            end
+        end
+        if created==0 then bag:Destroy();return false,"No character parts to phase" end
+        local active=true
+        local function cleanup()
+            if not active then return end
+            active=false
+            if bag.Parent then bag:Destroy() end
+            if autoMotion.phaseCleanup==cleanup then
+                autoMotion.phaseCleanup=nil
+            end
+        end
+        autoMotion.phaseCleanup=cleanup
+        task.delay(2.0,cleanup)
+        autoStatus:SetText("Chest bot: Ground wall phase (max 2s)")
+        local began=os.clock()
+        local lastPosition=position
+        local lastSample=began
+        local progress=began
+        local result=false
+        local reason="Wall phase timed out"
+        while active and autoRunning and token==autoGeneration
+            and char==Players.LocalPlayer.Character and human.Health>0 do
+            local now=os.clock()
+            if now-began>=1.85 then break end
+            local current=root.Position
+            if current.Y-position.Y>3.5 or current.Y-position.Y< -3.5
+                or not autoFloorAt(current,floorParams,8) then
+                reason="Wall phase lost ground support"
+                break
+            end
+            local dt=now-lastSample
+            if dt>0 and dt<0.65 and (current-lastPosition).Magnitude
+                >math.max(18,human.WalkSpeed*dt*3+9) then
+                reason="Position correction during wall phase"
+                break
+            end
+            if (current-lastPosition).Magnitude>0.6 then progress=now end
+            if now-progress>0.65 then
+                reason="Wall phase was blocked"
+                break
+            end
+            lastPosition,lastSample=current,now
+            if (current-exit).Magnitude<3.4 then
+                result=true;reason="Ground wall crossing completed"
+                break
+            end
+            human:MoveTo(exit)
+            task.wait(0.10)
+        end
+        autoStopAt(root,human)
+        cleanup()
+        return result,reason
     end
 
     local function autoWalkTo(point,params,char,human,root,token,started,blocked,jumpWaypoint)
