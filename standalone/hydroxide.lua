@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: attack-mana-input-race-fix-123
--- ReleaseNumber: 123
+-- Revision: nearest-chest-automation-124
+-- ReleaseNumber: 124
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,12 +10963,13 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 123)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-123")
+    self._gui:SetAttribute("HOLLOWED_Release", 124)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-124")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
     local configTab = main:AddTab("Config", "save")
+    local automationTab = main:AddTab("Automation", "bot")
 
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local enemyBox = visualTab:AddLeftGroupbox("Enemy ESP")
@@ -10982,7 +10983,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-123")
+    configurationBox:AddLabel("color-v1 / JOIN-124")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11055,6 +11056,245 @@ function Window.new(manager, placeId)
                 and feature:GetStatus() or "OFF"))
         end
     end))
+
+
+    -- Autonomous chest route: independently controlled; never touches mana input.
+    -- Uses only replicated/known chest instances and normal Humanoid movement.
+    local automationBox=automationTab:AddLeftGroupbox("Chest Automation")
+    local autoStatus=automationBox:AddLabel("Chest bot: Off")
+    local autoStats=automationBox:AddLabel("Collected: 0 | Failed: 0")
+    local autoRunning=false
+    local autoGeneration=0
+    local autoCollected=0
+    local autoFailed=0
+    local autoIgnored={}
+    local autoMaxRange=1500
+    local autoWalkSpeed=0 -- 0 means respect the game's normal speed
+    local function autoPosition(instance)
+        if not (instance and instance:IsDescendantOf(workspace)) then return nil end
+        local ok,pos=pcall(function()
+            return instance:IsA("Model") and instance:GetPivot().Position
+                or (instance:IsA("BasePart") and instance.Position)
+        end)
+        return ok and typeof(pos)=="Vector3" and pos or nil
+    end
+    local function autoChestCandidates(root)
+        local found,chosen,distance={},nil,autoMaxRange
+        local function consider(chest)
+            if not (chest and (chest:IsA("Model") or chest:IsA("BasePart")))
+                or found[chest] or autoIgnored[chest] then return end
+            found[chest]=true
+            local position=autoPosition(chest)
+            if not position then return end
+            local adornee=chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)
+            if WorldProgress:IsCollected("Chest",chest,adornee) then return end
+            local d=(root.Position-position).Magnitude
+            if d<distance then chosen=chest;distance=d end
+        end
+        local esp=manager._features and manager._features.ChestESP
+        if esp and esp._tracked then
+            for chest in pairs(esp._tracked) do consider(chest) end
+        end
+        local interactions=workspace:FindFirstChild("Interactions")
+        local buttons=interactions and interactions:FindFirstChild("Button")
+        if buttons then
+            for _,info in ipairs(buttons:GetDescendants()) do
+                if info:IsA("ObjectValue") and info.Name=="ChestInfo" then
+                    consider(info.Value)
+                end
+            end
+        end
+        for _,item in ipairs(workspace:GetDescendants()) do
+            if (item:IsA("Model") or item:IsA("BasePart"))
+                and item.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+                consider(item)
+            end
+        end
+        return chosen,distance
+    end
+    local function autoStop()
+        autoRunning=false
+        autoGeneration+=1
+        local char=Players.LocalPlayer.Character
+        local human=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if human and root then pcall(function() human:MoveTo(root.Position) end) end
+        autoStatus:SetText("Chest bot: Stopped")
+    end
+    local function autoNavigate(target,token)
+        local player=Players.LocalPlayer
+        local char=player.Character
+        local human=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not (human and root and human.Health>0) then return false,"No living character" end
+        local targetPos=autoPosition(target)
+        if not targetPos then return false,"Target disappeared" end
+        local pathService=game:GetService("PathfindingService")
+        local waypoints={}
+        local ok,path=pcall(function()
+            local p=pathService:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
+            p:ComputeAsync(root.Position,targetPos)
+            return p
+        end)
+        if ok and path and path.Status==Enum.PathStatus.Success then
+            waypoints=path:GetWaypoints()
+        else
+            waypoints={{Position=targetPos}}
+        end
+        local overall=os.clock()
+        for _,waypoint in ipairs(waypoints) do
+            if not autoRunning or autoGeneration~=token then return false,"Stopped" end
+            local pos=autoPosition(target)
+            if not pos or player.Character~=char then return false,"Character or chest changed" end
+            if (root.Position-pos).Magnitude<=9 then return true end
+            if waypoint.Action==Enum.PathWaypointAction.Jump then human.Jump=true end
+            human:MoveTo(waypoint.Position)
+            local began=os.clock()
+            local lastPosition=root.Position
+            local lastMoved=os.clock()
+            while autoRunning and autoGeneration==token do
+                if human.Health<=0 or player.Character~=char then return false,"Respawned" end
+                local actual=autoPosition(target)
+                if not actual then return false,"Target streamed out" end
+                if (root.Position-actual).Magnitude<=9 then return true end
+                if (root.Position-waypoint.Position).Magnitude<=3.5 then break end
+                if (root.Position-lastPosition).Magnitude>1.5 then
+                    lastPosition=root.Position
+                    lastMoved=os.clock()
+                end
+                if os.clock()-lastMoved>3 or os.clock()-began>10
+                    or os.clock()-overall>65 then
+                    return false,"Path blocked or timed out"
+                end
+                task.wait(0.15)
+            end
+        end
+        local pos=autoPosition(target)
+        return pos~=nil and (root.Position-pos).Magnitude<=11,"Not within chest range"
+    end
+    local function autoInteract(chest)
+        local char=Players.LocalPlayer.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        local pos=autoPosition(chest)
+        if not (root and pos and (root.Position-pos).Magnitude<=12) then
+            return false,"Chest not in interaction range"
+        end
+        -- Trigger available world interactions before asking the existing
+        -- authorized ChestClaimAll endpoint; do not assume a server claim succeeded.
+        local clicked=false
+        local firePrompt=fireproximityprompt
+        local fireClick=fireclickdetector
+        if type(firePrompt)=="function" then
+            for _,obj in ipairs(chest:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") then
+                    clicked=pcall(firePrompt,obj) or clicked
+                    break
+                end
+            end
+        end
+        if not clicked and type(fireClick)=="function" then
+            for _,obj in ipairs(chest:GetDescendants()) do
+                if obj:IsA("ClickDetector") then
+                    clicked=pcall(fireClick,obj) or clicked
+                    break
+                end
+            end
+        end
+        local interactions=workspace:FindFirstChild("Interactions")
+        local buttons=interactions and interactions:FindFirstChild("Button")
+        if buttons and not clicked then
+            for _,info in ipairs(buttons:GetDescendants()) do
+                if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value==chest then
+                    local detector=info.Parent and info.Parent:FindFirstChildWhichIsA("ClickDetector",true)
+                    if detector and type(fireClick)=="function" then
+                        clicked=pcall(fireClick,detector)
+                    end
+                    break
+                end
+            end
+        end
+        if clicked then task.wait(0.4) end
+        local ok,accepted,count=pcall(function()
+            local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules")
+            return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",chest)
+        end)
+        if ok and accepted and type(count)=="number" and count>0 then
+            return true,"Server confirmed "..math.floor(count).." items"
+        end
+        return false,ok and "No items confirmed by server" or "Claim request failed"
+    end
+    local function autoLoop(token)
+        while autoRunning and autoGeneration==token and not self._closed do
+            local char=Players.LocalPlayer.Character
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            local human=char and char:FindFirstChildOfClass("Humanoid")
+            if not (root and human and human.Health>0) then
+                autoStatus:SetText("Chest bot: Waiting for character")
+                task.wait(1)
+            else
+                local chest,dist=autoChestCandidates(root)
+                if not chest then
+                    autoStatus:SetText("Chest bot: No available replicated chests")
+                    task.wait(3)
+                else
+                    autoStatus:SetText("Chest bot: Going to nearest ("..math.floor(dist).." studs)")
+                    local reached,reason=autoNavigate(chest,token)
+                    if not autoRunning or autoGeneration~=token then break end
+                    if reached then
+                        autoStatus:SetText("Chest bot: Collecting...")
+                        local collected,msg=autoInteract(chest)
+                        if not autoRunning or autoGeneration~=token then break end
+                        if collected then
+                            autoCollected+=1
+                            autoIgnored[chest]=true
+                            autoStatus:SetText("Chest bot: "..msg)
+                        else
+                            autoFailed+=1
+                            autoIgnored[chest]=os.clock()+60
+                            autoStatus:SetText("Chest bot: "..msg)
+                        end
+                    else
+                        autoFailed+=1
+                        autoIgnored[chest]=os.clock()+40
+                        autoStatus:SetText("Chest bot: "..tostring(reason))
+                    end
+                    autoStats:SetText("Collected: "..autoCollected.." | Failed: "..autoFailed)
+                    task.wait(0.6)
+                end
+                -- Expire temporary failures so streamed-in or blocked
+                -- chests can be revisited; confirmed collections stay ignored.
+                for target,untilTime in pairs(autoIgnored) do
+                    if type(untilTime)=="number" and os.clock()>=untilTime then
+                        autoIgnored[target]=nil
+                    end
+                end
+            end
+        end
+    end
+    automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
+        Text="Auto Collect Nearest Chest",
+        Default=false,
+        Tooltip="Walks to the closest replicated uncollected chest, interacts when possible, and requests server-confirmed Collect All. Does not teleport.",
+        Callback=function(enabled)
+            if self._closed then return end
+            if not enabled then autoStop();return end
+            if autoRunning then return end
+            autoRunning=true
+            autoGeneration+=1
+            local token=autoGeneration
+            autoStatus:SetText("Chest bot: Scanning...")
+            task.spawn(autoLoop,token)
+        end,
+    })
+    automationBox:AddButton({
+        Text="Stop Chest Bot",
+        Func=function()
+            autoStop()
+            local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
+            if t then pcall(function() t:SetValue(false) end) end
+        end,
+    })
+    self._autoChestCleanup=autoStop
 
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only currently replicated Heal Plants")
@@ -12866,6 +13106,7 @@ function Window:Destroy()
     if self._spectateRowCleanup then self._spectateRowCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
     if self._attackManaCleanup then self._attackManaCleanup() end
+    if self._autoChestCleanup then self._autoChestCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
