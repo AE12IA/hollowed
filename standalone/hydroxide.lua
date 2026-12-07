@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-loot-point-149
--- ReleaseNumber: 149
+-- Revision: hydroxide-multi-chest-point-150
+-- ReleaseNumber: 150
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 149)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-149")
+    self._gui:SetAttribute("HOLLOWED_Release", 150)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-150")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-149")
+    configurationBox:AddLabel("color-v1 / JOIN-150")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11257,7 +11257,7 @@ function Window.new(manager, placeId)
                     updateVisuals()
                 end,
             })
-            botBox:AddLabel("Blue point = open chest (E), collect all, then continue")
+            botBox:AddLabel("Blue point = loot ALL chests within 19 studs, then continue")
             botBox:AddLabel("White = point | Blue = wait | Pink = imported gate")
             botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
@@ -11584,39 +11584,65 @@ function Window.new(manager, placeId)
             end
             -- Chest loot point: use the same server-confirmed Collect All request
             -- as InstantChestPickup. Never advance based on a fixed timer alone.
-            local function nearbyChestTarget()
-                local root=rootAndHuman()
-                if not root then return nil,nil end
+            -- One blue waypoint services every nearby chest (19 studs from
+            -- the recorded waypoint, not the character's changing position).
+            local CHEST_POINT_RADIUS=19
+            local function chestPosition(chest)
+                if typeof(chest)~="Instance" or not chest:IsDescendantOf(workspace) then return nil end
+                local ok,pos=pcall(function()
+                    if chest:IsA("Model") then return chest:GetPivot().Position end
+                    if chest:IsA("BasePart") then return chest.Position end
+                end)
+                return ok and typeof(pos)=="Vector3" and pos or nil
+            end
+            local function nearbyChestTargets(center,done)
+                local seen={}
+                local found={}
+                local function register(chest,info,part)
+                    if not chest or seen[chest] or done[chest] then return end
+                    local pos=chestPosition(chest)
+                    if not pos or (pos-center).Magnitude>CHEST_POINT_RADIUS then return end
+                    if WorldProgress:IsCollected("Chest",chest,part) then return end
+                    seen[chest]=true
+                    found[#found+1]={chest=chest,info=info,position=pos,distance=(pos-center).Magnitude}
+                end
                 local interactions=workspace:FindFirstChild("Interactions")
                 local buttons=interactions and interactions:FindFirstChild("Button")
-                local best,bestInfo,bestDistance=nil,nil,15
                 if buttons then
                     for _,info in ipairs(buttons:GetDescendants()) do
                         if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
                             local part=info.Parent
                             while part and not part:IsA("BasePart") do part=part.Parent end
-                            if part then
-                                local distance=(part.Position-root.Position).Magnitude
-                                if distance<bestDistance and not WorldProgress:IsCollected("Chest",info.Value,part) then
-                                    best,bestInfo,bestDistance=info.Value,info,distance
+                            register(info.Value,info,part)
+                        end
+                    end
+                end
+                -- Some chest types have no ChestInfo: use visible chest models.
+                for _,obj in ipairs(workspace:GetDescendants()) do
+                    if obj:IsA("Model") or obj:IsA("BasePart") then
+                        local n=obj.Name:lower():gsub("[^%a%d]","")
+                        if obj.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix
+                            or n:find("chest",1,true) or n:find("coffer",1,true)
+                            or n:find("treasurebox",1,true) or n:find("lootcrate",1,true) then
+                            -- Prefer the outer model and avoid child part duplicates.
+                            local parent=obj.Parent
+                            local isChild=false
+                            while parent and parent~=workspace do
+                                if parent:IsA("Model") then
+                                    local pn=parent.Name:lower():gsub("[^%a%d]","")
+                                    if pn:find("chest",1,true) or pn:find("coffer",1,true)
+                                        or pn:find("treasurebox",1,true) or pn:find("lootcrate",1,true) then
+                                        isChild=true;break
+                                    end
                                 end
+                                parent=parent.Parent
                             end
+                            if not isChild then register(obj,nil,nil) end
                         end
                     end
                 end
-                -- ChestView and additional chest types use the exact same
-                -- nearby-chest lookup as the existing manual Collect All button.
-                if not best then
-                    local picker=manager._features and manager._features.InstantChestPickup
-                    if picker then
-                        local ok,chest=pcall(function() return picker:_findChest() end)
-                        if ok and chest and chest:IsDescendantOf(workspace)
-                            and not WorldProgress:IsCollected("Chest",chest) then
-                            best=chest
-                        end
-                    end
-                end
-                return best,bestInfo
+                table.sort(found,function(x,y) return x.distance<y.distance end)
+                return found
             end
             local function chestPanelVisible()
                 local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -11634,9 +11660,6 @@ function Window.new(manager, placeId)
                         end
                     end
                 end
-                -- The normal chest interaction shows E in the player's UI.
-                -- Send an ordinary keypress as a fallback for interaction types
-                -- without a ProximityPrompt or ClickDetector.
                 if type(keypress)=="function" and type(keyrelease)=="function" then
                     local down=pcall(keypress,0x45)
                     task.wait(0.13)
@@ -11650,69 +11673,99 @@ function Window.new(manager, placeId)
                     vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
                 end)
             end
-            local function lootChestPoint(index,token)
-                local seenChest=false
-                local collectedSomething=false
-                local lastChest=nil
-                local lastAttempt=0
-                local lastOpen=0
+            local function lootChestPoint(index,point,token)
+                local done={}
+                local completed=0
+                local idleSince=os.clock()
                 while bot.path_running and bot.token==token and not self._closed do
-                    local chest,info=nearbyChestTarget()
-                    -- The [E] prompt can exist without any replicated ChestInfo.
-                    -- Open first, then resolve the chest after ChestView appears.
-                    if not chest and not chestPanelVisible() then
-                        local now=os.clock()
-                        if now-lastOpen>=1.0 then
-                            lastOpen=now
-                            uiStatus:SetText("Path bot: Chest "..index.." - pressing E")
-                            openNearbyChest(nil)
-                        end
-                    elseif not chest and chestPanelVisible() then
-                        local picker=manager._features and manager._features.InstantChestPickup
-                        if picker then
-                            local ok,active=pcall(function() return picker:_findChest() end)
-                            if ok then chest=active end
-                        end
-                    end
-                    if not chest then
-                        if seenChest and (not lastChest or not lastChest:IsDescendantOf(workspace)
-                            or collectedSomething or WorldProgress:IsCollected("Chest",lastChest)) then
+                    local targets=nearbyChestTargets(point.position,done)
+                    if #targets==0 then
+                        if completed>0 or os.clock()-idleSince>=2.0 then
+                            uiStatus:SetText("Path bot: Chest "..index.." - cleared "..completed.." nearby")
                             return true
                         end
-                        uiStatus:SetText("Path bot: Chest "..index.." - waiting for nearby chest")
+                        uiStatus:SetText("Path bot: Chest "..index.." - scanning within 19 studs")
                         task.wait(0.25)
                     else
-                        seenChest=true
-                        lastChest=chest
-                        if not chest:IsDescendantOf(workspace)
-                            or WorldProgress:IsCollected("Chest",chest) then
-                            return true
-                        end
-                        local now=os.clock()
-                        if not chestPanelVisible() and now-lastOpen>=1.0 then
-                            uiStatus:SetText("Path bot: Chest "..index.." - opening (E)")
-                            lastOpen=now
-                            openNearbyChest(info)
-                        elseif chestPanelVisible() and now-lastAttempt>=0.65 then
-                            lastAttempt=now
-                            uiStatus:SetText("Path bot: Chest "..index.." - collecting all")
-                            local ok,accepted,count,remaining=pcall(function()
-                                local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules",2)
-                                return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",chest)
-                            end)
-                            if ok and accepted and type(count)=="number" and count>0 then
-                                collectedSomething=true
-                                if type(remaining)=="table" and next(remaining)==nil then
-                                    pcall(function() WorldProgress:Mark("Chest",chest) end)
-                                    pcall(function()
-                                        local modules=game:GetService("ReplicatedStorage").Modules
-                                        require(modules.UI.ChestView).Close()
-                                    end)
-                                    return true
-                                end
+                        idleSince=os.clock()
+                        local target=targets[1]
+                        local chest=target.chest
+                        local root,human=rootAndHuman()
+                        if not root or not human or human.Health<=0 then return false end
+                        -- A 19-stud search radius does not mean E works at 19
+                        -- studs. Walk toward each chest until interaction range.
+                        local distance=(root.Position-target.position).Magnitude
+                        if distance>7 then
+                            local delta=root.Position-target.position
+                            local dir=delta.Magnitude>0.1 and delta.Unit or Vector3.new(0,0,1)
+                            local approach=target.position+dir*5
+                            uiStatus:SetText("Path bot: Chest "..index.." - approaching "..(completed+1))
+                            local ok,reason=moveToPoint(index,{position=approach},token)
+                            if not ok then
+                                tell("Chest approach failed: "..tostring(reason))
+                                return false
                             end
                         end
-                        task.wait(0.16)
+                        local opened=false
+                        local nextOpen=0
+                        local lastClaim=0
+                        local started=os.clock()
+                        while bot.path_running and bot.token==token and not self._closed do
+                            if not chest:IsDescendantOf(workspace) then
+                                done[chest]=true
+                                completed+=1
+                                break
+                            end
+                            if WorldProgress:IsCollected("Chest",chest) then
+                                done[chest]=true
+                                completed+=1
+                                break
+                            end
+                            local now=os.clock()
+                            if chestPanelVisible() then
+                                opened=true
+                                if now-lastClaim>=0.7 then
+                                    lastClaim=now
+                                    uiStatus:SetText("Path bot: Chest "..index.." - looting "..(completed+1))
+                                    local picker=manager._features and manager._features.InstantChestPickup
+                                    local active=nil
+                                    if picker then
+                                        local ok,obj=pcall(function() return picker:_activeChest() end)
+                                        if ok then active=obj end
+                                    end
+                                    local current=active or chest
+                                    local ok,accepted,count,remaining=pcall(function()
+                                        local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules",2)
+                                        return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",current)
+                                    end)
+                                    if ok and accepted and type(count)=="number" and count>0
+                                        and type(remaining)=="table" and next(remaining)==nil then
+                                        done[chest]=true
+                                        pcall(function() WorldProgress:Mark("Chest",chest) end)
+                                        pcall(function()
+                                            local modules=game:GetService("ReplicatedStorage").Modules
+                                            require(modules.UI.ChestView).Close()
+                                        end)
+                                        completed+=1
+                                        break
+                                    end
+                                end
+                            elseif opened then
+                                -- If the panel closed without confirmed loot,
+                                -- attempt the interaction again, not a false success.
+                                opened=false
+                            end
+                            if not chestPanelVisible() and now-nextOpen>=1.0 then
+                                nextOpen=now
+                                uiStatus:SetText("Path bot: Chest "..index.." - pressing E ("..(completed+1)..")")
+                                openNearbyChest(target.info)
+                            end
+                            if now-started>20 then
+                                uiStatus:SetText("Path bot: Chest "..index.." - waiting for confirmed loot")
+                                started=now
+                            end
+                            task.wait(0.16)
+                        end
                     end
                 end
                 return false
@@ -11747,7 +11800,7 @@ function Window.new(manager, placeId)
                             -- A blue trinket point is now a chest-loot checkpoint.
                             -- Resume only after the server reports no remaining loot
                             -- or the chest is confirmed gone/collected.
-                            if not lootChestPoint(index,token) then return end
+                            if not lootChestPoint(index,point,token) then return end
                         end
                     end
                     if not bot.loop_path or testMode then break end
