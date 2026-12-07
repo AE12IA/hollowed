@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-remove-fly-glide-ui-158
--- ReleaseNumber: 158
+-- Revision: hydroxide-saved-path-speed-159
+-- ReleaseNumber: 159
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 158)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-158")
+    self._gui:SetAttribute("HOLLOWED_Release", 159)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-159")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-158")
+    configurationBox:AddLabel("color-v1 / JOIN-159")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11301,6 +11301,7 @@ function Window.new(manager, placeId)
                 return names
             end
             local selectedPath=""
+            local savedSpeedSlider
             local savedDropdown
             local function refreshPaths()
                 local names=listPaths()
@@ -11326,6 +11327,7 @@ function Window.new(manager, placeId)
                     })
                 end
                 data.settings.loop_path=bot.loop_path
+                data.settings.tween_speed=math.clamp(tonumber(bot.tween_speed) or 100,10,300)
                 local success,why=pcall(function()
                     writefile(fileFolder.."/"..name..".json",Http:JSONEncode(data))
                 end)
@@ -11364,6 +11366,16 @@ function Window.new(manager, placeId)
                 end
                 if #points==0 then tell("Path contains no valid points");return end
                 bot.path_points=points
+                -- Old saved paths without speed remain compatible and keep
+                -- the current slider speed.
+                local savedSettings=type(data.settings)=="table" and data.settings or {}
+                local speed=tonumber(savedSettings.tween_speed)
+                if speed and speed==speed then
+                    bot.tween_speed=math.clamp(speed,10,300)
+                    if savedSpeedSlider then
+                        pcall(function() savedSpeedSlider:SetValue(bot.tween_speed) end)
+                    end
+                end
                 setPathName(name)
                 selectedPath=name
                 nameInput:SetValue(name)
@@ -11419,7 +11431,7 @@ function Window.new(manager, placeId)
                 Tooltip="Original HYDROXIDE-style direct CFrame tween between route points at the chosen speed, with temporary local noclip. May cause severe server rubberbanding. Turn off to use ordinary walking.",
                 Callback=function(value) bot.hydroxide_tween=value==true end,
             })
-            routeBox:AddSlider("HOLLOWED_BotTweenSpeed",{
+            savedSpeedSlider=routeBox:AddSlider("HOLLOWED_BotTweenSpeed",{
                 Text="HYDROXIDE Path Speed",
                 Default=100,Min=10,Max=300,Rounding=0,
                 Tooltip="CFrame tween speed in studs/s (HYDROXIDE default: 100). Experimental; not server-authorized movement.",
