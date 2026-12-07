@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-scan-throttle-157
--- ReleaseNumber: 157
+-- Revision: hydroxide-remove-fly-glide-ui-158
+-- ReleaseNumber: 158
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 157)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-157")
+    self._gui:SetAttribute("HOLLOWED_Release", 158)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-158")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-157")
+    configurationBox:AddLabel("color-v1 / JOIN-158")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11950,15 +11950,7 @@ function Window.new(manager, placeId)
     local flyOrientation=nil
     local flyOriginal=nil
     local flyWindowFocused=true
-    local flyStatus=movementBox:AddLabel("Fly: Off")
-    movementBox:AddSlider("HOLLOWED_FlySpeed",{
-        Text="Fly Speed",
-        Default=40,Min=10,Max=100,Rounding=0,
-        Tooltip="Camera-relative flying speed in studs/second. Does not bypass server movement checks.",
-        Callback=function(value)
-            flySpeed=math.clamp(tonumber(value) or 40,10,100)
-        end,
-    })
+    local flyStatus={SetText=function() end}
     local function flyStopMotion()
         if flyVelocity then
             pcall(function() flyVelocity:Destroy() end)
@@ -12161,25 +12153,7 @@ function Window.new(manager, placeId)
             flyOrientation.CFrame=CFrame.lookAt(Vector3.zero,planarLook)
         end
     end
-    movementBox:AddToggle("HOLLOWED_TyphoonFly",{
-        Text="Fly",
-        Default=false,
-        Tooltip="WASD move, Space up, Ctrl down. Sets ForceTyphoonWings=true, TyphoonWingsTime=100, MaxFly=100 locally. Does not grant server-authorized flight.",
-        Callback=function(enabled)
-            if self._closed then return end
-            if enabled then
-                if glideTurnOff then glideTurnOff() end
-                flyEnabled=true
-                flyWindowFocused=true
-                flyApply(Players.LocalPlayer.Character)
-                if not flyStartMotion(Players.LocalPlayer.Character) then
-                    flyStatus:SetText("Fly: Waiting for living character")
-                end
-            else
-                flyRestore()
-            end
-        end,
-    })
+    -- Fly controls removed. Controller remains inactive.
     self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function(character)
         if flyEnabled then
             flyStopMotion()
@@ -12225,15 +12199,7 @@ function Window.new(manager, placeId)
     local glideLastDisplay=0
     local glideTracks={}
     local glideState={}
-    local glideStatus=movementBox:AddLabel("Skywalker Glide: Off")
-    movementBox:AddSlider("HOLLOWED_SkywalkerGlideDuration",{
-        Text="Glide Duration (test)",
-        Default=8,Min=3,Max=15,Rounding=0,
-        Tooltip="Flight duration in seconds (8 is near the observed Skywalker MaxFly). Not server-authorized.",
-        Callback=function(value)
-            glideDuration=math.clamp(tonumber(value) or 8,3,15)
-        end,
-    })
+    local glideStatus={SetText=function() end}
     local function glideRestoreState()
         for instance,record in pairs(glideState) do
             pcall(function()
@@ -12418,22 +12384,7 @@ function Window.new(manager, placeId)
             glideStop("Stopped")
         end
     end
-    movementBox:AddToggle("HOLLOWED_SkywalkerGlide",{
-        Text="Skywalker Glide (Experimental)",
-        Default=false,
-        Tooltip="Jump into open air, press Space again to glide forward for a limited duration. Space again stops. Local movement only.",
-        Callback=function(enabled)
-            if self._closed then return end
-            glideEnabled=enabled==true
-            if glideEnabled then
-                local manual=library.Toggles and library.Toggles.HOLLOWED_TyphoonFly
-                if manual and manual.Value then manual:SetValue(false) end
-                glideStatus:SetText("Skywalker Glide: Ready — jump, then Space")
-            else
-                glideStop()
-            end
-        end,
-    })
+    -- Skywalker Glide controls removed. Controller remains inactive.
     self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
         if not glideEnabled or self._closed or processed then return end
         if input.KeyCode~=Enum.KeyCode.Space then return end
