@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: remove-flight-and-glide-141
--- ReleaseNumber: 141
+-- Revision: chest-edge-follow-142
+-- ReleaseNumber: 142
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 141)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-141")
+    self._gui:SetAttribute("HOLLOWED_Release", 142)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-142")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-141")
+    configurationBox:AddLabel("color-v1 / JOIN-142")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11075,6 +11075,7 @@ function Window.new(manager, placeId)
     local automationBox=automationTab:AddLeftGroupbox("Chest Automation")
     local autoStatus=automationBox:AddLabel("Chest bot: Off")
     local autoStats=automationBox:AddLabel("Collected: 0 | Failed: 0")
+    local autoLastRoute=automationBox:AddLabel("Last route: -")
     local autoRunning=false
     local autoGeneration=0
     local autoCollected=0
@@ -11083,6 +11084,8 @@ function Window.new(manager, placeId)
     local autoMaxRange=1000
     local autoScanAt=-1e9
     local autoCachedChests={}
+    -- Per-chest visited edge segments persist briefly across retries.
+    local autoEdgeMemory=setmetatable({},{__mode="k"})
     local autoMovementBlockers={
         {"HOLLOWED_SpeedBoost","Speed Boost"},
         {"HOLLOWED_ClimbSpeedBoost","Climb Speed Boost"},
@@ -11412,129 +11415,298 @@ function Window.new(manager, placeId)
         end)
         return goals
     end
-    local function autoDetour(params,root,goal)
-        -- Grounded side waypoints are alternatives to a wall or missing floor.
-        -- This is a local walking detour, never a teleport.
-        local delta=Vector3.new(goal.X-root.Position.X,0,
-            goal.Z-root.Position.Z)
-        if delta.Magnitude<1 then return nil end
-        local forward=delta.Unit
-        local side=Vector3.new(-forward.Z,0,forward.X)
-        local candidates={
-            root.Position+side*7+forward*3,
-            root.Position-side*7+forward*3,
-            root.Position+side*12,
-            root.Position-side*12,
-        }
-        local best,bestScore=nil,math.huge
-        for _,candidate in ipairs(candidates) do
-            local support=autoFloorAt(candidate,params,6)
-            if support then
-                local waypoint=support.Position+Vector3.new(0,3,0)
-                if math.abs(waypoint.Y-root.Position.Y)<=4 then
-                    local score=(waypoint-goal).Magnitude
-                    if score<bestScore then best,bestScore=waypoint,score end
-                end
-            end
-        end
-        return best
-    end
-
-    -- A nearby lower ledge can be reached with ordinary walking/falling.
-    -- Only consider real, collidable landing floors after checking height,
-    -- headroom and the line of approach. Never use noclip or root forces.
-    local function autoFindShortDescent(root,destination,params)
-        local upper=autoFloorAt(root.Position,params,7)
-        if not upper then return nil end
-        local planar=Vector3.new(destination.X-root.Position.X,0,
-            destination.Z-root.Position.Z)
-        if planar.Magnitude<2 then return nil end
-        local forward=planar.Unit
-        local side=Vector3.new(-forward.Z,0,forward.X)
-        local best,bestScore=nil,math.huge
-        for _,radius in ipairs({4.5,6.5,9}) do
-            for _,angle in ipairs({0,math.pi/6,-math.pi/6,
-                math.pi/3,-math.pi/3,math.pi/2,-math.pi/2,
-                2*math.pi/3,-2*math.pi/3,math.pi}) do
-                local direction=forward*math.cos(angle)+side*math.sin(angle)
-                local point=root.Position+direction*radius
-                local lower=autoFloorAt(point,params,20)
-                if lower and lower.Normal.Y>=0.68 then
-                    local drop=upper.Position.Y-lower.Position.Y
-                    if drop>=2.5 and drop<=9.5 then
-                        local landing=lower.Position+Vector3.new(0,3,0)
-                        local above=workspace:Raycast(lower.Position+Vector3.new(0,0.5,0),
-                            Vector3.new(0,4,0),params)
-                        local across=workspace:Raycast(root.Position+Vector3.new(0,0.7,0),
-                            direction*radius,params)
-                        if not above and not across then
-                            local score=(landing-destination).Magnitude
-                                +radius*0.2 + drop*0.5
-                                +math.max(0,-direction:Dot(forward))*12
-                            if score<bestScore then
-                                best=landing
-                                bestScore=score
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return best
-    end
+    -- Edge-following fallback: pathfinding is always attempted first.
+    -- Edge tracing is bounded, samples collidable geometry at most 5-10 Hz
+    -- during movement, and remembers visited directed edge segments.
     local function autoShortDescent(landing,params,char,human,root,token)
         local started=os.clock()
-        local startedY=root.Position.Y
-        local prior=root.Position
-        local priorTime=started
-        local unsupportedSince=nil
-        autoStatus:SetText("Chest bot: Stepping down to lower ground")
+        local startHeight=root.Position.Y
+        local previous=root.Position
+        local previousAt=started
+        local unsupportedAt=nil
+        autoStatus:SetText("Chest bot: Natural descent to nearby lower platform")
         while autoRunning and token==autoGeneration and not self._closed do
-            if Players.LocalPlayer.Character~=char or human.Health<=0 then
-                return false,"Character changed"
+            if char~=Players.LocalPlayer.Character or human.Health<=0 then
+                return false,"Character changed during descent"
             end
             if autoMovementConflict() then return false,"Movement toggle active" end
             local now=os.clock()
             local current=root.Position
-            local dt=now-priorTime
+            local dt=now-previousAt
             if dt>0 and dt<0.7 then
-                local actual=(current-prior).Magnitude
-                local allowed=math.max(25,
+                local actual=(current-previous).Magnitude
+                local expected=math.max(25,
                     math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
-                if actual>allowed then
+                if actual>expected then
                     autoStopAt(root,human)
                     return false,"Position correction detected"
                 end
             end
-            prior,priorTime=current,now
+            previous,previousAt=current,now
             if root.Anchored or human.PlatformStand
                 or human:GetState()==Enum.HumanoidStateType.Physics then
                 autoStopAt(root,human)
                 return false,"Game controls character movement"
             end
             if (current-landing).Magnitude<=4.2
-                and current.Y<=startedY-1.6
+                and current.Y<startHeight-1.6
                 and human.FloorMaterial~=Enum.Material.Air then
                 autoStopAt(root,human)
                 return true
             end
-            if now-started>2.8 then
+            if now-started>3 then
                 autoStopAt(root,human)
-                return false,"Lower ledge not reachable by walking"
+                return false,"Descent did not reach stable lower ground"
             end
             if autoFloorAt(current,params,6) then
-                unsupportedSince=nil
+                unsupportedAt=nil
             else
-                unsupportedSince=unsupportedSince or now
-                if now-unsupportedSince>1.0 then
+                unsupportedAt=unsupportedAt or now
+                if now-unsupportedAt>1.0 then
                     autoStopAt(root,human)
-                    return false,"Unsupported descent"
+                    return false,"Descent had no supporting floor"
                 end
             end
+            -- Normal Humanoid navigation only: no CFrame, noclip or forces.
             human:MoveTo(landing)
             task.wait(0.13)
         end
         return false,"Stopped"
+    end
+
+    local function autoTraceEdge(goal,destination,params,char,human,root,token,started,memory)
+        local traceBegin=os.clock()
+        local scanCache={}
+        local cacheEntries=0
+        local traceSteps=0
+        local lastReason="No edge found"
+        local function key(position,spacing)
+            return string.format("%d:%d:%d",
+                math.floor(position.X/spacing+0.5),
+                math.floor(position.Y/spacing+0.5),
+                math.floor(position.Z/spacing+0.5))
+        end
+        local function planarToward(from,to)
+            local v=Vector3.new(to.X-from.X,0,to.Z-from.Z)
+            return v.Magnitude>0.1 and v.Unit or Vector3.new(1,0,0)
+        end
+        local function sampledFloor(point,depth)
+            -- 0.65-second, 2-stud quantized floor cache, confined to this trace.
+            -- Re-scan frequently enough to accommodate streamed-in terrain.
+            local now=os.clock()
+            local k=key(point,1.8)..":"..tostring(depth)
+            local saved=scanCache[k]
+            if saved and now-saved.at<0.65 then return saved.hit or nil end
+            local hit=autoFloorAt(point,params,depth)
+            if cacheEntries>=190 then scanCache={};cacheEntries=0 end
+            scanCache[k]={at=now,hit=hit or false}
+            cacheEntries+=1
+            return hit
+        end
+        local function safeLevel(current,point)
+            local base=sampledFloor(current,7)
+            if not base then return false end
+            local delta=point-current
+            for _,factor in ipairs({0.33,0.66,1}) do
+                local floor=sampledFloor(current+delta*factor,8)
+                if not floor or math.abs(floor.Position.Y-base.Position.Y)>2.5
+                    or floor.Normal.Y<0.58 then return false end
+            end
+            local cast=workspace:Raycast(current+Vector3.new(0,0.65,0),
+                delta,params)
+            return not (cast and cast.Normal.Y<0.4)
+        end
+        local function scanBoundary(current,preferred,previousNormal)
+            local upper=sampledFloor(current,7)
+            if not upper then return nil end
+            local selected=nil
+            local bestScore=-math.huge
+            -- Twelve radial probes expose drops and vertical obstacles.
+            -- Their direction becomes the outward edge normal.
+            for index=0,11 do
+                local angle=index*math.pi/6
+                local outward=Vector3.new(math.cos(angle),0,math.sin(angle))
+                local far=sampledFloor(current+outward*5.4,14)
+                local cliff=not far or upper.Position.Y-far.Position.Y>2.7
+                local wall=false
+                if not cliff then
+                    local obstruction=workspace:Raycast(
+                        current+Vector3.new(0,0.5,0),outward*3.4,params)
+                    wall=obstruction~=nil and math.abs(obstruction.Normal.Y)<0.38
+                end
+                if cliff or wall then
+                    local score=outward:Dot(preferred)*0.85
+                        +(previousNormal and outward:Dot(previousNormal)*1.25 or 0)
+                        +(cliff and 0.35 or 0)
+                    if score>bestScore then
+                        bestScore=score
+                        selected={normal=outward,floor=upper,isCliff=cliff}
+                    end
+                end
+            end
+            return selected
+        end
+        local function nearbyDescent(current,edge)
+            if not edge.isCliff then return nil end
+            local outward=edge.normal
+            local tangent=Vector3.new(-outward.Z,0,outward.X)
+            local best,bestScore=nil,math.huge
+            for _,radius in ipairs({4.5,6.5,8}) do
+                for _,bias in ipairs({0,0.35,-0.35,0.7,-0.7}) do
+                    local direction=outward*math.cos(bias)+tangent*math.sin(bias)
+                    local spot=current+direction*radius
+                    local lower=sampledFloor(spot,16)
+                    if lower and lower.Normal.Y>=0.65 then
+                        local drop=edge.floor.Position.Y-lower.Position.Y
+                        if drop>=2.6 and drop<=8.5 then
+                            local landing=lower.Position+Vector3.new(0,3,0)
+                            local up=workspace:Raycast(lower.Position+Vector3.new(0,0.45,0),
+                                Vector3.new(0,3.8,0),params)
+                            local across=workspace:Raycast(current+Vector3.new(0,0.65,0),
+                                landing-current,params)
+                            if not up and not (across and across.Normal.Y<0.45) then
+                                local score=(landing-destination).Magnitude
+                                    +radius*0.4+drop*0.8
+                                local k=key(landing,3)
+                                if not memory.failedLandings[k] and score<bestScore then
+                                    best,bestScore=landing,score
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return best
+        end
+        local function moveSupported(point)
+            if not safeLevel(root.Position,point) then
+                return false,"Unsafe edge transition"
+            end
+            return autoWalkTo(point,params,char,human,root,token,started,nil,false)
+        end
+        local function validSession()
+            if not autoRunning or autoGeneration~=token or self._closed then
+                return false,"Stopped"
+            end
+            if char~=Players.LocalPlayer.Character or human.Health<=0 then
+                return false,"Character changed"
+            end
+            if autoMovementConflict() then return false,"Movement toggle active" end
+            if os.clock()-started>75 then return false,"Navigation time budget"
+            end
+            if os.clock()-traceBegin>43 then return false,"Edge tracing time budget" end
+            return true
+        end
+        local preferred=planarToward(root.Position,destination)
+        local edge=scanBoundary(root.Position,preferred,nil)
+        -- If we are in the middle of a broad platform, walk cautiously
+        -- toward the destination until an edge/wall is within probe range.
+        if not edge then
+            for _=1,8 do
+                local active,why=validSession()
+                if not active then return false,why end
+                local start=root.Position
+                local direction=planarToward(start,destination)
+                local candidate=start+direction*3.2
+                if not safeLevel(start,candidate) then
+                    lastReason="No supported approach to the boundary"
+                    break
+                end
+                local moved,reason=moveSupported(candidate)
+                if not moved then lastReason=reason;break end
+                traceSteps+=1
+                edge=scanBoundary(root.Position,direction,nil)
+                if edge then break end
+            end
+        end
+        if not edge then
+            autoStopAt(root,human)
+            return traceSteps>0,"No nearby edge; route needs replanning"
+        end
+        -- Keep a consistent left/right tracing orientation as the normal
+        -- turns around corners. Try the other side if the first loops.
+        local firstTangent=Vector3.new(-edge.normal.Z,0,edge.normal.X)
+        local firstSign=firstTangent:Dot(preferred)>=0 and 1 or -1
+        for pass=1,2 do
+            local side=pass==1 and firstSign or -firstSign
+            local previousNormal=nil
+            for step=1,21 do
+                local active,why=validSession()
+                if not active then autoStopAt(root,human);return false,why end
+                local current=root.Position
+                if (current-destination).Magnitude<=15 then
+                    autoStopAt(root,human)
+                    return true,"Chest interaction range reached"
+                end
+                preferred=planarToward(current,destination)
+                edge=scanBoundary(current,preferred,previousNormal)
+                if not edge then
+                    autoStopAt(root,human)
+                    return traceSteps>0,"Boundary ended - replan from current platform"
+                end
+                previousNormal=edge.normal
+                local edgeId=key(current,3.5)..":"..tostring(side)
+                local visits=memory.visited[edgeId] or 0
+                if visits>=2 then
+                    lastReason="Visited edge segment again"
+                    break
+                end
+                memory.visited[edgeId]=visits+1
+                memory.edgeCount+=1
+                local landing=nearbyDescent(current,edge)
+                if landing then
+                    local dropped,reason=autoShortDescent(
+                        landing,params,char,human,root,token)
+                    if dropped then
+                        memory.descents+=1
+                        autoStatus:SetText("Chest bot: Descended - replanning ground route")
+                        return true,"Reached a lower platform"
+                    end
+                    memory.failedLandings[key(landing,3)]=true
+                    if reason=="Position correction detected"
+                        or reason=="Movement toggle active"
+                        or reason=="Game controls character movement" then
+                        return false,reason
+                    end
+                    lastReason=reason or lastReason
+                end
+                local outward=edge.normal
+                local tangent=Vector3.new(-outward.Z,0,outward.X)*side
+                -- Move tangentially and keep a 2.5-5 stud inset from the edge.
+                local inner=sampledFloor(current+outward*2.7,8)
+                local nearCliff=not inner
+                    or edge.floor.Position.Y-inner.Position.Y>2.0
+                local inset=nearCliff and 1.5 or 0.45
+                local nextPoint=current+tangent*3.8-outward*inset
+                if not safeLevel(current,nextPoint) then
+                    nextPoint=current+tangent*2.9-outward*2.0
+                end
+                if not safeLevel(current,nextPoint) then
+                    lastReason="Corner has no supported tangent"
+                    break
+                end
+                autoStatus:SetText(string.format(
+                    "Chest bot: Edge %s %d/21 | visited %d | drops %d",
+                    side==1 and "left" or "right",step,memory.edgeCount,memory.descents))
+                local moved,reason=moveSupported(nextPoint)
+                if not moved then
+                    lastReason=reason or "Edge movement blocked"
+                    if reason=="Position correction detected"
+                        or reason=="Movement toggle active" then
+                        return false,reason
+                    end
+                    break
+                end
+                traceSteps+=1
+                if traceSteps>=29 then
+                    autoStopAt(root,human)
+                    return true,"Edge travel budget reached - replan"
+                end
+            end
+        end
+        autoStopAt(root,human)
+        return traceSteps>0,string.format(
+            "Edge traced %d steps; %s",traceSteps,lastReason)
     end
     local function autoNavigate(target,token)
         local char=Players.LocalPlayer.Character
@@ -11544,17 +11716,17 @@ function Window.new(manager, placeId)
             return false,"No living character"
         end
         local started=os.clock()
-        local destination=autoTargetPosition(target)
-        if not destination then return false,"Chest streamed out" end
-        if (destination-root.Position).Magnitude<=9 then return true end
         local params=autoRayParams(char)
-        local goals=autoApproachGoals(destination,params,root)
-        if #goals==0 then return false,"No accessible ground by chest" end
-        local lastReason="No walkable route"
-        local detoursUsed=0
-        local descentsUsed=0
-        local attempts=math.min(#goals,7)
-        for index=1,attempts do
+        local memory=autoEdgeMemory[target]
+        if not memory or os.clock()-memory.lastAttempt>100 then
+            memory={visited={},failedLandings={},edgeCount=0,descents=0,
+                lastAttempt=os.clock()}
+            autoEdgeMemory[target]=memory
+        end
+        memory.lastAttempt=os.clock()
+        local goalAttempts={}
+        local reason="No reachable route"
+        for phase=1,4 do
             if not autoRunning or autoGeneration~=token or self._closed then
                 return false,"Stopped"
             end
@@ -11562,91 +11734,71 @@ function Window.new(manager, placeId)
             if Players.LocalPlayer.Character~=char or human.Health<=0 then
                 return false,"Character changed"
             end
-            if os.clock()-started>70 then return false,"Navigation timeout" end
-            destination=autoTargetPosition(target)
-            if not destination then return false,"Chest streamed out" end
-            local goal=goals[index]
-            autoStatus:SetText("Chest bot: Searching ground route "..index.."/"..attempts)
-            local reached,reason=autoWalkPath(goal,params,char,human,root,token,started)
-            if reached then
-                local currentDestination=autoTargetPosition(target)
-                if currentDestination and (currentDestination-root.Position).Magnitude<=15 then
-                    return true
-                end
-                reason="Route ended outside interaction range"
+            if os.clock()-started>75 then
+                return false,"Navigation time budget exceeded"
             end
-            lastReason=reason or lastReason
-            if reason=="Position correction detected" or reason=="Movement toggle active"
+            local targetPos=autoTargetPosition(target)
+            if not targetPos then return false,"Chest streamed out" end
+            if (targetPos-root.Position).Magnitude<=9 then return true end
+            -- Recompute approach points after every edge trace or descent;
+            -- do not reuse stale goals from a different platform.
+            local goals=autoApproachGoals(targetPos,params,root)
+            local attempted=0
+            for _,goal in ipairs(goals) do
+                if attempted>=4 then break end
+                local routeKey=string.format("%d:%d:%d@%d:%d:%d",
+                    math.floor(goal.X/4),math.floor(goal.Y/4),
+                    math.floor(goal.Z/4),math.floor(root.Position.X/8),
+                    math.floor(root.Position.Y/8),math.floor(root.Position.Z/8))
+                if not goalAttempts[routeKey] then
+                    goalAttempts[routeKey]=true
+                    attempted+=1
+                    autoStatus:SetText(string.format(
+                        "Chest bot: Ground path %d/4 (phase %d/4)",attempted,phase))
+                    local arrived,why=autoWalkPath(
+                        goal,params,char,human,root,token,started)
+                    if arrived then
+                        local pos=autoTargetPosition(target)
+                        if pos and (pos-root.Position).Magnitude<=15 then
+                            autoStopAt(root,human)
+                            return true
+                        end
+                        reason="Path ended outside chest interaction range"
+                    else
+                        reason=why or reason
+                    end
+                    if reason=="Position correction detected"
+                        or reason=="Movement toggle active"
+                        or reason=="Game controls character movement"
+                        or reason=="Character changed" or reason=="Stopped" then
+                        autoStopAt(root,human)
+                        return false,reason
+                    end
+                end
+            end
+            if phase>=4 then break end
+            local originalPos=root.Position
+            local edgeGoal=goals[1] or targetPos
+            autoStatus:SetText("Chest bot: Scanning edges for alternate route")
+            local traced,why=autoTraceEdge(
+                edgeGoal,targetPos,params,char,human,root,token,started,memory)
+            reason=why or reason
+            if reason=="Position correction detected"
+                or reason=="Movement toggle active"
                 or reason=="Game controls character movement"
                 or reason=="Character changed" or reason=="Stopped" then
                 return false,reason
             end
-            -- Prefer a routed ramp or stairs. If pathfinding cannot reach a
-            -- chest well below us, test for a SHORT physical step-down and
-            -- replan from its landed position. Never traverse a tall cliff.
-            if descentsUsed<3
-                and (destination.Y<root.Position.Y-4
-                    or (reason=="No walkable route"
-                        and (goal-root.Position).Magnitude>=20))
-                and os.clock()-started<54 then
-                local lower=autoFindShortDescent(root,destination,params)
-                if lower then
-                    local descended,descendReason=autoShortDescent(
-                        lower,params,char,human,root,token)
-                    if descendReason=="Position correction detected" then
-                        return false,descendReason
-                    end
-                    if descended then
-                        descentsUsed+=1
-                        autoStatus:SetText("Chest bot: Lower ground reached, replanning")
-                        local retried,retryReason=autoWalkPath(goal,params,
-                            char,human,root,token,started)
-                        if retried then
-                            local currentDestination=autoTargetPosition(target)
-                            if currentDestination
-                                and (currentDestination-root.Position).Magnitude<=15 then
-                                return true
-                            end
-                        elseif retryReason=="Position correction detected" then
-                            return false,retryReason
-                        end
-                        lastReason=retryReason or "Continue from lower ground"
-                    else
-                        lastReason=descendReason or lastReason
-                    end
-                end
+            if not traced or (root.Position-originalPos).Magnitude<2 then
+                break
             end
-            -- When the path hits a wall/gap, make at most one short, grounded
-            -- lateral detour before recomputing the destination route.
-            local obstruction=reason=="Gap too wide - rerouting"
-                or reason=="High wall - seeking alternative route"
-                or reason=="Route blocked" or reason=="Movement blocked"
-            if obstruction and detoursUsed<2 and os.clock()-started<55 then
-                local detour=autoDetour(params,root,goal)
-                if detour then
-                    detoursUsed+=1
-                    autoStatus:SetText("Chest bot: Looking around obstacle")
-                    local passed,detourReason=autoWalkPath(detour,params,
-                        char,human,root,token,started)
-                    if passed then
-                        local retried,retryReason=autoWalkPath(goal,params,
-                            char,human,root,token,started)
-                        if retried then
-                            local currentDestination=autoTargetPosition(target)
-                            if currentDestination
-                                and (currentDestination-root.Position).Magnitude<=15 then
-                                return true
-                            end
-                        elseif retryReason=="Position correction detected" then
-                            return false,retryReason
-                        end
-                    elseif detourReason=="Position correction detected" then
-                        return false,detourReason
-                    end
-                end
-            end
+            -- A successful trace means we moved on real ground or descended.
+            -- Run the ordinary pathfinder again from the new platform.
         end
-        return false,"No safe approach ("..lastReason..")"
+        autoStopAt(root,human)
+        return false,string.format(
+            "No safe approach: %s (%d edge segments, %d descents)",
+            reason,memory.edgeCount,memory.descents)
     end
     local function autoInteract(chest)
         local char=Players.LocalPlayer.Character
@@ -11745,6 +11897,7 @@ function Window.new(manager, placeId)
                     local reached,reason=autoNavigate(chest,token)
                     if not autoRunning or autoGeneration~=token then break end
                     if reason=="Position correction detected" then
+                        autoLastRoute:SetText("Last route: "..tostring(reason))
                         local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
                         if toggle and toggle.Value then toggle:SetValue(false)
                         else autoStop() end
@@ -11756,15 +11909,18 @@ function Window.new(manager, placeId)
                         local collected,msg=autoInteract(chest)
                         if not autoRunning or autoGeneration~=token then break end
                         if collected then
+                            autoLastRoute:SetText("Last route: collected chest")
                             autoCollected+=1
                             autoIgnored[chest]=true
                             autoStatus:SetText("Chest bot: "..msg)
                         else
+                            autoLastRoute:SetText("Last route: "..tostring(msg):sub(1,96))
                             autoFailed+=1
                             autoIgnored[chest]=os.clock()+60
                             autoStatus:SetText("Chest bot: "..msg)
                         end
                     else
+                        autoLastRoute:SetText("Last route: "..tostring(reason):sub(1,105))
                         if reason~="Movement toggle active" then
                             autoFailed+=1
                             -- Terrain failures retry sooner than an unopened
@@ -11780,9 +11936,9 @@ function Window.new(manager, placeId)
         end
     end
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
-        Text="Auto Collect Chests (Safe Descent)",
+        Text="Auto Collect Chests (Edge Navigation)",
         Default=false,
-        Tooltip="Walks on real terrain; detects nearby lower ledges and short descents, then replans. Finds chests farther away. No forced flight or noclip.",
+        Tooltip="Ground-first pathfinding. Follows detected terrain edges, traces corners, remembers failed segments, uses verified short descents, and replans after changes. No noclip or flight.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
