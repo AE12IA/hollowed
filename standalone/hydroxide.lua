@@ -11205,7 +11205,7 @@ function Window.new(manager, placeId)
 
     local autoMotion={speeds=setmetatable({},{__mode="k"}),failedJumps={},
         maxAir=2.5,airTimedOut=false,allowPhase=true,allowHover=true,
-        phaseCleanup=nil,hoverCleanup=nil,lastHover=-1e9}
+        phaseCleanup=nil,hoverCleanup=nil,lastHover=-1e9,rollback=false}
     automationBox:AddToggle("HOLLOWED_AutoChestGroundPhase",{
         Text="Ground Wall Phase (Experimental)",
         Default=true,
@@ -11252,6 +11252,7 @@ function Window.new(manager, placeId)
         if autoMotion.hoverCleanup then pcall(autoMotion.hoverCleanup) end
         table.clear(autoMotion.failedJumps)
         autoMotion.airTimedOut=false
+        autoMotion.rollback=false
         local char=Players.LocalPlayer.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
@@ -11535,6 +11536,7 @@ function Window.new(manager, placeId)
             if dt>0 and dt<0.65 and (current-lastPosition).Magnitude
                 >math.max(18,human.WalkSpeed*dt*3+9) then
                 reason="Position correction during wall phase"
+                autoMotion.rollback=true
                 break
             end
             if (current-lastPosition).Magnitude>0.6 then progress=now end
@@ -11667,6 +11669,7 @@ function Window.new(manager, placeId)
             if dt>0 and dt<0.7 and (current-lastPosition).Magnitude
                 >math.max(30,root.AssemblyLinearVelocity.Magnitude*dt*2.7+14) then
                 reason="Position correction during short hover"
+                autoMotion.rollback=true
                 break
             end
             lastPosition,lastTime=current,now
@@ -11794,7 +11797,29 @@ function Window.new(manager, placeId)
                     end
                 end
                 if kind then
-                    local ok,reason=autoMotion.jump(point,params,char,human,root,token,kind)
+                    local ok,reason=false,"No traversal available"
+                    -- Phase short walls while floor contact remains intact.
+                    -- Otherwise try a normal jump and brief local hover.
+                    if kind=="wall" and autoMotion.allowPhase then
+                        ok,reason=autoMotion.phase(point,params,char,human,root,token)
+                    end
+                    if not ok and not autoMotion.rollback then
+                        ok,reason=autoMotion.jump(
+                            point,params,char,human,root,token,kind)
+                    end
+                    if not ok and not autoMotion.rollback and not autoMotion.airTimedOut
+                        and autoMotion.allowHover then
+                        ok,reason=autoMotion.hover(
+                            point,params,char,human,root,token)
+                    end
+                    if autoMotion.rollback then
+                        autoStopAt(root,human)
+                        return false,"Position correction detected"
+                    end
+                    if autoMotion.airTimedOut then
+                        autoStopAt(root,human)
+                        return false,"Aerial hover limit (2.5s)"
+                    end
                     if not ok then
                         autoStopAt(root,human)
                         return false,kind..": "..tostring(reason)
