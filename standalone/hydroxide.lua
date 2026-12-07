@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: scoped-skywalker-glide-133
--- ReleaseNumber: 133
+-- Revision: isolated-flight-mana-registers-134
+-- ReleaseNumber: 134
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 133)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-133")
+    self._gui:SetAttribute("HOLLOWED_Release", 134)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-134")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-133")
+    configurationBox:AddLabel("color-v1 / JOIN-134")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11593,6 +11593,10 @@ function Window.new(manager, placeId)
     self._manaRun=DirectionalManaRun.new(function(msg)
         if not self._closed then self:Notify(msg) end
     end)
+    -- Separate function scope: flight feature locals must not consume
+    -- Window.new's Luau register budget (max 200 local registers).
+    do
+        (function()
     -- Client-side experimental Skywalker flight state. Keep the two Typhoon
     -- NumberValues at 100 and ForceTyphoonWings BoolValue true while flying.
     -- Motion still uses the existing local velocity controller; these values
@@ -12120,6 +12124,9 @@ function Window.new(manager, placeId)
         glideStop()
     end
     end -- Skywalker Glide local scope
+
+        end)()
+    end
 
     addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
@@ -13142,6 +13149,10 @@ function Window.new(manager, placeId)
         end
     end
 
+    -- Register-preserving wrapper only. Better Mana Charge and Attack Mana
+    -- Charge bodies below are intentionally unchanged.
+    do
+        (function()
     -- Better Mana Charge: HYDROXIDE's ping-adjusted missing-Charge loop,
     -- adapted to this game's decompiled ManaLoad RemoteFunction.
     -- No synthetic key events, periodic sound scans, or blind RP retries.
@@ -13433,6 +13444,9 @@ function Window.new(manager, placeId)
         if attackManaGHeld then stopAttackMana() end
     end))
     self._attackManaCleanup=stopAttackMana
+        end)()
+    end
+
     -- Spectate automatically refreshes terrain every 1.5s, at 250 studs.
     -- Keep the panel focused on controls rather than explanatory/debug labels.
     local observeController=manager._features.PlayerESP
