@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-jump-and-landing-143
--- ReleaseNumber: 143
+-- Revision: chest-phase-and-short-hover-144
+-- ReleaseNumber: 144
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 143)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-143")
+    self._gui:SetAttribute("HOLLOWED_Release", 144)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-144")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-143")
+    configurationBox:AddLabel("color-v1 / JOIN-144")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12226,10 +12226,12 @@ function Window.new(manager, placeId)
         end
         memory.lastAttempt=os.clock()
         local goalAttempts={}
+        local usedRouteHover=false
         local reason="No reachable route"
         for phase=1,4 do
+            if autoMotion.rollback then return false,"Position correction detected" end
             if autoMotion.airTimedOut then
-                return false,"Aerial steering limit (2.5s)"
+                return false,"Aerial hover limit (2.5s)"
             end
             if not autoRunning or autoGeneration~=token or self._closed then
                 return false,"Stopped"
@@ -12271,7 +12273,8 @@ function Window.new(manager, placeId)
                     else
                         reason=why or reason
                     end
-                    if autoMotion.airTimedOut or reason=="Position correction detected"
+                    if autoMotion.rollback or autoMotion.airTimedOut
+                        or reason=="Position correction detected"
                         or reason=="Movement toggle active"
                         or reason=="Game controls character movement"
                         or reason=="Character changed" or reason=="Stopped" then
@@ -12282,12 +12285,36 @@ function Window.new(manager, placeId)
             end
             if phase>=4 then break end
             local originalPos=root.Position
+            -- One local-hover attempt per chest route when a direct walking
+            -- route cannot be established. Then replan from its landing.
+            if autoMotion.allowHover and not usedRouteHover
+                and (targetPos-root.Position).Magnitude>=14 then
+                usedRouteHover=true
+                local hoverGoal=goals[1] or targetPos
+                autoStatus:SetText("Chest bot: Checking short aerial route")
+                local reached,why=autoMotion.hover(
+                    hoverGoal,params,char,human,root,token)
+                if autoMotion.rollback then return false,"Position correction detected" end
+                if autoMotion.airTimedOut then
+                    return false,"Aerial hover limit (2.5s)"
+                end
+                if reached then
+                    autoStatus:SetText("Chest bot: Landed on new platform - replanning")
+                    local landedTarget=autoTargetPosition(target)
+                    if landedTarget and (landedTarget-root.Position).Magnitude<=15 then
+                        return true
+                    end
+                else
+                    reason=why or reason
+                end
+            end
             local edgeGoal=goals[1] or targetPos
             autoStatus:SetText("Chest bot: Scanning edges for alternate route")
             local traced,why=autoTraceEdge(
                 edgeGoal,targetPos,params,char,human,root,token,started,memory)
             reason=why or reason
-            if autoMotion.airTimedOut or reason=="Position correction detected"
+            if autoMotion.rollback or autoMotion.airTimedOut
+                or reason=="Position correction detected"
                 or reason=="Movement toggle active"
                 or reason=="Game controls character movement"
                 or reason=="Character changed" or reason=="Stopped" then
@@ -12402,9 +12429,12 @@ function Window.new(manager, placeId)
                     autoStatus:SetText("Chest bot: Walking to chest ("..math.floor(dist).." studs)")
                     local reached,reason=autoNavigate(chest,token)
                     if not autoRunning or autoGeneration~=token then break end
-                    if reason=="Position correction detected" or autoMotion.airTimedOut then
-                        local stopReason=autoMotion.airTimedOut
-                            and "Aerial steering limit (2.5s)" or reason
+                    if reason=="Position correction detected"
+                        or autoMotion.rollback or autoMotion.airTimedOut then
+                        local stopReason=autoMotion.rollback
+                            and "Position correction detected"
+                            or (autoMotion.airTimedOut
+                                and "Aerial hover limit (2.5s)" or reason)
                         autoLastRoute:SetText("Last route: "..tostring(stopReason))
                         local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
                         if toggle and toggle.Value then toggle:SetValue(false)
@@ -12446,13 +12476,14 @@ function Window.new(manager, placeId)
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
         Text="Auto Collect Chests (Edge Navigation)",
         Default=false,
-        Tooltip="18% gentle walking boost, monitored normal jumps (2.5s steering limit), stable landing checks, edge-following and retry memory. No sustained flight.",
+        Tooltip="Normal walking, selective noclip through short walls while grounded, and up to 2.5s local hover to checked landing. Experimental; server may correct.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
             autoMotion.airTimedOut=false
+            autoMotion.rollback=false
             autoGeneration+=1
             autoStatus:SetText("Chest bot: Scanning safe walking routes...")
             task.spawn(autoLoop,autoGeneration)
