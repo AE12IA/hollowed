@@ -11210,13 +11210,23 @@ function Window.new(manager, placeId)
         Text="Ground Wall Phase (Experimental)",
         Default=true,
         Tooltip="Briefly ignore collision with one nearby wall while keeping floor collision. Client-only; server may correct movement.",
-        Callback=function(enabled) autoMotion.allowPhase=enabled==true end,
+        Callback=function(enabled)
+            autoMotion.allowPhase=enabled==true
+            if not autoMotion.allowPhase and autoMotion.phaseCleanup then
+                pcall(autoMotion.phaseCleanup)
+            end
+        end,
     })
     automationBox:AddToggle("HOLLOWED_AutoChestShortHover",{
         Text="Short Hover (Max 2.5s)",
         Default=true,
         Tooltip="Use temporary client-side lift only if normal routes fail and a stable landing is detected. Not server-authorized flight.",
-        Callback=function(enabled) autoMotion.allowHover=enabled==true end,
+        Callback=function(enabled)
+            autoMotion.allowHover=enabled==true
+            if not autoMotion.allowHover and autoMotion.hoverCleanup then
+                pcall(autoMotion.hoverCleanup)
+            end
+        end,
     })
     function autoMotion.speed(human)
         if not autoRunning or not human or not human.Parent then return end
@@ -11522,8 +11532,9 @@ function Window.new(manager, placeId)
         local progress=began
         local result=false
         local reason="Wall phase timed out"
-        while active and autoRunning and token==autoGeneration
-            and char==Players.LocalPlayer.Character and human.Health>0 do
+        while active and autoRunning and autoMotion.allowPhase
+            and token==autoGeneration and char==Players.LocalPlayer.Character
+            and human.Health>0 do
             local now=os.clock()
             if now-began>=1.85 then break end
             local current=root.Position
@@ -11657,8 +11668,9 @@ function Window.new(manager, placeId)
         local lastLandingScan=began
         local success=false
         local reason="Aerial hover limit (2.5s)"
-        while active and autoRunning and token==autoGeneration
-            and char==Players.LocalPlayer.Character and human.Health>0 do
+        while active and autoRunning and autoMotion.allowHover
+            and token==autoGeneration and char==Players.LocalPlayer.Character
+            and human.Health>0 do
             local now=os.clock()
             if now-began>=2.4 then
                 autoMotion.airTimedOut=true
