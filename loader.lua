@@ -176,3 +176,228 @@ end
 local verifiedRelease=version
 status("SUCCESS: verified JOIN-"..verifiedRelease.." (source "..sourceId..").", false)
 print("[HOLLOWED] Permanent loader verified JOIN-"..tostring(version)..".")
+
+
+
+-- Client-only, read-only flight telemetry. This cannot access server-only anticheat.
+-- It records probable movement corrections without changing physics or gameplay.
+do
+    local RunService = game:GetService("RunService")
+    if pg then
+        local existing = pg:FindFirstChild("HOLLOWED_FlyTelemetry")
+        if existing then
+            local priorCleanup = existing:FindFirstChild("CleanupSignal")
+            if priorCleanup and priorCleanup:IsA("BindableEvent") then
+                priorCleanup:Fire()
+            end
+            existing:Destroy()
+        end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "HOLLOWED_FlyTelemetry"
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 100001
+        gui.IgnoreGuiInset = true
+        gui.Parent = pg
+
+        local frame = Instance.new("Frame")
+        frame.Name = "TelemetryPanel"
+        frame.Size = UDim2.fromOffset(390, 316)
+        frame.Position = UDim2.new(1, -404, 0, 100)
+        frame.BackgroundColor3 = Color3.fromRGB(25, 27, 34)
+        frame.BorderSizePixel = 0
+        frame.Parent = gui
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 7)
+        corner.Parent = frame
+
+        local function label(name, pos, size, textValue, fontSize)
+            local l = Instance.new("TextLabel")
+            l.Name = name
+            l.Position = pos
+            l.Size = size
+            l.BackgroundTransparency = 1
+            l.TextColor3 = Color3.fromRGB(233, 239, 246)
+            l.Font = Enum.Font.Code
+            l.TextSize = fontSize
+            l.TextWrapped = true
+            l.TextXAlignment = Enum.TextXAlignment.Left
+            l.TextYAlignment = Enum.TextYAlignment.Top
+            l.Text = textValue
+            l.Parent = frame
+            return l
+        end
+        label("Title", UDim2.fromOffset(10, 9), UDim2.fromOffset(310, 22),
+            "HOLLOWED | Client Fly Telemetry", 14)
+        local stats = label("Stats", UDim2.fromOffset(10, 37), UDim2.fromOffset(370, 80),
+            "Waiting for character...", 12)
+
+        local function button(name, txt, pos, size)
+            local b = Instance.new("TextButton")
+            b.Name = name
+            b.Position = pos
+            b.Size = size
+            b.BackgroundColor3 = Color3.fromRGB(53, 58, 68)
+            b.TextColor3 = Color3.fromRGB(242, 245, 249)
+            b.BorderSizePixel = 0
+            b.Font = Enum.Font.Code
+            b.TextSize = 12
+            b.Text = txt
+            b.Parent = frame
+            return b
+        end
+
+        local minimize = button("Minimize", "-", UDim2.new(1, -32, 0, 7), UDim2.fromOffset(24, 23))
+        local copyButton = button("CopyReport", "Copy report", UDim2.fromOffset(10, 280), UDim2.fromOffset(104, 26))
+        local hint = label("Hint", UDim2.fromOffset(123, 283), UDim2.fromOffset(260, 25),
+            "Possible snapback != proof of anticheat", 11)
+        hint.TextColor3 = Color3.fromRGB(183, 190, 202)
+
+        local scroll = Instance.new("ScrollingFrame")
+        scroll.Name = "Events"
+        scroll.Position = UDim2.fromOffset(10, 124)
+        scroll.Size = UDim2.fromOffset(370, 149)
+        scroll.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
+        scroll.BorderSizePixel = 0
+        scroll.ScrollBarThickness = 4
+        scroll.CanvasSize = UDim2.fromOffset(0, 150)
+        scroll.Parent = frame
+
+        local logText = Instance.new("TextLabel")
+        logText.Name = "EventText"
+        logText.Position = UDim2.fromOffset(5, 5)
+        logText.Size = UDim2.new(1, -12, 0, 140)
+        logText.BackgroundTransparency = 1
+        logText.TextColor3 = Color3.fromRGB(213, 227, 236)
+        logText.Font = Enum.Font.Code
+        logText.TextSize = 11
+        logText.TextWrapped = true
+        logText.TextXAlignment = Enum.TextXAlignment.Left
+        logText.TextYAlignment = Enum.TextYAlignment.Top
+        logText.Text = ""
+        logText.Parent = scroll
+
+        local connections = {}
+        local closed = false
+        local function cleanup()
+            if closed then return end
+            closed = true
+            for _, connection in ipairs(connections) do
+                connection:Disconnect()
+            end
+        end
+        local cleanupSignal = Instance.new("BindableEvent")
+        cleanupSignal.Name = "CleanupSignal"
+        cleanupSignal.Parent = gui
+        table.insert(connections, cleanupSignal.Event:Connect(cleanup))
+        table.insert(connections, gui.Destroying:Connect(cleanup))
+
+        local started = os.clock()
+        local events = {}
+        local snapshot = "Waiting for a character"
+        local snapbacks = 0
+        local function refreshLog()
+            logText.Text = table.concat(events, "\n")
+            local height = math.max(140, #events * 32)
+            logText.Size = UDim2.new(1, -12, 0, height)
+            scroll.CanvasSize = UDim2.fromOffset(0, height + 10)
+            scroll.CanvasPosition = Vector2.zero
+        end
+        local function record(message)
+            local event = string.format("+%.1fs %s", os.clock() - started, message)
+            table.insert(events, 1, event)
+            if #events > 100 then table.remove(events) end
+            refreshLog()
+        end
+
+        local minimized = false
+        table.insert(connections, minimize.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            minimize.Text = minimized and "+" or "-"
+            frame.Size = UDim2.fromOffset(390, minimized and 113 or 316)
+            scroll.Visible = not minimized
+            copyButton.Visible = not minimized
+            hint.Visible = not minimized
+        end))
+        table.insert(connections, copyButton.MouseButton1Click:Connect(function()
+            local report = "HOLLOWED client-only movement report\nRelease JOIN-" .. tostring(version)
+                .. "\n" .. snapshot .. "\n" .. table.concat(events, "\n")
+            local clipboard = setclipboard or toclipboard
+            if type(clipboard) == "function" then
+                local success = pcall(clipboard, report)
+                record(success and "Report copied to clipboard" or "Clipboard failed")
+            else
+                record("Clipboard unavailable in this client")
+            end
+        end))
+
+        local lastRoot, lastPos, lastVelocity, lastSample
+        local lastState, lastAnchored, lastFloor
+        local lastFlagAt, lastUI = 0, 0
+        record("Read-only monitoring enabled (server state not visible)")
+        table.insert(connections, player.CharacterAdded:Connect(function()
+            lastRoot, lastPos, lastVelocity, lastSample = nil, nil, nil, nil
+            lastState, lastAnchored, lastFloor = nil, nil, nil
+            record("Character respawned")
+        end))
+        table.insert(connections, RunService.Heartbeat:Connect(function()
+            if closed then return end
+            local now = os.clock()
+            local character = player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if root ~= lastRoot then
+                lastRoot, lastPos, lastVelocity, lastSample = root, nil, nil, nil
+                lastState, lastAnchored, lastFloor = nil, nil, nil
+                if root then record("Character root acquired") end
+            end
+            if not root or not humanoid then
+                if now - lastUI >= 0.3 then
+                    stats.Text = "Waiting for Character / Humanoid / HRP..."
+                    lastUI = now
+                end
+                return
+            end
+
+            local position = root.Position
+            local velocity = root.AssemblyLinearVelocity
+            local state = humanoid:GetState().Name
+            local floor = humanoid.FloorMaterial.Name
+            local anchored = root.Anchored
+
+            if lastPos and lastSample and lastVelocity then
+                local dt = now - lastSample
+                if dt > 0 and dt < 0.35 then
+                    local distance = (position - lastPos).Magnitude
+                    local expected = math.max(24, math.max(lastVelocity.Magnitude, velocity.Magnitude) * dt * 2.4 + 12)
+                    if distance > expected and now - lastFlagAt > 0.65 then
+                        snapbacks = snapbacks + 1
+                        lastFlagAt = now
+                        record(string.format("POSSIBLE CORRECTION #%d: %.0f studs in %.2fs; Y %.0f -> %.0f",
+                            snapbacks, distance, dt, lastPos.Y, position.Y))
+                    end
+                end
+            end
+            if lastState and lastState ~= state then
+                record("State: " .. lastState .. " -> " .. state)
+            end
+            if lastAnchored ~= nil and lastAnchored ~= anchored then
+                record("HRP Anchored: " .. tostring(anchored))
+            end
+            if lastFloor and (lastFloor == "Air") ~= (floor == "Air") then
+                record("Floor: " .. lastFloor .. " -> " .. floor)
+            end
+
+            lastPos, lastVelocity, lastSample = position, velocity, now
+            lastState, lastAnchored, lastFloor = state, anchored, floor
+            if now - lastUI > 0.24 then
+                snapshot = string.format(
+                    "State %s | Floor %s | Anchored %s\nPlatformStand %s | Vel %.1f studs/s\nPos %.0f, %.0f, %.0f | Possible corrections %d",
+                    state, floor, tostring(anchored), tostring(humanoid.PlatformStand),
+                    velocity.Magnitude, position.X, position.Y, position.Z, snapbacks)
+                stats.Text = snapshot
+                lastUI = now
+            end
+        end))
+    end
+end
