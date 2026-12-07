@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-direct-ground-climb35-145
--- ReleaseNumber: 145
+-- Revision: hydroxide-recorded-point-bot-146
+-- ReleaseNumber: 146
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 145)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-145")
+    self._gui:SetAttribute("HOLLOWED_Release", 146)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-146")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-145")
+    configurationBox:AddLabel("color-v1 / JOIN-146")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11072,786 +11072,536 @@ function Window.new(manager, placeId)
 
 
 
-    -- Direct ground-following chest navigation (no pathfinder or edge loops).
-    local automationBox=automationTab:AddLeftGroupbox("Chest Automation")
-    local autoStatus=automationBox:AddLabel("Chest bot: Off")
-    local autoStats=automationBox:AddLabel("Collected: 0 | Failed: 0")
-    local autoLastRoute=automationBox:AddLabel("Last route: -")
-    local autoRunning=false
-    local autoGeneration=0
-    local autoCollected=0
-    local autoFailed=0
-    local autoIgnored={}
-    local autoMaxRange=1000
-    local autoScanAt=-1e9
-    local autoCachedChests={}
-    local autoMotion={
-        speeds=setmetatable({},{__mode="k"}),
-        failedObstacles={},
-        allowPhase=true,allowClimb=true,
-        phaseCleanup=nil,climbCleanup=nil,rollback=false,
-        climbSpeed=35,
-    }
-    local autoMovementBlockers={
-        {"HOLLOWED_SpeedBoost","Speed Boost"},
-        {"HOLLOWED_ClimbSpeedBoost","Climb Speed Boost"},
-    }
-    local function autoMovementConflict()
-        for _,entry in ipairs(autoMovementBlockers) do
-            local toggle=library.Toggles and library.Toggles[entry[1]]
-            if toggle and toggle.Value then return entry[2] end
-        end
-        if manager:GetFeatureState("InfiniteYieldNoclip") then return "Noclip" end
-        return nil
-    end
-    automationBox:AddSlider("HOLLOWED_AutoChestRange",{
-        Text="Chest Search Range",
-        Default=1000,Min=100,Max=1800,Rounding=0,
-        Tooltip="Search range only. Travel is always a direct line toward the chest.",
-        Callback=function(value)
-            autoMaxRange=math.clamp(tonumber(value) or 1000,100,1800)
-        end,
-    })
-    automationBox:AddToggle("HOLLOWED_AutoChestGroundPhase",{
-        Text="Ground Wall Noclip",
-        Default=true,
-        Tooltip="Pass through short individual walls only when a continuous solid floor exists beneath the crossing.",
-        Callback=function(enabled)
-            autoMotion.allowPhase=enabled==true
-            if not enabled and autoMotion.phaseCleanup then
-                pcall(autoMotion.phaseCleanup)
+
+    -- HYDROXIDE-style editable point routes. The recorded point workflow,
+    -- numbered visuals and JSON format come from ROGUE/rogue_ui.lua.
+    -- Movement deliberately uses real Humanoid walking rather than the
+    -- original client CFrame tween, which causes rollbacks in this game.
+    do
+        (function()
+            local Http=game:GetService("HttpService")
+            local botBox=automationTab:AddLeftGroupbox("Trinket Bot")
+            local routeBox=automationTab:AddRightGroupbox("Trinket Bot Config")
+            local bot={
+                path_points={},point_visualizations={},visualize_enabled=false,
+                path_running=false,current_path_name="",token=0,
+                loop_path=false,collect_chests=false,wait_time=0,
+                status="Off",current_index=0,
+            }
+            local fileFolder="HOLLOWED/trinket_paths"
+            local uiStatus=botBox:AddLabel("Path bot: Off")
+            local uiCount=botBox:AddLabel("Points: 0 | Current: -")
+            local uiName=routeBox:AddLabel("Currently Editing: None")
+            local uiFileStatus=routeBox:AddLabel("Saved paths: file API availability pending")
+            local visFolder=nil
+            local stop
+
+            local function tell(msg)
+                if self._closed then return end
+                uiStatus:SetText("Path bot: "..tostring(msg))
+                self:Notify(tostring(msg))
             end
-        end,
-    })
-    automationBox:AddToggle("HOLLOWED_AutoChestClimb35",{
-        Text="Climb Missing Ground (35)",
-        Default=true,
-        Tooltip="When the direct route has no ground, climb a nearby solid wall at speed 35; no unrestricted flight over empty space.",
-        Callback=function(enabled)
-            autoMotion.allowClimb=enabled==true
-            if not enabled and autoMotion.climbCleanup then
-                pcall(autoMotion.climbCleanup)
+            local function rootAndHuman()
+                local char=Players.LocalPlayer.Character
+                return char and char:FindFirstChild("HumanoidRootPart"),
+                    char and char:FindFirstChildOfClass("Humanoid"),char
             end
-        end,
-    })
-    -- Prefer a real chest part / its matching interaction button over a
-    -- model pivot: many chest models have an offset pivot or spawn marker.
-    local function autoPosition(instance)
-        if not (instance and instance:IsDescendantOf(workspace)) then return nil end
-        local ok,pos=pcall(function()
-            if instance:IsA("BasePart") then return instance.Position end
-            if not instance:IsA("Model") then return nil end
-            local best=instance.PrimaryPart
-            if not best then
-                for _,obj in ipairs(instance:GetDescendants()) do
-                    if obj:IsA("BasePart") then
-                        if obj.Name=="Main" or obj.Name=="HumanoidRootPart"
-                            or obj.Name=="Handle" or obj.Name=="Chest" then
-                            best=obj;break
-                        end
-                        best=best or obj
+            local function updateCount()
+                uiCount:SetText(string.format("Points: %d | Current: %s",
+                    #bot.path_points,bot.path_running and
+                    (tostring(bot.current_index).."/"..tostring(#bot.path_points)) or "-"))
+            end
+            local function setPathName(name)
+                bot.current_path_name=tostring(name or "")
+                uiName:SetText("Currently Editing: "
+                    ..(bot.current_path_name~="" and bot.current_path_name or "None"))
+            end
+            local function destroyVisuals()
+                if visFolder then pcall(function() visFolder:Destroy() end) end
+                visFolder=nil
+            end
+            local function updateVisuals()
+                destroyVisuals()
+                if not bot.visualize_enabled or #bot.path_points==0 then return end
+                local folder=Instance.new("Folder")
+                folder.Name="HOLLOWED_RecordedBotPoints"
+                folder.Parent=workspace
+                visFolder=folder
+                local lastSphere=nil
+                for index,point in ipairs(bot.path_points) do
+                    local sphere=Instance.new("Part")
+                    sphere.Name="Route Point "..tostring(index)
+                    sphere.Shape=Enum.PartType.Ball
+                    sphere.Size=Vector3.new(2,2,2)
+                    sphere.Position=point.position
+                    sphere.Anchored=true
+                    sphere.CanCollide=false
+                    sphere.CanTouch=false
+                    sphere.CanQuery=false
+                    sphere.CastShadow=false
+                    sphere.Material=Enum.Material.Neon
+                    sphere.Transparency=0.3
+                    sphere.Color=point.is_gate_point and Color3.fromRGB(255,105,180)
+                        or (point.wait_for_trinket and Color3.fromRGB(0,100,255)
+                        or Color3.fromRGB(255,255,255))
+                    sphere.Parent=folder
+                    local billboard=Instance.new("BillboardGui")
+                    billboard.Name="PointNumber"
+                    billboard.Size=UDim2.fromOffset(point.is_gate_point and 105 or 54,46)
+                    billboard.StudsOffsetWorldSpace=Vector3.new(0,2.4,0)
+                    billboard.AlwaysOnTop=true
+                    billboard.Adornee=sphere
+                    billboard.Parent=sphere
+                    local label=Instance.new("TextLabel")
+                    label.BackgroundTransparency=1
+                    label.Size=UDim2.fromScale(1,1)
+                    label.Font=Enum.Font.SourceSansBold
+                    label.TextScaled=true
+                    label.TextColor3=sphere.Color
+                    label.Text=point.is_gate_point and ("G: "..tostring(point.gate_location or "?"))
+                        or tostring(index)
+                    label.Parent=billboard
+                    if lastSphere then
+                        local a=Instance.new("Attachment")
+                        a.Parent=lastSphere
+                        local b=Instance.new("Attachment")
+                        b.Parent=sphere
+                        local beam=Instance.new("Beam")
+                        beam.Name="Route Link"
+                        beam.Attachment0=a
+                        beam.Attachment1=b
+                        beam.Width0=0.25
+                        beam.Width1=0.25
+                        beam.FaceCamera=true
+                        beam.Transparency=NumberSequence.new(0.35)
+                        beam.Color=ColorSequence.new(Color3.fromRGB(235,235,255))
+                        beam.Parent=sphere
                     end
+                    lastSphere=sphere
                 end
             end
-            return best and best.Position or instance:GetPivot().Position
-        end)
-        return ok and typeof(pos)=="Vector3" and pos or nil
-    end
-    local function autoTargetPosition(chest)
-        local pos=autoPosition(chest)
-        if not pos then return nil end
-        local interactions=workspace:FindFirstChild("Interactions")
-        local buttons=interactions and interactions:FindFirstChild("Button")
-        if buttons then
-            for _,info in ipairs(buttons:GetDescendants()) do
-                if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value==chest then
-                    local part=info.Parent
-                    while part and not part:IsA("BasePart") do part=part.Parent end
-                    if part then return part.Position end
+            local waitInput=botBox:AddInput("HOLLOWED_BotPointWaitTime",{
+                Text="Point Wait Time (seconds)",
+                Default="0",
+                Numeric=true,
+                Finished=false,
+                Placeholder="0",
+                Callback=function(value)
+                    bot.wait_time=math.clamp(tonumber(value) or 0,0,180)
+                end,
+            })
+            local function createPoint(waitPoint)
+                local root=rootAndHuman()
+                if not root then tell("Character not found");return end
+                if bot.path_running then tell("Stop the bot before editing points");return end
+                local waitTime=math.clamp(tonumber(waitInput.Value) or 0,0,180)
+                table.insert(bot.path_points,{
+                    position=root.Position,
+                    wait_for_trinket=waitPoint==true,
+                    wait_time=waitTime,
+                    is_gate_point=false,
+                })
+                updateCount()
+                updateVisuals()
+                tell(string.format("Created %spoint %d (wait: %.1fs)",
+                    waitPoint and "wait " or "",#bot.path_points,waitTime))
+            end
+            botBox:AddButton("Create Point",function() createPoint(false) end)
+            botBox:AddLabel("Create Point Keybind"):AddKeyPicker(
+                "HOLLOWED_CreatePointKeybind",{
+                    Default="None",Text="Create Point",Mode="Press",
+                    Callback=function() createPoint(false) end,
+                })
+            botBox:AddButton("Undo Point",function()
+                if bot.path_running then tell("Stop the path before editing");return end
+                if #bot.path_points==0 then tell("No points to undo");return end
+                table.remove(bot.path_points)
+                updateCount()
+                updateVisuals()
+                tell("Removed last point")
+            end)
+            botBox:AddButton("Set Wait For Trinket",function()
+                createPoint(true)
+            end)
+            botBox:AddButton({
+                Text="Clear Points",DoubleClick=true,
+                Func=function()
+                    if bot.path_running then tell("Stop the path before clearing");return end
+                    bot.path_points={}
+                    updateCount()
+                    updateVisuals()
+                    tell("Cleared all points")
+                end,
+            })
+            botBox:AddToggle("HOLLOWED_VisualizeBotPoints",{
+                Text="Visualize Points",Default=false,
+                Callback=function(value)
+                    bot.visualize_enabled=value==true
+                    updateVisuals()
+                end,
+            })
+            botBox:AddToggle("HOLLOWED_CollectChestsAtWaitPoints",{
+                Text="Collect Chests at Wait Points",
+                Default=false,
+                Tooltip="Optional: attempt regular chest collection only when within interaction range at a recorded wait point.",
+                Callback=function(value) bot.collect_chests=value==true end,
+            })
+            botBox:AddLabel("White = point | Blue = wait | Pink = imported gate")
+            botBox:AddLabel("Mark walkable corners, stairs and jump landings.")
+
+            local nameInput=routeBox:AddInput("HOLLOWED_BotPathName",{
+                Text="Path Name",Default="",Finished=false,
+                Placeholder="Enter a name to save...",Callback=function() end,
+            })
+            local function cleanName(value)
+                local name=tostring(value or ""):gsub("^%s+",""):gsub("%s+$","")
+                if #name<1 or #name>48 or not name:match("^[%w_ %-]+$") then
+                    return nil
                 end
+                return name
             end
-        end
-        return pos
-    end
-
-    local function autoChestCandidates(root)
-        local found,chosen,distance={},nil,autoMaxRange
-        local now=os.clock()
-        local skippedForCooldown=0
-        local inRange=0
-        local function consider(chest)
-            if not (chest and (chest:IsA("Model") or chest:IsA("BasePart")))
-                or found[chest] then return end
-            found[chest]=true
-            local ignored=autoIgnored[chest]
-            if ignored==true then return end
-            local pos=autoTargetPosition(chest)
-            if not pos then return end
-            local adornee=chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)
-            if WorldProgress:IsCollected("Chest",chest,adornee) then return end
-            local dist=(root.Position-pos).Magnitude
-            if dist>autoMaxRange then return end
-            inRange+=1
-            if type(ignored)=="number" and ignored<=now then
-                autoIgnored[chest]=nil
-                ignored=nil
-            end
-            if ignored==true or type(ignored)=="number" then
-                skippedForCooldown+=1
-                return
-            end
-            if dist<distance then chosen=chest;distance=dist end
-        end
-        local esp=manager._features and manager._features.ChestESP
-        if esp and esp._tracked then
-            for chest in pairs(esp._tracked) do consider(chest) end
-        end
-        local interactions=workspace:FindFirstChild("Interactions")
-        local buttons=interactions and interactions:FindFirstChild("Button")
-        if buttons then
-            for _,info in ipairs(buttons:GetDescendants()) do
-                if info:IsA("ObjectValue") and info.Name=="ChestInfo" then
-                    consider(info.Value)
+            local function ensureFolder()
+                if type(isfolder)~="function" or type(makefolder)~="function" then
+                    return false,"File-folder API unavailable"
                 end
-            end
-        end
-        -- Avoid a full workspace scan on every collection attempt.
-        if now-autoScanAt>=6 then
-            autoScanAt=now
-            autoCachedChests={}
-            for _,item in ipairs(workspace:GetDescendants()) do
-                if (item:IsA("Model") or item:IsA("BasePart"))
-                    and item.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
-                    autoCachedChests[item]=true
+                if not isfolder("HOLLOWED") then
+                    local ok=pcall(makefolder,"HOLLOWED")
+                    if not ok then return false,"Cannot create HOLLOWED folder" end
                 end
-            end
-        end
-        for chest in pairs(autoCachedChests) do consider(chest) end
-        return chosen,distance,skippedForCooldown,inRange
-    end
-
-
-
-    function autoMotion.speed(human)
-        if not autoRunning or not human or not human.Parent then return end
-        local rec=autoMotion.speeds[human]
-        if not rec then
-            local base=human.WalkSpeed
-            if type(base)~="number" or base<10 or base>36 then return end
-            rec={base=base,applied=base,since=os.clock()}
-            autoMotion.speeds[human]=rec
-        end
-        if math.abs(human.WalkSpeed-rec.applied)>0.65 then return end
-        local target=math.min(rec.base*1.18,rec.base+3.5)
-        local alpha=math.clamp((os.clock()-rec.since)/0.75,0,1)
-        local desired=rec.base+(target-rec.base)*alpha
-        if math.abs(human.WalkSpeed-desired)>0.07 then
-            human.WalkSpeed=desired
-            rec.applied=desired
-        end
-    end
-    function autoMotion.restoreSpeed()
-        for human,rec in pairs(autoMotion.speeds) do
-            if human.Parent and math.abs(human.WalkSpeed-rec.applied)<0.7 then
-                pcall(function() human.WalkSpeed=rec.base end)
-            end
-            autoMotion.speeds[human]=nil
-        end
-    end
-    local function autoStop()
-        autoRunning=false
-        autoGeneration+=1
-        if autoMotion.phaseCleanup then pcall(autoMotion.phaseCleanup) end
-        if autoMotion.climbCleanup then pcall(autoMotion.climbCleanup) end
-        autoMotion.restoreSpeed()
-        table.clear(autoMotion.failedObstacles)
-        autoMotion.rollback=false
-        local char=Players.LocalPlayer.Character
-        local human=char and char:FindFirstChildOfClass("Humanoid")
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if human and root then pcall(function() human:MoveTo(root.Position) end) end
-        autoStatus:SetText("Chest bot: Stopped")
-    end
-    local function autoRayParams(character)
-        local params=RaycastParams.new()
-        params.FilterType=Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances={character}
-        params.RespectCanCollide=true
-        params.IgnoreWater=true
-        return params
-    end
-    local function autoFloorAt(point,params,maxDrop)
-        local hit=workspace:Raycast(point+Vector3.new(0,5,0),
-            Vector3.new(0,-(maxDrop+5),0),params)
-        if not hit or hit.Normal.Y<0.55 then return nil end
-        local drop=point.Y-hit.Position.Y
-        if drop< -0.75 or drop>maxDrop then return nil end
-        return hit
-    end
-    local function autoStopAt(root,human)
-        if human and root then pcall(function() human:MoveTo(root.Position) end) end
-    end
-    -- Wall-only phase using NoCollisionConstraint. Floor and other world
-    -- collisions are untouched, so this is not full-character noclip.
-    function autoMotion.phase(target,params,char,human,root,token)
-        if not autoMotion.allowPhase then return false,"Wall phase disabled" end
-        if not autoRunning or autoGeneration~=token then return false,"Stopped" end
-        if root.Anchored or human.FloorMaterial==Enum.Material.Air then
-            return false,"Wall phase requires grounded character"
-        end
-        local position=root.Position
-        local offset=Vector3.new(target.X-position.X,0,target.Z-position.Z)
-        if offset.Magnitude<3 then return false,"Wall goal too close" end
-        local direction=offset.Unit
-        local hit=workspace:Raycast(position+Vector3.new(0,0.2,0),
-            direction*4.5,params)
-        local wall=hit and hit.Instance
-        if not wall or not wall:IsA("BasePart") or not wall.CanCollide
-            or not wall.Anchored or math.abs(hit.Normal.Y)>0.42 then
-            return false,"No short static wall to phase"
-        end
-        -- Compute the exit from the oriented wall bounding box.
-        local entry=wall.CFrame:PointToObjectSpace(position+Vector3.new(0,0.2,0))
-        local localDirection=wall.CFrame:VectorToObjectSpace(direction)
-        local half=wall.Size*0.5
-        local far=math.huge
-        local near=-math.huge
-        for _,axis in ipairs({"X","Y","Z"}) do
-            local d=localDirection[axis]
-            local v=entry[axis]
-            local radius=half[axis]
-            if math.abs(d)<0.0001 then
-                if math.abs(v)>radius then
-                    return false,"Wall crossing geometry invalid"
+                if not isfolder(fileFolder) then
+                    local ok=pcall(makefolder,fileFolder)
+                    if not ok then return false,"Cannot create trinket_paths folder" end
                 end
-            else
-                local a=(-radius-v)/d
-                local b=(radius-v)/d
-                if a>b then a,b=b,a end
-                near=math.max(near,a)
-                far=math.min(far,b)
-            end
-        end
-        if far<near or far<0 or far>10.5 then
-            return false,"Wall too thick for short phase"
-        end
-        local distance=far+2.7
-        if distance<3 or distance>12 then return false,"No safe wall exit" end
-        local exit=position+direction*distance
-        -- Exclude the wall ONLY from floor raycasts, allowing collision with
-        -- the real floor beneath it to remain untouched.
-        local floorParams=RaycastParams.new()
-        floorParams.FilterType=Enum.RaycastFilterType.Exclude
-        floorParams.FilterDescendantsInstances={char,wall}
-        floorParams.RespectCanCollide=true
-        floorParams.IgnoreWater=true
-        local startFloor=autoFloorAt(position,floorParams,7)
-        if not startFloor then return false,"No starting ground under wall" end
-        for _,step in ipairs({0.33,0.66,1}) do
-            local where=position+direction*distance*step
-            local support=autoFloorAt(where,floorParams,8)
-            if not support or support.Normal.Y<0.6
-                or math.abs(support.Position.Y-startFloor.Position.Y)>2 then
-                return false,"No continuous floor through wall"
-            end
-        end
-        local headroom=workspace:Raycast(exit+Vector3.new(0,-1.7,0),
-            Vector3.new(0,4.2,0),floorParams)
-        if headroom and headroom.Instance~=wall then
-            return false,"Exit has no headroom"
-        end
-        local bag=Instance.new("Folder")
-        bag.Name="HOLLOWED_ChestWallPhase"
-        bag.Parent=char
-        local created=0
-        for _,part in ipairs(char:GetDescendants()) do
-            if part:IsA("BasePart") and part~=wall and created<28 then
-                local nc=Instance.new("NoCollisionConstraint")
-                nc.Part0=part
-                nc.Part1=wall
-                nc.Enabled=true
-                nc.Parent=bag
-                created+=1
-            end
-        end
-        if created==0 then bag:Destroy();return false,"No character parts to phase" end
-        local active=true
-        local function cleanup()
-            if not active then return end
-            active=false
-            if bag.Parent then bag:Destroy() end
-            if autoMotion.phaseCleanup==cleanup then
-                autoMotion.phaseCleanup=nil
-            end
-        end
-        autoMotion.phaseCleanup=cleanup
-        task.delay(2.0,cleanup)
-        autoStatus:SetText("Chest bot: Ground wall phase (max 2s)")
-        local began=os.clock()
-        local lastPosition=position
-        local lastSample=began
-        local progress=began
-        local result=false
-        local reason="Wall phase timed out"
-        while active and autoRunning and autoMotion.allowPhase
-            and token==autoGeneration and char==Players.LocalPlayer.Character
-            and human.Health>0 do
-            local now=os.clock()
-            if now-began>=1.85 then break end
-            local current=root.Position
-            if current.Y-position.Y>3.5 or current.Y-position.Y< -3.5
-                or not autoFloorAt(current,floorParams,8) then
-                reason="Wall phase lost ground support"
-                break
-            end
-            local dt=now-lastSample
-            if dt>0 and dt<0.65 and (current-lastPosition).Magnitude
-                >math.max(18,human.WalkSpeed*dt*3+9) then
-                reason="Position correction during wall phase"
-                autoMotion.rollback=true
-                break
-            end
-            if (current-lastPosition).Magnitude>0.6 then progress=now end
-            if now-progress>0.65 then
-                reason="Wall phase was blocked"
-                break
-            end
-            lastPosition,lastSample=current,now
-            if (current-exit).Magnitude<3.4 then
-                result=true;reason="Ground wall crossing completed"
-                break
-            end
-            human:MoveTo(exit)
-            task.wait(0.10)
-        end
-        autoStopAt(root,human)
-        cleanup()
-        return result,reason
-    end
-
-
-
-    -- A wall-dependent climbing fallback. The character ClimbSpeed value is
-    -- temporarily set to 35, and a short vertical constraint is applied only
-    -- while a solid wall remains close. Never bridge open air with no wall.
-    function autoMotion.climb(destination,params,char,human,root,token)
-        if not autoMotion.allowClimb then return false,"Climb fallback disabled" end
-        if not autoRunning or autoGeneration~=token then return false,"Stopped" end
-        if root.Anchored or human.PlatformStand then
-            return false,"Character movement is locked"
-        end
-        local start=root.Position
-        local flat=Vector3.new(destination.X-start.X,0,destination.Z-start.Z)
-        if flat.Magnitude<0.8 then return false,"No wall-facing direction" end
-        local forward=flat.Unit
-        local hit=workspace:Raycast(start+Vector3.new(0,0.25,0),
-            forward*4.7,params)
-        local wall=hit and hit.Instance
-        if not wall or not wall:IsA("BasePart") or not wall.CanCollide
-            or not wall.Anchored or math.abs(hit.Normal.Y)>0.46 then
-            return false,"No climbable wall ahead of missing ground"
-        end
-        local id=string.format("%d/%d/%d",math.floor(start.X/5),
-            math.floor(start.Z/5),math.floor(start.Y/7))
-        local recent=autoMotion.failedObstacles[id]
-        if recent and os.clock()-recent<18 then
-            return false,"Climb attempt here is cooling down"
-        end
-        local vertical=destination.Y<start.Y-6 and -1 or 1
-        if vertical<0 then
-            local lower=workspace:Raycast(start+forward*4+Vector3.new(0,1,0),
-                Vector3.new(0,-75,0),params)
-            if not lower or lower.Normal.Y<0.6
-                or start.Y-lower.Position.Y>65 then
-                return false,"No confirmed lower platform for wall descent"
-            end
-        end
-        local value=char:FindFirstChild("ClimbSpeed")
-        local originalValue=nil
-        if value and value:IsA("NumberValue") then
-            originalValue=value.Value
-            value.Value=35
-        end
-        local attachment=Instance.new("Attachment")
-        attachment.Name="HOLLOWED_ChestClimbAttachment"
-        attachment.Parent=root
-        local velocity=Instance.new("LinearVelocity")
-        velocity.Name="HOLLOWED_ChestWallClimb35"
-        velocity.Attachment0=attachment
-        velocity.RelativeTo=Enum.ActuatorRelativeTo.World
-        velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
-        velocity.ForceLimitsEnabled=true
-        velocity.MaxForce=math.max(4500,root.AssemblyMass*340)
-        velocity.VectorVelocity=Vector3.zero
-        velocity.Parent=root
-        local active=true
-        local function cleanup()
-            if not active then return end
-            active=false
-            if velocity.Parent then velocity:Destroy() end
-            if attachment.Parent then attachment:Destroy() end
-            if value and value.Parent and originalValue~=nil
-                and value.Value==35 then
-                pcall(function() value.Value=originalValue end)
-            end
-            if autoMotion.climbCleanup==cleanup then
-                autoMotion.climbCleanup=nil
-            end
-        end
-        autoMotion.climbCleanup=cleanup
-        task.delay(2.45,cleanup)
-        autoStatus:SetText("Chest bot: Wall climb 35 ("..(vertical>0 and "up" or "down")..")")
-        local began=os.clock()
-        local lastPosition=start
-        local lastSample=began
-        local lastWall=began
-        local landingCandidate=nil
-        local success=false
-        local reason="Wall climb limit reached"
-        while active and autoRunning and autoMotion.allowClimb
-            and token==autoGeneration and char==Players.LocalPlayer.Character
-            and human.Health>0 do
-            local now=os.clock()
-            if now-began>=2.25 then break end
-            local current=root.Position
-            if root.Anchored or human.PlatformStand
-                or human:GetState()==Enum.HumanoidStateType.Physics then
-                reason="Character movement locked during climb"
-                break
-            end
-            local dt=now-lastSample
-            if dt>0 and dt<0.6 and (current-lastPosition).Magnitude
-                >math.max(28,root.AssemblyLinearVelocity.Magnitude*dt*2.7+12) then
-                autoMotion.rollback=true
-                reason="Position correction during wall climb"
-                break
-            end
-            lastPosition,lastSample=current,now
-            local wallHere=workspace:Raycast(current+Vector3.new(0,0.2,0),
-                forward*4.3,params)
-            if wallHere and wallHere.Instance:IsA("BasePart")
-                and wallHere.Instance.CanCollide
-                and math.abs(wallHere.Normal.Y)<0.47 then
-                lastWall=now
-            end
-            local beyond=current+forward*4.7
-            local support=autoFloorAt(beyond,params,10)
-            if support and support.Normal.Y>=0.63
-                and math.abs(current.Y-(support.Position.Y+3))<=4.2
-                and ((vertical>0 and current.Y>=start.Y+2)
-                    or (vertical<0 and current.Y<=start.Y-2)) then
-                landingCandidate=support.Position+Vector3.new(0,3,0)
-            end
-            if landingCandidate then
-                velocity.VectorVelocity=forward*11+Vector3.new(0,-4,0)
-                human:MoveTo(landingCandidate)
-                if human.FloorMaterial~=Enum.Material.Air
-                    and (current-landingCandidate).Magnitude<=5.2 then
-                    success=true
-                    reason="Climbed onto supported ground"
-                    break
-                end
-            else
-                if now-lastWall>0.38 then
-                    reason="Climb lost wall contact before landing"
-                    break
-                end
-                velocity.VectorVelocity=forward*1.6
-                    +Vector3.new(0,35*vertical,0)
-            end
-            task.wait(0.10)
-        end
-        cleanup()
-        autoStopAt(root,human)
-        if not success then autoMotion.failedObstacles[id]=os.clock() end
-        return success,reason
-    end
-
-    -- Direct heading: X/Z always point at the chest. Only a wall phase or
-    -- short wall climb may interrupt; no pathfinder, detours or edge tracer.
-    local function autoNavigate(chest,token)
-        local char=Players.LocalPlayer.Character
-        local human=char and char:FindFirstChildOfClass("Humanoid")
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not (char and human and root and human.Health>0) then
-            return false,"No living character"
-        end
-        local params=autoRayParams(char)
-        local started=os.clock()
-        local progressAt=started
-        local progressPos=root.Position
-        local lastPosition=root.Position
-        local lastSample=started
-        local lastMove=-1e9
-        local missingGroundAt=nil
-        local obstacleAttempts=0
-        while autoRunning and autoGeneration==token and not self._closed do
-            if autoMotion.rollback then return false,"Position correction detected" end
-            if Players.LocalPlayer.Character~=char or human.Health<=0 then
-                return false,"Character changed"
-            end
-            if autoMovementConflict() then return false,"Movement toggle active" end
-            autoMotion.speed(human)
-            local now=os.clock()
-            if now-started>75 then return false,"Direct movement timed out" end
-            local position=root.Position
-            local dt=now-lastSample
-            if dt>0 and dt<0.65 and (position-lastPosition).Magnitude
-                >math.max(28,human.WalkSpeed*dt*3+11) then
-                autoMotion.rollback=true
-                autoStopAt(root,human)
-                return false,"Position correction detected"
-            end
-            lastPosition,lastSample=position,now
-            if root.Anchored or human.PlatformStand
-                or human:GetState()==Enum.HumanoidStateType.Physics then
-                return false,"Game controls character movement"
-            end
-            local destination=autoTargetPosition(chest)
-            if not destination then return false,"Chest streamed out" end
-            if (destination-position).Magnitude<=12.5 then
-                autoStopAt(root,human)
                 return true
             end
-            local toChest=Vector3.new(destination.X-position.X,0,
-                destination.Z-position.Z)
-            local direction=toChest.Magnitude>0.15 and toChest.Unit or nil
-            if not direction then
-                return false,"Chest at unreachable elevation"
+            local function listPaths()
+                if type(listfiles)~="function" then return {} end
+                local ok=pcall(ensureFolder)
+                if not ok then return {} end
+                local worked,items=pcall(listfiles,fileFolder)
+                if not worked or type(items)~="table" then return {} end
+                local names={}
+                for _,item in ipairs(items) do
+                    local name=tostring(item):match("([^/\\]+)%.json$")
+                    if name and cleanName(name) then table.insert(names,name) end
+                end
+                table.sort(names)
+                return names
             end
-            local floor=autoFloorAt(position,params,7)
-            if floor then
-                missingGroundAt=nil
-            else
-                missingGroundAt=missingGroundAt or now
+            local selectedPath=""
+            local savedDropdown
+            local function refreshPaths()
+                local names=listPaths()
+                if savedDropdown then savedDropdown:SetValues(names) end
+                uiFileStatus:SetText(string.format("Saved paths: %d (HOLLOWED/trinket_paths)",#names))
             end
-            local ahead=position+direction*math.min(3.8,toChest.Magnitude)
-            local nextFloor=autoFloorAt(ahead,params,9)
-            local wallHit=workspace:Raycast(position+Vector3.new(0,0.45,0),
-                direction*math.min(3.5,toChest.Magnitude),params)
-            local wall=wallHit and wallHit.Instance and wallHit.Instance:IsA("BasePart")
-                and wallHit.Instance.CanCollide
-                and math.abs(wallHit.Normal.Y)<0.48
-            local missingNext=not nextFloor or not floor
-                or (floor and nextFloor and (
-                    nextFloor.Position.Y-floor.Position.Y>2.8
-                    or floor.Position.Y-nextFloor.Position.Y>3.6))
-            local reason=nil
-            if wall or missingNext then
-                obstacleAttempts+=1
-                if obstacleAttempts>8 then return false,"Direct obstruction retried too often" end
-                autoStopAt(root,human)
-                local completed=false
-                if wall and floor and not missingNext and autoMotion.allowPhase then
-                    local crossed,why=autoMotion.phase(destination,params,
-                        char,human,root,token)
-                    completed=crossed
-                    reason=why
-                elseif wall and floor and autoMotion.allowPhase then
-                    -- The phase routine independently tests continuous floor.
-                    local crossed,why=autoMotion.phase(destination,params,
-                        char,human,root,token)
-                    completed=crossed
-                    reason=why
+            local function savePath()
+                if bot.path_running then tell("Stop the path before saving");return end
+                local name=cleanName(nameInput.Value)
+                if not name then tell("Use a path name of letters, numbers, spaces, - or _");return end
+                if #bot.path_points==0 then tell("No points to save");return end
+                if type(writefile)~="function" then tell("writefile not supported");return end
+                local ok,err=ensureFolder()
+                if not ok then tell(err);return end
+                local data={points={},settings={}}
+                for _,point in ipairs(bot.path_points) do
+                    table.insert(data.points,{
+                        x=point.position.X,y=point.position.Y,z=point.position.Z,
+                        wait_for_trinket=point.wait_for_trinket==true,
+                        wait_time=point.wait_time or 0,
+                        is_gate_point=point.is_gate_point==true,
+                        gate_location=point.gate_location,
+                    })
                 end
-                if not completed and not autoMotion.rollback and autoMotion.allowClimb then
-                    local climbed,why=autoMotion.climb(destination,params,
-                        char,human,root,token)
-                    completed=climbed
-                    reason=why
-                end
-                if autoMotion.rollback then
-                    return false,"Position correction detected"
-                end
-                if not completed then
-                    return false,reason or (wall
-                        and "Wall blocked direct route"
-                        or "No ground or climbable wall ahead")
-                end
-                progressPos=root.Position
-                progressAt=os.clock()
-                lastPosition=progressPos
-                lastSample=progressAt
-                lastMove=-1e9
-            else
-                if missingGroundAt and now-missingGroundAt>0.45 then
-                    return false,"Lost supporting ground"
-                end
-                if (position-progressPos).Magnitude>=1.5 then
-                    progressPos=position;progressAt=now
-                elseif now-progressAt>2.25 then
-                    return false,"Direct movement stuck (wall not traversable)"
-                end
-                if now-lastMove>=0.36 then
-                    -- Y stays near the current support surface; no vertical
-                    -- pulling toward a chest several floors above/below.
-                    human:MoveTo(Vector3.new(destination.X,position.Y,
-                        destination.Z))
-                    lastMove=now
-                end
-                task.wait(0.13)
+                data.settings.loop_path=bot.loop_path
+                local success,why=pcall(function()
+                    writefile(fileFolder.."/"..name..".json",Http:JSONEncode(data))
+                end)
+                if not success then tell("Save failed: "..tostring(why));return end
+                setPathName(name)
+                selectedPath=name
+                refreshPaths()
+                if savedDropdown then pcall(function() savedDropdown:SetValue(name) end) end
+                tell(string.format("Saved '%s' (%d points)",name,#bot.path_points))
             end
-        end
-        return false,"Stopped"
-    end
-    local function autoInteract(chest)
-        local char=Players.LocalPlayer.Character
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        local pos=autoTargetPosition(chest)
-        if not (root and pos and (root.Position-pos).Magnitude<=15) then
-            return false,"Chest not in interaction range"
-        end
-        local firePrompt=fireproximityprompt
-        local fireClick=fireclickdetector
-        local clicked=false
-        local interactionParts={}
-        local function collectInteractions(container)
-            if not container then return end
-            if container:IsA("ProximityPrompt") or container:IsA("ClickDetector") then
-                interactionParts[#interactionParts+1]=container
-            end
-            for _,obj in ipairs(container:GetDescendants()) do
-                if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
-                    interactionParts[#interactionParts+1]=obj
+            local function loadPath(name)
+                if bot.path_running then tell("Stop the bot before loading");return end
+                name=cleanName(name)
+                if not name then return end
+                if type(readfile)~="function" then tell("readfile not supported");return end
+                local ok,data=pcall(function()
+                    return Http:JSONDecode(readfile(fileFolder.."/"..name..".json"))
+                end)
+                if not ok or type(data)~="table" or type(data.points)~="table" then
+                    tell("Could not read path '"..name.."'");return
                 end
-            end
-        end
-        collectInteractions(chest)
-        -- Chests often expose the clickable interaction on a separate
-        -- Workspace.Interactions.Button part with an ObjectValue ChestInfo.
-        local interactions=workspace:FindFirstChild("Interactions")
-        local buttons=interactions and interactions:FindFirstChild("Button")
-        if buttons then
-            for _,info in ipairs(buttons:GetDescendants()) do
-                if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value==chest then
-                    collectInteractions(info.Parent)
+                local points={}
+                for _,entry in ipairs(data.points) do
+                    if type(entry)~="table" then break end
+                    local x,y,z=tonumber(entry.x),tonumber(entry.y),tonumber(entry.z)
+                    if not (x and y and z) or math.abs(x)>1e7 or math.abs(y)>1e7
+                        or math.abs(z)>1e7 then break end
+                    points[#points+1]={
+                        position=Vector3.new(x,y,z),
+                        wait_for_trinket=entry.wait_for_trinket==true,
+                        wait_time=math.clamp(tonumber(entry.wait_time) or 0,0,180),
+                        is_gate_point=entry.is_gate_point==true,
+                        gate_location=entry.gate_location,
+                    }
+                    if #points>=500 then break end
                 end
+                if #points==0 then tell("Path contains no valid points");return end
+                bot.path_points=points
+                setPathName(name)
+                selectedPath=name
+                nameInput:SetValue(name)
+                updateVisuals()
+                updateCount()
+                tell(string.format("Loaded '%s' (%d points)",name,#points))
             end
-        end
-        -- Prefer the closest usable detector rather than a random descendant.
-        table.sort(interactionParts,function(a,b)
-            local function dist(obj)
-                local parent=obj.Parent
-                while parent and not parent:IsA("BasePart") do parent=parent.Parent end
-                return parent and (parent.Position-root.Position).Magnitude or math.huge
-            end
-            return dist(a)<dist(b)
-        end)
-        for _,detector in ipairs(interactionParts) do
-            local part=detector.Parent
-            while part and not part:IsA("BasePart") do part=part.Parent end
-            if part and (part.Position-root.Position).Magnitude<=15 then
-                if detector:IsA("ProximityPrompt") and type(firePrompt)=="function" then
-                    clicked=pcall(firePrompt,detector)
-                elseif detector:IsA("ClickDetector") and type(fireClick)=="function" then
-                    clicked=pcall(fireClick,detector)
-                end
-                if clicked then break end
-            end
-        end
-        -- Give the regular chest interaction time to open before collecting.
-        if clicked then task.wait(0.65) end
-        local ok,accepted,count=pcall(function()
-            local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules")
-            return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",chest)
-        end)
-        if ok and accepted and type(count)=="number" and count>0 then
-            pcall(function() WorldProgress:Mark("Chest",chest,chest:IsA("BasePart") and chest or chest:FindFirstChildWhichIsA("BasePart",true)) end)
-            return true,"Server confirmed "..math.floor(count).." items"
-        end
-        if not clicked then return false,"No usable chest opener (detector unavailable)" end
-        return false,ok and "Opened interaction, but server confirmed no items" or "Claim request failed"
-    end
+            savedDropdown=routeBox:AddDropdown("HOLLOWED_BotSavedPaths",{
+                Text="Saved Paths",Values={},Default=nil,Multi=false,
+                Callback=function(value)
+                    selectedPath=tostring(value or "")
+                    if selectedPath~="" then loadPath(selectedPath) end
+                end,
+            })
+            routeBox:AddButton("New Path",function()
+                if bot.path_running then tell("Stop the bot before editing");return end
+                bot.path_points={}
+                setPathName("")
+                selectedPath=""
+                nameInput:SetValue("")
+                updateVisuals()
+                updateCount()
+                tell("New empty path created")
+            end)
+            routeBox:AddButton("Refresh Paths",refreshPaths)
+            routeBox:AddButton("Save Path",savePath)
+            routeBox:AddButton("Load Path",function()
+                loadPath(selectedPath~="" and selectedPath or nameInput.Value)
+            end)
+            routeBox:AddButton({
+                Text="Delete Path",DoubleClick=true,Func=function()
+                    local name=cleanName(selectedPath~="" and selectedPath or nameInput.Value)
+                    if not name then tell("Select a saved path");return end
+                    if type(delfile)~="function" then tell("delfile not supported");return end
+                    local ok,why=pcall(delfile,fileFolder.."/"..name..".json")
+                    if not ok then tell("Delete failed: "..tostring(why));return end
+                    if bot.current_path_name==name then setPathName("") end
+                    selectedPath=""
+                    refreshPaths()
+                    tell("Deleted saved path '"..name.."'")
+                end,
+            })
+            routeBox:AddToggle("HOLLOWED_BotLoopPath",{
+                Text="Loop Path",Default=false,
+                Tooltip="Repeat points 1 through N. Off runs one cycle and stops.",
+                Callback=function(v) bot.loop_path=v==true end,
+            })
 
-
-    local function autoLoop(token)
-        while autoRunning and autoGeneration==token and not self._closed do
-            local char=Players.LocalPlayer.Character
-            local human=char and char:FindFirstChildOfClass("Humanoid")
-            local root=char and char:FindFirstChild("HumanoidRootPart")
-            local conflict=autoMovementConflict()
-            if conflict then
-                autoMotion.restoreSpeed()
-                autoStatus:SetText("Chest bot: Pause - disable "..conflict)
-                task.wait(1)
-            elseif not (root and human and human.Health>0) then
-                autoMotion.restoreSpeed()
-                autoStatus:SetText("Chest bot: Waiting for character")
-                task.wait(1)
-            else
-                autoMotion.speed(human)
-                local chest,dist,skipped,nearby=autoChestCandidates(root)
-                if not chest then
-                    if nearby>0 and skipped>0 then
-                        autoStatus:SetText("Chest bot: "..skipped
-                            .." chests on cooldown; retrying soon")
-                    else
-                        autoStatus:SetText("Chest bot: No uncollected chests within "
-                            ..autoMaxRange.." studs")
+            local function stop()
+                bot.path_running=false
+                bot.token+=1
+                bot.current_index=0
+                local root,human=rootAndHuman()
+                if root and human then pcall(function() human:MoveTo(root.Position) end) end
+                updateCount()
+            end
+            local function safeWait(duration,token)
+                local untilTime=os.clock()+duration
+                while bot.path_running and bot.token==token and not self._closed
+                    and os.clock()<untilTime do
+                    task.wait(math.min(0.15,math.max(0.02,untilTime-os.clock())))
+                end
+                return bot.path_running and bot.token==token and not self._closed
+            end
+            local function moveToPoint(index,point,token)
+                local root,human,char=rootAndHuman()
+                if not (root and human and human.Health>0) then
+                    return false,"Character unavailable"
+                end
+                local begin=os.clock()
+                local initial=(root.Position-point.position).Magnitude
+                local timeout=math.clamp(initial/math.max(10,human.WalkSpeed)*3+10,14,140)
+                local lastProgress=begin
+                local previousPos=root.Position
+                local progressPos=previousPos
+                local lastSample=begin
+                local lastMove=-1e9
+                local lastJump=-1e9
+                while bot.path_running and bot.token==token and not self._closed do
+                    if Players.LocalPlayer.Character~=char or human.Health<=0 then
+                        return false,"Character changed"
                     end
-                    task.wait(1.5)
-                else
-                    autoStatus:SetText("Chest bot: Straight toward chest ("
-                        ..math.floor(dist).." studs)")
-                    local reached,reason=autoNavigate(chest,token)
-                    if not autoRunning or autoGeneration~=token then break end
-                    if autoMotion.rollback or reason=="Position correction detected" then
-                        autoLastRoute:SetText("Last route: Position correction detected")
-                        local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
-                        if t and t.Value then t:SetValue(false) else autoStop() end
-                        autoStatus:SetText("Chest bot: STOPPED after position correction")
-                        break
+                    local now=os.clock()
+                    local position=root.Position
+                    local delta=point.position-position
+                    local flat=Vector3.new(delta.X,0,delta.Z)
+                    if flat.Magnitude<=3.5 and math.abs(delta.Y)<=3.7 then
+                        human:MoveTo(position)
+                        return true
                     end
-                    if reached then
-                        autoStatus:SetText("Chest bot: Opening chest...")
-                        local collected,msg=autoInteract(chest)
-                        if not autoRunning or autoGeneration~=token then break end
-                        if collected then
-                            autoCollected+=1
-                            autoIgnored[chest]=true
-                            autoLastRoute:SetText("Last route: chest collected")
-                        else
-                            autoFailed+=1
-                            autoIgnored[chest]=os.clock()+60
-                            autoLastRoute:SetText("Last route: "..tostring(msg):sub(1,93))
+                    if root.Anchored or human.PlatformStand
+                        or human:GetState()==Enum.HumanoidStateType.Physics then
+                        return false,"Character movement is locked"
+                    end
+                    local dt=now-lastSample
+                    if dt>0 and dt<0.7 then
+                        local moved=(position-previousPos).Magnitude
+                        local limit=math.max(28,human.WalkSpeed*dt*3.0+12)
+                        if moved>limit then
+                            return false,"Unexpected position correction"
                         end
-                        autoStatus:SetText("Chest bot: "..tostring(msg))
-                    else
-                        autoFailed+=1
-                        autoIgnored[chest]=os.clock()+25
-                        autoLastRoute:SetText("Last route: "..tostring(reason):sub(1,95))
-                        autoStatus:SetText("Chest bot: "..tostring(reason))
                     end
-                    autoStats:SetText("Collected: "..autoCollected.." | Failed: "..autoFailed)
-                    task.wait(0.5)
+                    previousPos,lastSample=position,now
+                    if (position-progressPos).Magnitude>=1.2 then
+                        progressPos=position;lastProgress=now
+                    elseif now-lastProgress>4.5 then
+                        return false,string.format("Stuck before point %d; add intermediate points",index)
+                    end
+                    if now-begin>timeout then
+                        return false,string.format("Point %d timed out",index)
+                    end
+                    if math.abs(delta.Y)>2.8 and flat.Magnitude<9
+                        and human.FloorMaterial~=Enum.Material.Air
+                        and now-lastJump>=1.2 then
+                        human.Jump=true
+                        lastJump=now
+                    end
+                    if now-lastMove>=0.35 then
+                        human:MoveTo(point.position)
+                        lastMove=now
+                    end
+                    task.wait(0.13)
+                end
+                return false,"Stopped"
+            end
+            -- Only searches for already-replicated, nearby chest interaction
+            -- targets at an explicitly marked wait point. No navigation scan.
+            local function collectNearbyChest()
+                local root=rootAndHuman()
+                if not root then return 0 end
+                local interactions=workspace:FindFirstChild("Interactions")
+                local buttons=interactions and interactions:FindFirstChild("Button")
+                if not buttons then return 0 end
+                local count=0
+                local checked={}
+                for _,info in ipairs(buttons:GetDescendants()) do
+                    if info:IsA("ObjectValue") and info.Name=="ChestInfo"
+                        and info.Value and not checked[info.Value] then
+                        local chest=info.Value
+                        checked[chest]=true
+                        local part=info.Parent
+                        while part and not part:IsA("BasePart") do part=part.Parent end
+                        if part and (part.Position-root.Position).Magnitude<=12
+                            and not WorldProgress:IsCollected("Chest",chest,part) then
+                            for _,obj in ipairs(info.Parent:GetDescendants()) do
+                                if obj:IsA("ProximityPrompt")
+                                    and type(fireproximityprompt)=="function" then
+                                    pcall(fireproximityprompt,obj)
+                                elseif obj:IsA("ClickDetector")
+                                    and type(fireclickdetector)=="function" then
+                                    pcall(fireclickdetector,obj)
+                                end
+                            end
+                            local ok,accepted,n=pcall(function()
+                                local modules=game:GetService("ReplicatedStorage"):WaitForChild("Modules",2)
+                                return require(modules.UI.UIKit.Core).TryAsk("ChestClaimAll",chest)
+                            end)
+                            if ok and accepted and type(n)=="number" and n>0 then
+                                pcall(function() WorldProgress:Mark("Chest",chest,part) end)
+                                count+=1
+                            end
+                        end
+                    end
+                end
+                return count
+            end
+            local function runPath(testMode,token)
+                local cycles=0
+                repeat
+                    cycles+=1
+                    for index,point in ipairs(bot.path_points) do
+                        if not bot.path_running or bot.token~=token or self._closed then
+                            return
+                        end
+                        bot.current_index=index
+                        updateCount()
+                        uiStatus:SetText(string.format("Path bot: Point %d/%d (%s)",
+                            index,#bot.path_points,testMode and "test" or "start"))
+                        if point.is_gate_point then
+                            tell("Point "..index.." is a HYDROXIDE gate point; gate execution is unavailable here")
+                            stop()
+                            return
+                        end
+                        local ok,reason=moveToPoint(index,point,token)
+                        if not ok then
+                            tell(reason)
+                            stop()
+                            return
+                        end
+                        if point.wait_time>0 and not safeWait(point.wait_time,token) then
+                            return
+                        end
+                        if point.wait_for_trinket then
+                            uiStatus:SetText("Path bot: Waiting at point "..index)
+                            local timer=os.clock()
+                            local lastChestScan=-1e9
+                            while bot.path_running and bot.token==token and not self._closed
+                                and os.clock()-timer<8.67 do
+                                if not testMode and bot.collect_chests
+                                    and os.clock()-lastChestScan>1.3 then
+                                    lastChestScan=os.clock()
+                                    pcall(collectNearbyChest)
+                                end
+                                task.wait(0.16)
+                            end
+                        end
+                    end
+                    if not bot.loop_path or testMode then break end
+                until not bot.path_running or bot.token~=token or self._closed
+                if bot.path_running and bot.token==token then
+                    stop()
+                    tell(string.format("Path finished (%d points, %d cycle%s)",
+                        #bot.path_points,cycles,cycles==1 and "" or "s"))
                 end
             end
-        end
+            local function start(testMode)
+                if bot.path_running then tell("Path already running");return end
+                if #bot.path_points==0 then tell("No points in path");return end
+                local root,human=rootAndHuman()
+                if not (root and human and human.Health>0) then
+                    tell("Character not found");return
+                end
+                bot.path_running=true
+                bot.token+=1
+                bot.current_index=0
+                local token=bot.token
+                task.spawn(function()
+                    local ok,err=pcall(runPath,testMode,token)
+                    if not ok and bot.token==token then
+                        stop()
+                        tell("Path error: "..tostring(err):sub(1,170))
+                    end
+                end)
+            end
+            routeBox:AddButton("Start Path",function() start(false) end)
+            routeBox:AddButton("Test Path",function() start(true) end)
+            routeBox:AddButton("Stop Bot",function()
+                stop()
+                tell("Stopped")
+            end)
+            routeBox:AddLabel("Test Path: follow once, no chest claiming.")
+            routeBox:AddLabel("Saved paths use HYDROXIDE-compatible point JSON.")
+            refreshPaths()
+            updateCount()
+            self._autoChestCleanup=function()
+                stop()
+                destroyVisuals()
+            end
+        end)()
     end
-    automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
-        Text="Auto Collect Chests (Straight Line)",
-        Default=false,
-        Tooltip="Travel directly toward each chest on the ground; phase short walls with ground beneath and climb adjacent walls at speed 35 when ground is missing.",
-        Callback=function(enabled)
-            if self._closed then return end
-            if not enabled then autoStop();return end
-            if autoRunning then return end
-            autoRunning=true
-            autoMotion.rollback=false
-            autoGeneration+=1
-            autoStatus:SetText("Chest bot: Direct ground navigation ready")
-            task.spawn(autoLoop,autoGeneration)
-        end,
-    })
-    automationBox:AddButton({
-        Text="Stop Chest Bot",
-        Func=function()
-            autoStop()
-            local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
-            if t then pcall(function() t:SetValue(false) end) end
-        end,
-    })
-    self._autoChestCleanup=autoStop
 
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only currently replicated Heal Plants")
