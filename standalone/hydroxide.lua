@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: skywalker-force-wings-131
--- ReleaseNumber: 131
+-- Revision: skywalker-glide-experiment-132
+-- ReleaseNumber: 132
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 131)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-131")
+    self._gui:SetAttribute("HOLLOWED_Release", 132)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-132")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-131")
+    configurationBox:AddLabel("color-v1 / JOIN-132")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11598,6 +11598,7 @@ function Window.new(manager, placeId)
     -- Motion still uses the existing local velocity controller; these values
     -- do not grant any server-authorized Skywalker ability.
     local flyEnabled=false
+    local glideTurnOff=nil
     local flyTracked={}
     local flySpeed=40
     local flyCharacter=nil
@@ -11802,6 +11803,7 @@ function Window.new(manager, placeId)
         Callback=function(enabled)
             if self._closed then return end
             if enabled then
+                if glideTurnOff then glideTurnOff() end
                 flyEnabled=true
                 flyWindowFocused=true
                 flyApply(Players.LocalPlayer.Character)
@@ -11838,6 +11840,284 @@ function Window.new(manager, placeId)
         flyApply(Players.LocalPlayer.Character)
     end))
     self._flyCleanup=flyRestore
+
+    -- Experimental local glide modeled on the exported game's
+    -- ClientVFX.EventCalls.TyphoonWingsEffect / StartGlide:
+    -- forward 35 studs/sec, downward 5 studs/sec, limited 8 sec,
+    -- stops near the ground or when stunned. It does NOT send SKFly,
+    -- grant a class or override server-side movement validation.
+    local glideEnabled=false
+    local glideActive=false
+    local glideVelocity=nil
+    local glideAttachment=nil
+    local glideRoot=nil
+    local glideHuman=nil
+    local glideCharacter=nil
+    local glideStartTime=0
+    local glideLastStop=-1e9
+    local glideDuration=8
+    local glideLastDisplay=0
+    local glideTracks={}
+    local glideState={}
+    local glideStatus=movementBox:AddLabel("Skywalker Glide: Off")
+    movementBox:AddSlider("HOLLOWED_SkywalkerGlideDuration",{
+        Text="Glide Duration (test)",
+        Default=8,Min=3,Max=15,Rounding=0,
+        Tooltip="Flight duration in seconds (8 is near the observed Skywalker MaxFly). Not server-authorized.",
+        Callback=function(value)
+            glideDuration=math.clamp(tonumber(value) or 8,3,15)
+        end,
+    })
+    local function glideRestoreState()
+        for instance,record in pairs(glideState) do
+            pcall(function()
+                if record.created then
+                    instance:Destroy()
+                elseif instance.Parent then
+                    instance.Value=record.original
+                end
+            end)
+            glideState[instance]=nil
+        end
+    end
+    local function glideSet(instance,created,value)
+        if not glideState[instance] then
+            glideState[instance]={created=created,original=instance.Value}
+        end
+        instance.Value=value
+    end
+    local function glideEnsureState(char,remaining)
+        if not (char and char.Parent) then return end
+        local flag=char:FindFirstChild("ForceTyphoonWings")
+        if flag and not flag:IsA("BoolValue") then return end
+        if not flag then
+            flag=Instance.new("BoolValue")
+            flag.Name="ForceTyphoonWings"
+            glideSet(flag,true,true)
+            flag.Parent=char
+        else
+            glideSet(flag,false,true)
+        end
+        local timer=char:FindFirstChild("TyphoonWingsTime")
+        if timer and not timer:IsA("NumberValue") then return end
+        if not timer then
+            timer=Instance.new("NumberValue")
+            timer.Name="TyphoonWingsTime"
+            glideSet(timer,true,remaining)
+            timer.Parent=char
+        else
+            glideSet(timer,false,remaining)
+        end
+        local maxFly=timer:FindFirstChild("MaxFly")
+        if maxFly and not maxFly:IsA("NumberValue") then return end
+        if not maxFly then
+            maxFly=Instance.new("NumberValue")
+            maxFly.Name="MaxFly"
+            glideSet(maxFly,true,glideDuration)
+            maxFly.Parent=timer
+        else
+            glideSet(maxFly,false,glideDuration)
+        end
+    end
+    local function glideStop(reason)
+        local wasActive=glideActive
+        glideActive=false
+        if glideVelocity then
+            pcall(function() glideVelocity:Destroy() end)
+            glideVelocity=nil
+        end
+        if glideAttachment then
+            pcall(function() glideAttachment:Destroy() end)
+            glideAttachment=nil
+        end
+        for _,track in ipairs(glideTracks) do
+            pcall(function() track:Stop(0.2) end)
+        end
+        table.clear(glideTracks)
+        glideRoot=nil
+        glideHuman=nil
+        glideCharacter=nil
+        glideRestoreState()
+        if wasActive then glideLastStop=os.clock() end
+        if glideEnabled then
+            glideStatus:SetText("Skywalker Glide: "..(reason or "Ready — jump, then Space"))
+        else
+            glideStatus:SetText("Skywalker Glide: Off")
+        end
+    end
+    local function glideRayParams(char)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={char}
+        params.RespectCanCollide=true
+        return params
+    end
+    local function glideNearGround(root,char)
+        return workspace:Raycast(root.Position,Vector3.new(0,-6,0),glideRayParams(char))~=nil
+    end
+    local function glideIsBlocked(char)
+        for _,name in ipairs({"Stun","Ragdoll","Dead"}) do
+            local state=char:FindFirstChild(name)
+            if state then
+                if state:IsA("BoolValue") and state.Value then return true end
+                if (state:IsA("NumberValue") or state:IsA("IntValue"))
+                    and state.Value>0 then return true end
+            end
+        end
+        return false
+    end
+    local function glideTryStart()
+        if not glideEnabled or glideActive or self._closed then return end
+        if os.clock()-glideLastStop<2 then
+            glideStatus:SetText("Skywalker Glide: 2-second reset")
+            return
+        end
+        local char=Players.LocalPlayer.Character
+        local human=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not (human and root and human.Health>0 and not root.Anchored) then
+            glideStatus:SetText("Skywalker Glide: Character unavailable")
+            return
+        end
+        if glideIsBlocked(char) then
+            glideStatus:SetText("Skywalker Glide: Blocked by character state")
+            return
+        end
+        if human.FloorMaterial~=Enum.Material.Air or glideNearGround(root,char) then
+            glideStatus:SetText("Skywalker Glide: Jump into open air, press Space again")
+            return
+        end
+        local tempAttachment=nil
+        local tempVelocity=nil
+        local ok,err=pcall(function()
+            local attach=root:FindFirstChild("RootAttachment")
+            if not attach then
+                attach=Instance.new("Attachment")
+                attach.Name="HOLLOWED_GlideAttachment"
+                attach.Parent=root
+                tempAttachment=attach
+            end
+            tempVelocity=Instance.new("LinearVelocity")
+            tempVelocity.Name="HOLLOWED_SkywalkerGlide"
+            tempVelocity.Attachment0=attach
+            tempVelocity.RelativeTo=Enum.ActuatorRelativeTo.World
+            tempVelocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
+            tempVelocity.ForceLimitsEnabled=true
+            tempVelocity.MaxForce=9000
+            tempVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
+            tempVelocity.Parent=root
+        end)
+        if not ok then
+            if tempVelocity then pcall(function() tempVelocity:Destroy() end) end
+            if tempAttachment then pcall(function() tempAttachment:Destroy() end) end
+            glideStatus:SetText("Skywalker Glide: Setup failed "..tostring(err):sub(1,55))
+            return
+        end
+        glideCharacter=char
+        glideRoot=root
+        glideHuman=human
+        glideVelocity=tempVelocity
+        glideAttachment=tempAttachment
+        glideStartTime=os.clock()
+        glideLastDisplay=0
+        glideActive=true
+        glideEnsureState(char,glideDuration)
+        -- Play the existing Skywalker flight animations where available.
+        pcall(function()
+            local animations=game:GetService("ReplicatedStorage"):FindFirstChild("Animations")
+            local folder=animations and animations:FindFirstChild("Character")
+            local animator=human:FindFirstChildOfClass("Animator")
+            if folder then
+                for _,name in ipairs({"SkyWalkerWingsFly","SkyWalkerWingsLoop"}) do
+                    local animation=folder:FindFirstChild(name)
+                    if animation then
+                        local track=animator and animator:LoadAnimation(animation)
+                            or human:LoadAnimation(animation)
+                        track:Play(0.2)
+                        table.insert(glideTracks,track)
+                    end
+                end
+            end
+        end)
+        glideStatus:SetText("Skywalker Glide: Forward glide active")
+    end
+    glideTurnOff=function()
+        local toggle=library.Toggles and library.Toggles.HOLLOWED_SkywalkerGlide
+        if toggle and toggle.Value then
+            toggle:SetValue(false)
+        elseif glideEnabled then
+            glideEnabled=false
+            glideStop("Stopped")
+        end
+    end
+    movementBox:AddToggle("HOLLOWED_SkywalkerGlide",{
+        Text="Skywalker Glide (Experimental)",
+        Default=false,
+        Tooltip="Jump into open air, press Space again to glide forward for a limited duration. Space again stops. Local movement only.",
+        Callback=function(enabled)
+            if self._closed then return end
+            glideEnabled=enabled==true
+            if glideEnabled then
+                local manual=library.Toggles and library.Toggles.HOLLOWED_TyphoonFly
+                if manual and manual.Value then manual:SetValue(false) end
+                glideStatus:SetText("Skywalker Glide: Ready — jump, then Space")
+            else
+                glideStop()
+            end
+        end,
+    })
+    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
+        if not glideEnabled or self._closed or processed then return end
+        if input.KeyCode~=Enum.KeyCode.Space then return end
+        if UserInputService:GetFocusedTextBox() then return end
+        if glideActive then
+            glideStop("Stopped by Space")
+        else
+            glideTryStart()
+        end
+    end))
+    self._maid:Give(Players.LocalPlayer.CharacterAdded:Connect(function()
+        if glideActive then glideStop("Respawned — ready") end
+    end))
+    self._maid:Give(RunService.Heartbeat:Connect(function()
+        if not glideEnabled or not glideActive or self._closed then return end
+        local char=glideCharacter
+        local human=glideHuman
+        local root=glideRoot
+        local elapsed=os.clock()-glideStartTime
+        local remaining=glideDuration-elapsed
+        if not char or Players.LocalPlayer.Character~=char
+            or not root or not root.Parent or not human or human.Health<=0 then
+            glideStop("Character changed")
+            return
+        end
+        if glideIsBlocked(char) then
+            glideStop("Interrupted by character state")
+            return
+        end
+        if remaining<=0 then
+            glideStop("Duration reached — ready after 2 seconds")
+            return
+        end
+        if human.FloorMaterial~=Enum.Material.Air or glideNearGround(root,char) then
+            glideStop("Ground reached")
+            return
+        end
+        if not glideVelocity or not glideVelocity.Parent then
+            glideStop("Movement constraint removed")
+            return
+        end
+        glideVelocity.VectorVelocity=root.CFrame.LookVector*35-Vector3.new(0,5,0)
+        if os.clock()-glideLastDisplay>=0.25 then
+            glideEnsureState(char,remaining)
+            glideStatus:SetText("Skywalker Glide: "..string.format("%.1f",remaining).." s remaining")
+            glideLastDisplay=os.clock()
+        end
+    end))
+    self._glideCleanup=function()
+        glideEnabled=false
+        glideStop()
+    end
 
     addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
@@ -13642,6 +13922,7 @@ function Window:Destroy()
     if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
     if self._flyCleanup then self._flyCleanup() end
+    if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
     if self._noStunCleanup then self._noStunCleanup() end
     if self._climbSpeedCleanup then self._climbSpeedCleanup() end
