@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-chest-no-silent-skip-156
--- ReleaseNumber: 156
+-- Revision: hydroxide-chest-scan-throttle-157
+-- ReleaseNumber: 157
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 156)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-156")
+    self._gui:SetAttribute("HOLLOWED_Release", 157)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-157")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-156")
+    configurationBox:AddLabel("color-v1 / JOIN-157")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11605,78 +11605,68 @@ function Window.new(manager, placeId)
                 end)
                 return ok and typeof(pos)=="Vector3" and pos or nil
             end
+            -- Cache discovery between scans. Enumerating all Workspace parts
+            -- every 0.25 seconds caused severe frame drops on large maps.
+            local chestScanCache={}
+            local chestScanTime=-math.huge
             local function nearbyChestTargets(center,done)
-                local seen={}
-                local found={}
-                local function register(chest,info,part)
-                    if not chest or seen[chest] or done[chest] then return end
-                    local pos=chestPosition(chest)
-                    if not pos or (pos-center).Magnitude>CHEST_POINT_RADIUS then return end
-                    -- Do not exclude a physically present chest using cached
-                    -- progression: stale local progression previously made
-                    -- blue points finish with zero collected chests.
-                    seen[chest]=true
-                    found[#found+1]={chest=chest,info=info,position=pos,distance=(pos-center).Magnitude}
-                end
-                local interactions=workspace:FindFirstChild("Interactions")
-                local buttons=interactions and interactions:FindFirstChild("Button")
-                if buttons then
-                    for _,info in ipairs(buttons:GetDescendants()) do
-                        if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
-                            local part=info.Parent
-                            while part and not part:IsA("BasePart") do part=part.Parent end
-                            register(info.Value,info,part)
-                        end
+                local now=os.clock()
+                if now-chestScanTime>=2.5 then
+                    chestScanTime=now
+                    local seen={}
+                    local found={}
+                    local function register(chest,info,part)
+                        if not chest or seen[chest] then return end
+                        local pos=chestPosition(chest)
+                        if not pos or (pos-center).Magnitude>CHEST_POINT_RADIUS then return end
+                        seen[chest]=true
+                        found[#found+1]={chest=chest,info=info,position=pos,distance=(pos-center).Magnitude}
                     end
-                end
-                -- Some chest types have no ChestInfo: use visible chest models.
-                for _,obj in ipairs(workspace:GetDescendants()) do
-                    if obj:IsA("Model") or obj:IsA("BasePart") then
-                        local n=obj.Name:lower():gsub("[^%a%d]","")
-                        if obj.Name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix
-                            or n:find("chest",1,true) or n:find("coffer",1,true)
-                            or n:find("treasurebox",1,true) or n:find("lootcrate",1,true) then
-                            -- Prefer the outer model and avoid child part duplicates.
-                            local parent=obj.Parent
-                            local isChild=false
-                            while parent and parent~=workspace do
-                                if parent:IsA("Model") then
-                                    local pn=parent.Name:lower():gsub("[^%a%d]","")
-                                    if pn:find("chest",1,true) or pn:find("coffer",1,true)
-                                        or pn:find("treasurebox",1,true) or pn:find("lootcrate",1,true) then
-                                        isChild=true;break
-                                    end
-                                end
-                                parent=parent.Parent
+                    local interactions=workspace:FindFirstChild("Interactions")
+                    local buttons=interactions and interactions:FindFirstChild("Button")
+                    if buttons then
+                        for _,info in ipairs(buttons:GetDescendants()) do
+                            if info:IsA("ObjectValue") and info.Name=="ChestInfo" and info.Value then
+                                local part=info.Parent
+                                while part and not part:IsA("BasePart") do part=part.Parent end
+                                register(info.Value,info,part)
                             end
-                            if not isChild then register(obj,nil,nil) end
                         end
                     end
-                end
-                -- Reuse the exact live chest targets already discovered by
-                -- HOLLOWED's Chest ESP. This catches targets which have streamed
-                -- in but are not present in the Interactions/Button hierarchy.
-                local chestESP=manager._features and manager._features.ChestESP
-                if chestESP and chestESP._tracked then
-                    for chest,data in pairs(chestESP._tracked) do
-                        register(chest,nil,data and data.Adornee)
-                    end
-                end
-                -- The game's chest marker GUI points to the underlying chest
-                -- part even when the visible object has an unexpected name.
-                local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-                if pg then
-                    for _,gui in ipairs(pg:GetDescendants()) do
-                        if gui:IsA("BillboardGui") and gui.Name=="ChestMarkerGui"
-                            and gui.Adornee then
-                            local ref=gui.Adornee
-                            local model=ref:FindFirstAncestorOfClass("Model")
-                            register(model or ref,nil,ref)
+                    local esp=manager._features and manager._features.ChestESP
+                    if esp and esp._tracked then
+                        for chest,data in pairs(esp._tracked) do
+                            register(chest,nil,data and data.Adornee)
                         end
                     end
+                    -- Fallback only once per scan interval, not every frame.
+                    for _,obj in ipairs(workspace:GetDescendants()) do
+                        if obj:IsA("Model") or obj:IsA("BasePart") then
+                            local name=obj.Name
+                            if name:sub(1,#Config.ChestPrefix)==Config.ChestPrefix then
+                                register(obj,nil,nil)
+                            elseif obj:IsA("Model") then
+                                local lower=name:lower()
+                                if lower:find("chest",1,true)
+                                    or lower:find("coffer",1,true)
+                                    or lower:find("treasurebox",1,true)
+                                    or lower:find("lootcrate",1,true) then
+                                    register(obj,nil,nil)
+                                end
+                            end
+                        end
+                    end
+                    table.sort(found,function(x,y) return x.distance<y.distance end)
+                    chestScanCache=found
                 end
-                table.sort(found,function(x,y) return x.distance<y.distance end)
-                return found
+                local result={}
+                for _,entry in ipairs(chestScanCache) do
+                    local chest=entry.chest
+                    if not done[chest] and chest:IsDescendantOf(workspace) then
+                        result[#result+1]=entry
+                    end
+                end
+                return result
             end
             local function chestPanelVisible()
                 local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -11738,13 +11728,15 @@ function Window.new(manager, placeId)
                 while bot.path_running and bot.token==token and not self._closed do
                     local targets=nearbyChestTargets(point.position,done)
                     if #targets==0 then
-                        if completed>0 then
-                            uiStatus:SetText("Path bot: Chest "..index.." - collected "..completed.." nearby")
+                        -- An empty checkpoint is a valid route point. After a
+                        -- short scan grace period continue, rather than hanging.
+                        if os.clock()-idleSince>=3.0 then
+                            uiStatus:SetText("Path bot: Chest "..index.." - "
+                                ..(completed>0 and ("collected "..completed) or "no chests")
+                                .."; continuing")
                             return true
                         end
-                        -- Never claim a chest point finished if no chest was
-                        -- actually looted. Visible feedback replaces silent skip.
-                        uiStatus:SetText("Path bot: Chest "..index.." - NO CHEST TARGET FOUND (30 studs)")
+                        uiStatus:SetText("Path bot: Chest "..index.." - scanning within 30 studs")
                         task.wait(0.25)
                     else
                         idleSince=os.clock()
@@ -11752,7 +11744,7 @@ function Window.new(manager, placeId)
                         local chest=target.chest
                         local root,human=rootAndHuman()
                         if not root or not human or human.Health<=0 then return false end
-                        -- A 30-stud search radius does not mean E works at 19
+                        -- A 30-stud search radius does not mean E works at 30
                         -- studs. Walk toward each chest until interaction range.
                         local distance=(root.Position-target.position).Magnitude
                         if distance>7 then
