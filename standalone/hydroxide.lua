@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: chest-phase-and-short-hover-144
--- ReleaseNumber: 144
+-- Revision: chest-direct-ground-climb35-145
+-- ReleaseNumber: 145
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 144)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-144")
+    self._gui:SetAttribute("HOLLOWED_Release", 145)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-145")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-144")
+    configurationBox:AddLabel("color-v1 / JOIN-145")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11071,7 +11071,8 @@ function Window.new(manager, placeId)
 
 
 
-    -- Ground-only automation; no fly, noclip, artificial speed or force.
+
+    -- Direct ground-following chest navigation (no pathfinder or edge loops).
     local automationBox=automationTab:AddLeftGroupbox("Chest Automation")
     local autoStatus=automationBox:AddLabel("Chest bot: Off")
     local autoStats=automationBox:AddLabel("Collected: 0 | Failed: 0")
@@ -11084,8 +11085,13 @@ function Window.new(manager, placeId)
     local autoMaxRange=1000
     local autoScanAt=-1e9
     local autoCachedChests={}
-    -- Per-chest visited edge segments persist briefly across retries.
-    local autoEdgeMemory=setmetatable({},{__mode="k"})
+    local autoMotion={
+        speeds=setmetatable({},{__mode="k"}),
+        failedObstacles={},
+        allowPhase=true,allowClimb=true,
+        phaseCleanup=nil,climbCleanup=nil,rollback=false,
+        climbSpeed=35,
+    }
     local autoMovementBlockers={
         {"HOLLOWED_SpeedBoost","Speed Boost"},
         {"HOLLOWED_ClimbSpeedBoost","Climb Speed Boost"},
@@ -11101,9 +11107,31 @@ function Window.new(manager, placeId)
     automationBox:AddSlider("HOLLOWED_AutoChestRange",{
         Text="Chest Search Range",
         Default=1000,Min=100,Max=1800,Rounding=0,
-        Tooltip="Nearby replicated chests only. Uses normal walking speed; does not force any movement ability.",
+        Tooltip="Search range only. Travel is always a direct line toward the chest.",
         Callback=function(value)
             autoMaxRange=math.clamp(tonumber(value) or 1000,100,1800)
+        end,
+    })
+    automationBox:AddToggle("HOLLOWED_AutoChestGroundPhase",{
+        Text="Ground Wall Noclip",
+        Default=true,
+        Tooltip="Pass through short individual walls only when a continuous solid floor exists beneath the crossing.",
+        Callback=function(enabled)
+            autoMotion.allowPhase=enabled==true
+            if not enabled and autoMotion.phaseCleanup then
+                pcall(autoMotion.phaseCleanup)
+            end
+        end,
+    })
+    automationBox:AddToggle("HOLLOWED_AutoChestClimb35",{
+        Text="Climb Missing Ground (35)",
+        Default=true,
+        Tooltip="When the direct route has no ground, climb a nearby solid wall at speed 35; no unrestricted flight over empty space.",
+        Callback=function(enabled)
+            autoMotion.allowClimb=enabled==true
+            if not enabled and autoMotion.climbCleanup then
+                pcall(autoMotion.climbCleanup)
+            end
         end,
     })
     -- Prefer a real chest part / its matching interaction button over a
@@ -11203,31 +11231,7 @@ function Window.new(manager, placeId)
     end
 
 
-    local autoMotion={speeds=setmetatable({},{__mode="k"}),failedJumps={},
-        maxAir=2.5,airTimedOut=false,allowPhase=true,allowHover=true,
-        phaseCleanup=nil,hoverCleanup=nil,lastHover=-1e9,rollback=false}
-    automationBox:AddToggle("HOLLOWED_AutoChestGroundPhase",{
-        Text="Ground Wall Phase (Experimental)",
-        Default=true,
-        Tooltip="Briefly ignore collision with one nearby wall while keeping floor collision. Client-only; server may correct movement.",
-        Callback=function(enabled)
-            autoMotion.allowPhase=enabled==true
-            if not autoMotion.allowPhase and autoMotion.phaseCleanup then
-                pcall(autoMotion.phaseCleanup)
-            end
-        end,
-    })
-    automationBox:AddToggle("HOLLOWED_AutoChestShortHover",{
-        Text="Short Hover (Max 2.5s)",
-        Default=true,
-        Tooltip="Use temporary client-side lift only if normal routes fail and a stable landing is detected. Not server-authorized flight.",
-        Callback=function(enabled)
-            autoMotion.allowHover=enabled==true
-            if not autoMotion.allowHover and autoMotion.hoverCleanup then
-                pcall(autoMotion.hoverCleanup)
-            end
-        end,
-    })
+
     function autoMotion.speed(human)
         if not autoRunning or not human or not human.Parent then return end
         local rec=autoMotion.speeds[human]
@@ -11257,11 +11261,10 @@ function Window.new(manager, placeId)
     local function autoStop()
         autoRunning=false
         autoGeneration+=1
-        autoMotion.restoreSpeed()
         if autoMotion.phaseCleanup then pcall(autoMotion.phaseCleanup) end
-        if autoMotion.hoverCleanup then pcall(autoMotion.hoverCleanup) end
-        table.clear(autoMotion.failedJumps)
-        autoMotion.airTimedOut=false
+        if autoMotion.climbCleanup then pcall(autoMotion.climbCleanup) end
+        autoMotion.restoreSpeed()
+        table.clear(autoMotion.failedObstacles)
         autoMotion.rollback=false
         local char=Players.LocalPlayer.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
@@ -11269,11 +11272,6 @@ function Window.new(manager, placeId)
         if human and root then pcall(function() human:MoveTo(root.Position) end) end
         autoStatus:SetText("Chest bot: Stopped")
     end
-
-    -- Ground pathfinding remains first choice. Experimental wall collision
-    -- exclusions and short airborne movement are isolated and time-bounded;
-    -- neither changes or imitates the game's server authorization.
-    local autoPathService=game:GetService("PathfindingService")
     local function autoRayParams(character)
         local params=RaycastParams.new()
         params.FilterType=Enum.RaycastFilterType.Exclude
@@ -11287,149 +11285,12 @@ function Window.new(manager, placeId)
             Vector3.new(0,-(maxDrop+5),0),params)
         if not hit or hit.Normal.Y<0.55 then return nil end
         local drop=point.Y-hit.Position.Y
-        -- A ceiling/roof above the test point is not supporting ground.
         if drop< -0.75 or drop>maxDrop then return nil end
         return hit
     end
     local function autoStopAt(root,human)
         if human and root then pcall(function() human:MoveTo(root.Position) end) end
     end
-
-    -- Candidate landings require flat support across the body width,
-    -- acceptable height change and unblocked head clearance.
-    function autoMotion.landing(origin,target,params)
-        local base=autoFloorAt(origin,params,8)
-        if not base then return nil end
-        local toward=Vector3.new(target.X-origin.X,0,target.Z-origin.Z)
-        if toward.Magnitude<1.6 then return nil end
-        local direction=toward.Unit
-        local right=Vector3.new(-direction.Z,0,direction.X)
-        local best,score=nil,math.huge
-        for _,distance in ipairs({4.2,6,7.8,9.5}) do
-            for _,side in ipairs({0,-1.5,1.5,-3,3}) do
-                local point=origin+direction*distance+right*side
-                local floor=autoFloorAt(point,params,12)
-                if floor and floor.Normal.Y>=0.68 then
-                    local elevation=floor.Position.Y-base.Position.Y
-                    if elevation>=-4 and elevation<=4.25 then
-                        local l=autoFloorAt(point+right*1.15,params,12)
-                        local r=autoFloorAt(point-right*1.15,params,12)
-                        if l and r and l.Normal.Y>=0.66 and r.Normal.Y>=0.66
-                            and math.abs(l.Position.Y-floor.Position.Y)<1.25
-                            and math.abs(r.Position.Y-floor.Position.Y)<1.25 then
-                            local ceiling=workspace:Raycast(
-                                floor.Position+Vector3.new(0,0.35,0),
-                                Vector3.new(0,4.7,0),params)
-                            local upper=workspace:Raycast(
-                                origin+Vector3.new(0,4.3,0),
-                                Vector3.new(point.X-origin.X,0,point.Z-origin.Z),params)
-                            if not ceiling and not upper then
-                                local landing=floor.Position+Vector3.new(0,3,0)
-                                local rank=(landing-target).Magnitude
-                                    +distance*0.15+math.abs(side)*0.55
-                                if rank<score then best,score=landing,rank end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return best
-    end
-
-    -- Normal jump, with client MoveTo steering for at most 2.5 seconds.
-    -- This does not increase physical airtime or create flight forces.
-    function autoMotion.jump(target,params,char,human,root,token,kind)
-        if not autoRunning or token~=autoGeneration or self._closed then
-            return false,"Stopped"
-        end
-        if root.Anchored or human.FloorMaterial==Enum.Material.Air
-            or not autoFloorAt(root.Position,params,7) then
-            return false,"No grounded takeoff"
-        end
-        local start=root.Position
-        local heading=Vector3.new(target.X-start.X,0,target.Z-start.Z)
-        if heading.Magnitude<1.6 then return false,"Jump target too close" end
-        heading=heading.Unit
-        local key=string.format("%d/%d/%d",math.floor(start.X/5+0.5),
-            math.floor(start.Z/5+0.5),
-            math.floor((math.atan2(heading.Z,heading.X)+math.pi)*2))
-        local recent=autoMotion.failedJumps[key]
-        if recent and os.clock()-recent<35 then
-            return false,"Failed jump on cooldown - reroute"
-        end
-        if kind=="wall" then
-            local highWall=workspace:Raycast(
-                start+Vector3.new(0,5.3,0),heading*3.2,params)
-            if highWall and math.abs(highWall.Normal.Y)<0.4 then
-                autoMotion.failedJumps[key]=os.clock()
-                return false,"Wall too high to jump"
-            end
-        end
-        local landing=autoMotion.landing(start,target,params)
-        if not landing then
-            autoMotion.failedJumps[key]=os.clock()
-            return false,"No stable landing nearby"
-        end
-        autoStatus:SetText("Chest bot: Normal jump / landing (max 2.5s)")
-        local began=os.clock()
-        local airborne=false
-        local groundedSince=nil
-        local lastScan=-1e9
-        human.Jump=true
-        while autoRunning and token==autoGeneration and not self._closed do
-            if char~=Players.LocalPlayer.Character or human.Health<=0 then
-                return false,"Character changed during jump"
-            end
-            if autoMovementConflict() then return false,"Movement toggle active" end
-            local now=os.clock()
-            if now-began>=autoMotion.maxAir then
-                autoStopAt(root,human)
-                autoMotion.airTimedOut=true
-                autoMotion.failedJumps[key]=now
-                return false,"Aerial steering limit (2.5s)"
-            end
-            if root.Anchored or human.PlatformStand
-                or human:GetState()==Enum.HumanoidStateType.Physics then
-                autoStopAt(root,human)
-                return false,"Game controls character movement"
-            end
-            if human.FloorMaterial==Enum.Material.Air then
-                airborne=true
-                groundedSince=nil
-                if now-lastScan>=0.6 then
-                    lastScan=now
-                    local alternative=autoMotion.landing(root.Position,target,params)
-                    if alternative and (alternative-target).Magnitude
-                        <(landing-target).Magnitude-2 then
-                        landing=alternative
-                    end
-                end
-                human:MoveTo(landing)
-            elseif airborne then
-                groundedSince=groundedSince or now
-                autoStopAt(root,human)
-                if now-groundedSince>=0.18 then
-                    if autoFloorAt(root.Position,params,6)
-                        and (root.Position-landing).Magnitude<=7 then
-                        autoStatus:SetText("Chest bot: Stable landing confirmed")
-                        return true
-                    end
-                    autoMotion.failedJumps[key]=now
-                    return false,"Landed outside safe landing region"
-                end
-            elseif now-began>0.55 then
-                autoMotion.failedJumps[key]=now
-                return false,"Normal jump unavailable"
-            else
-                human:MoveTo(landing)
-            end
-            task.wait(0.10)
-        end
-        return false,"Stopped"
-    end
-
-
     -- Wall-only phase using NoCollisionConstraint. Floor and other world
     -- collisions are untouched, so this is not full-character noclip.
     function autoMotion.phase(target,params,char,human,root,token)
@@ -11569,82 +11430,58 @@ function Window.new(manager, placeId)
     end
 
 
-    function autoMotion.hoverLanding(origin,target,params)
-        local home=autoFloorAt(origin,params,8)
-        if not home then return nil end
-        local planar=Vector3.new(target.X-origin.X,0,target.Z-origin.Z)
-        if planar.Magnitude<5 then return nil end
-        local forward=planar.Unit
-        local right=Vector3.new(-forward.Z,0,forward.X)
-        local best,bestScore=nil,math.huge
-        -- Fallback sampling only (not per-frame): 5 distances by 5 offsets.
-        for _,distance in ipairs({7,10,14,18,22}) do
-            for _,side in ipairs({0,-2.5,2.5,-5,5}) do
-                local point=origin+forward*distance+right*side
-                local function floorAt(p)
-                    local hit=workspace:Raycast(p+Vector3.new(0,12,0),
-                        Vector3.new(0,-29,0),params)
-                    return hit and hit.Normal.Y>=0.68 and hit or nil
-                end
-                local hit=floorAt(point)
-                if hit then
-                    local height=hit.Position.Y-origin.Y
-                    if height>=-8 and height<=9 then
-                        local l=floorAt(point+right*1.35)
-                        local r=floorAt(point-right*1.35)
-                        if l and r
-                            and math.abs(l.Position.Y-hit.Position.Y)<=1.25
-                            and math.abs(r.Position.Y-hit.Position.Y)<=1.25 then
-                            local ceiling=workspace:Raycast(
-                                hit.Position+Vector3.new(0,0.3,0),
-                                Vector3.new(0,4.7,0),params)
-                            local upper=workspace:Raycast(
-                                origin+Vector3.new(0,9.5,0),
-                                Vector3.new(point.X-origin.X,0,point.Z-origin.Z),params)
-                            if not ceiling and not upper then
-                                local landing=hit.Position+Vector3.new(0,3,0)
-                                local rank=(landing-target).Magnitude
-                                    +distance*0.2+math.abs(side)*0.45
-                                    +math.abs(height)*0.3
-                                if rank<bestScore then best,bestScore=landing,rank end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return best
-    end
 
-    -- Real, client-side local velocity assist. It is not the game's Skywalker
-    -- ability and it does not grant server permission for flight.
-    -- The constraint is destroyed within 2.5 seconds, even if the bot stops.
-    function autoMotion.hover(target,params,char,human,root,token)
-        if not autoMotion.allowHover then return false,"Short hover disabled" end
+    -- A wall-dependent climbing fallback. The character ClimbSpeed value is
+    -- temporarily set to 35, and a short vertical constraint is applied only
+    -- while a solid wall remains close. Never bridge open air with no wall.
+    function autoMotion.climb(destination,params,char,human,root,token)
+        if not autoMotion.allowClimb then return false,"Climb fallback disabled" end
         if not autoRunning or autoGeneration~=token then return false,"Stopped" end
         if root.Anchored or human.PlatformStand then
-            return false,"Game controls character movement"
-        end
-        if human.FloorMaterial==Enum.Material.Air
-            or not autoFloorAt(root.Position,params,8) then
-            return false,"Short hover needs solid takeoff ground"
-        end
-        if os.clock()-autoMotion.lastHover<5 then
-            return false,"Short hover cooldown"
+            return false,"Character movement is locked"
         end
         local start=root.Position
-        local destination=autoMotion.hoverLanding(start,target,params)
-        if not destination then return false,"No verified short-hover landing" end
+        local flat=Vector3.new(destination.X-start.X,0,destination.Z-start.Z)
+        if flat.Magnitude<0.8 then return false,"No wall-facing direction" end
+        local forward=flat.Unit
+        local hit=workspace:Raycast(start+Vector3.new(0,0.25,0),
+            forward*4.7,params)
+        local wall=hit and hit.Instance
+        if not wall or not wall:IsA("BasePart") or not wall.CanCollide
+            or not wall.Anchored or math.abs(hit.Normal.Y)>0.46 then
+            return false,"No climbable wall ahead of missing ground"
+        end
+        local id=string.format("%d/%d/%d",math.floor(start.X/5),
+            math.floor(start.Z/5),math.floor(start.Y/7))
+        local recent=autoMotion.failedObstacles[id]
+        if recent and os.clock()-recent<18 then
+            return false,"Climb attempt here is cooling down"
+        end
+        local vertical=destination.Y<start.Y-6 and -1 or 1
+        if vertical<0 then
+            local lower=workspace:Raycast(start+forward*4+Vector3.new(0,1,0),
+                Vector3.new(0,-75,0),params)
+            if not lower or lower.Normal.Y<0.6
+                or start.Y-lower.Position.Y>65 then
+                return false,"No confirmed lower platform for wall descent"
+            end
+        end
+        local value=char:FindFirstChild("ClimbSpeed")
+        local originalValue=nil
+        if value and value:IsA("NumberValue") then
+            originalValue=value.Value
+            value.Value=35
+        end
         local attachment=Instance.new("Attachment")
-        attachment.Name="HOLLOWED_ChestHoverAttachment"
+        attachment.Name="HOLLOWED_ChestClimbAttachment"
         attachment.Parent=root
         local velocity=Instance.new("LinearVelocity")
-        velocity.Name="HOLLOWED_ChestShortHover"
+        velocity.Name="HOLLOWED_ChestWallClimb35"
         velocity.Attachment0=attachment
         velocity.RelativeTo=Enum.ActuatorRelativeTo.World
         velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
         velocity.ForceLimitsEnabled=true
-        velocity.MaxForce=math.max(3400,root.AssemblyMass*260)
+        velocity.MaxForce=math.max(4500,root.AssemblyMass*340)
         velocity.VectorVelocity=Vector3.zero
         velocity.Parent=root
         local active=true
@@ -11653,695 +11490,209 @@ function Window.new(manager, placeId)
             active=false
             if velocity.Parent then velocity:Destroy() end
             if attachment.Parent then attachment:Destroy() end
-            if autoMotion.hoverCleanup==cleanup then
-                autoMotion.hoverCleanup=nil
+            if value and value.Parent and originalValue~=nil
+                and value.Value==35 then
+                pcall(function() value.Value=originalValue end)
+            end
+            if autoMotion.climbCleanup==cleanup then
+                autoMotion.climbCleanup=nil
             end
         end
-        autoMotion.hoverCleanup=cleanup
-        autoMotion.lastHover=os.clock()
-        task.delay(2.5,cleanup)
-        autoStatus:SetText("Chest bot: Short hover toward verified ground (2.5s)")
+        autoMotion.climbCleanup=cleanup
+        task.delay(2.45,cleanup)
+        autoStatus:SetText("Chest bot: Wall climb 35 ("..(vertical>0 and "up" or "down")..")")
         local began=os.clock()
         local lastPosition=start
-        local lastTime=began
-        local groundedSince=nil
-        local lastLandingScan=began
+        local lastSample=began
+        local lastWall=began
+        local landingCandidate=nil
         local success=false
-        local reason="Aerial hover limit (2.5s)"
-        while active and autoRunning and autoMotion.allowHover
+        local reason="Wall climb limit reached"
+        while active and autoRunning and autoMotion.allowClimb
             and token==autoGeneration and char==Players.LocalPlayer.Character
             and human.Health>0 do
             local now=os.clock()
-            if now-began>=2.4 then
-                autoMotion.airTimedOut=true
-                break
-            end
+            if now-began>=2.25 then break end
             local current=root.Position
-            local dt=now-lastTime
-            if dt>0 and dt<0.7 and (current-lastPosition).Magnitude
-                >math.max(30,root.AssemblyLinearVelocity.Magnitude*dt*2.7+14) then
-                reason="Position correction during short hover"
-                autoMotion.rollback=true
-                break
-            end
-            lastPosition,lastTime=current,now
             if root.Anchored or human.PlatformStand
                 or human:GetState()==Enum.HumanoidStateType.Physics then
-                reason="Character movement interrupted"
+                reason="Character movement locked during climb"
                 break
             end
-            local delta=destination-current
-            local planar=Vector3.new(delta.X,0,delta.Z)
-            if human.FloorMaterial~=Enum.Material.Air and now-began>0.23 then
-                velocity.VectorVelocity=Vector3.zero
-                groundedSince=groundedSince or now
-                if now-groundedSince>=0.17 then
-                    if (current-destination).Magnitude<=6
-                        and autoFloorAt(current,params,7) then
-                        success=true
-                        reason="Short hover landed on safe ground"
-                    else
-                        reason="Touched unintended ground; replanning"
-                    end
+            local dt=now-lastSample
+            if dt>0 and dt<0.6 and (current-lastPosition).Magnitude
+                >math.max(28,root.AssemblyLinearVelocity.Magnitude*dt*2.7+12) then
+                autoMotion.rollback=true
+                reason="Position correction during wall climb"
+                break
+            end
+            lastPosition,lastSample=current,now
+            local wallHere=workspace:Raycast(current+Vector3.new(0,0.2,0),
+                forward*4.3,params)
+            if wallHere and wallHere.Instance:IsA("BasePart")
+                and wallHere.Instance.CanCollide
+                and math.abs(wallHere.Normal.Y)<0.47 then
+                lastWall=now
+            end
+            local beyond=current+forward*4.7
+            local support=autoFloorAt(beyond,params,10)
+            if support and support.Normal.Y>=0.63
+                and math.abs(current.Y-(support.Position.Y+3))<=4.2
+                and ((vertical>0 and current.Y>=start.Y+2)
+                    or (vertical<0 and current.Y<=start.Y-2)) then
+                landingCandidate=support.Position+Vector3.new(0,3,0)
+            end
+            if landingCandidate then
+                velocity.VectorVelocity=forward*11+Vector3.new(0,-4,0)
+                human:MoveTo(landingCandidate)
+                if human.FloorMaterial~=Enum.Material.Air
+                    and (current-landingCandidate).Magnitude<=5.2 then
+                    success=true
+                    reason="Climbed onto supported ground"
                     break
                 end
             else
-                groundedSince=nil
-                if now-lastLandingScan>=0.65 then
-                    lastLandingScan=now
-                    local alternative=autoMotion.hoverLanding(current,target,params)
-                    if alternative and (alternative-target).Magnitude
-                        <(destination-target).Magnitude-3 then
-                        destination=alternative
-                    end
+                if now-lastWall>0.38 then
+                    reason="Climb lost wall contact before landing"
+                    break
                 end
-                local vx=planar.Magnitude>1 and planar.Unit*math.min(14,planar.Magnitude*2.6)
-                    or Vector3.zero
-                local targetHeight=math.max(start.Y+1.25,destination.Y+1)
-                local vy
-                if planar.Magnitude<3.2 then
-                    vy=-6
-                else
-                    vy=math.clamp((targetHeight-current.Y)*1.6,-4,7)
-                end
-                velocity.VectorVelocity=vx+Vector3.new(0,vy,0)
+                velocity.VectorVelocity=forward*1.6
+                    +Vector3.new(0,35*vertical,0)
             end
             task.wait(0.10)
         end
-        autoStopAt(root,human)
         cleanup()
-        if not success and reason=="Aerial hover limit (2.5s)" then
-            autoMotion.airTimedOut=true
-        end
+        autoStopAt(root,human)
+        if not success then autoMotion.failedObstacles[id]=os.clock() end
         return success,reason
     end
 
-    local function autoWalkTo(point,params,char,human,root,token,started,blocked,jumpWaypoint)
-        local began=os.clock()
-        local previous=root.Position
-        local previousAt=began
-        local progressPos=previous
-        local progressAt=began
-        local unsupportedAt=nil
-        if jumpWaypoint and (point-root.Position).Magnitude>=4 then
-            local ok,reason=autoMotion.jump(point,params,char,human,root,token,"waypoint")
-            if not ok then return false,reason end
+    -- Direct heading: X/Z always point at the chest. Only a wall phase or
+    -- short wall climb may interrupt; no pathfinder, detours or edge tracer.
+    local function autoNavigate(chest,token)
+        local char=Players.LocalPlayer.Character
+        local human=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not (char and human and root and human.Health>0) then
+            return false,"No living character"
         end
+        local params=autoRayParams(char)
+        local started=os.clock()
+        local progressAt=started
+        local progressPos=root.Position
+        local lastPosition=root.Position
+        local lastSample=started
         local lastMove=-1e9
-        while autoRunning and token==autoGeneration and not self._closed do
-            if autoMotion.airTimedOut then return false,"Aerial steering limit (2.5s)" end
-            if char~=Players.LocalPlayer.Character or human.Health<=0 then
+        local missingGroundAt=nil
+        local obstacleAttempts=0
+        while autoRunning and autoGeneration==token and not self._closed do
+            if autoMotion.rollback then return false,"Position correction detected" end
+            if Players.LocalPlayer.Character~=char or human.Health<=0 then
                 return false,"Character changed"
             end
             if autoMovementConflict() then return false,"Movement toggle active" end
             autoMotion.speed(human)
             local now=os.clock()
-            local current=root.Position
-            local dt=now-previousAt
-            if dt>0 and dt<0.7 then
-                local actual=(current-previous).Magnitude
-                local limit=math.max(25,
-                    math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
-                if actual>limit then
-                    autoStopAt(root,human)
-                    return false,"Position correction detected"
-                end
-            end
-            previous,previousAt=current,now
-            if root.Anchored or human.PlatformStand
-                or human:GetState()==Enum.HumanoidStateType.Physics then
-                return false,"Game controls character movement"
-            end
-            local difference=point-current
-            local planar=Vector3.new(difference.X,0,difference.Z)
-            if planar.Magnitude<=3.5 and math.abs(difference.Y)<=6 then return true end
-            if blocked and blocked() then return false,"Route blocked" end
-            if now-started>75 or now-began>13 then
-                return false,"Waypoint timed out"
-            end
-            if (current-progressPos).Magnitude>1.3 then
-                progressPos,progressAt=current,now
-            elseif now-progressAt>3 then
-                return false,"Movement blocked"
-            end
-            local supported=autoFloorAt(current,params,6)~=nil
-            if supported then
-                unsupportedAt=nil
-            else
-                unsupportedAt=unsupportedAt or now
-                if now-unsupportedAt>0.75 then
-                    autoStopAt(root,human)
-                    return false,"Unsupported movement"
-                end
-            end
-            if supported and planar.Magnitude>0.1 then
-                local direction=planar.Unit
-                local ahead=current+direction*math.min(3.2,planar.Magnitude)
-                local kind=nil
-                if not autoFloorAt(ahead,params,8) then
-                    kind="gap"
-                else
-                    local obstacle=workspace:Raycast(
-                        current+Vector3.new(0,0.65,0),
-                        direction*math.min(2.8,planar.Magnitude),params)
-                    if obstacle and math.abs(obstacle.Normal.Y)<0.4 then
-                        kind="wall"
-                    end
-                end
-                if kind then
-                    local ok,reason=false,"No traversal available"
-                    -- Phase short walls while floor contact remains intact.
-                    -- Otherwise try a normal jump and brief local hover.
-                    if kind=="wall" and autoMotion.allowPhase then
-                        ok,reason=autoMotion.phase(point,params,char,human,root,token)
-                    end
-                    if not ok and not autoMotion.rollback then
-                        ok,reason=autoMotion.jump(
-                            point,params,char,human,root,token,kind)
-                    end
-                    if not ok and not autoMotion.rollback and not autoMotion.airTimedOut
-                        and autoMotion.allowHover then
-                        ok,reason=autoMotion.hover(
-                            point,params,char,human,root,token)
-                    end
-                    if autoMotion.rollback then
-                        autoStopAt(root,human)
-                        return false,"Position correction detected"
-                    end
-                    if autoMotion.airTimedOut then
-                        autoStopAt(root,human)
-                        return false,"Aerial hover limit (2.5s)"
-                    end
-                    if not ok then
-                        autoStopAt(root,human)
-                        return false,kind..": "..tostring(reason)
-                    end
-                    previous,previousAt=root.Position,os.clock()
-                    progressPos,progressAt=previous,previousAt
-                end
-            end
-            if now-lastMove>=0.45 then
-                human:MoveTo(point)
-                lastMove=now
-            end
-            task.wait(0.14)
-        end
-        return false,"Stopped"
-    end
-    local function autoWalkPath(goal,params,char,human,root,token,started)
-        local ok,path=pcall(function()
-            local p=autoPathService:CreatePath({
-                AgentRadius=2,AgentHeight=5,AgentCanJump=true,
-                AgentCanClimb=true,WaypointSpacing=5,
-            })
-            p:ComputeAsync(root.Position,goal)
-            return p
-        end)
-        if not (ok and path and path.Status==Enum.PathStatus.Success) then
-            return false,"No walkable route"
-        end
-        local waypoints=path:GetWaypoints()
-        if #waypoints==0 then return false,"No waypoints" end
-        local waypointIndex=1
-        local routeBlocked=false
-        local blockedConn=path.Blocked:Connect(function(index)
-            if index>=waypointIndex then routeBlocked=true end
-        end)
-        local function finish(success,reason)
-            blockedConn:Disconnect()
-            return success,reason
-        end
-        autoStatus:SetText("Chest bot: Following safe route ("..#waypoints.." points)")
-        for index,waypoint in ipairs(waypoints) do
-            waypointIndex=index
-            if not autoRunning or autoGeneration~=token then
-                return finish(false,"Stopped")
-            end
-            local heightDiff=waypoint.Position.Y-root.Position.Y
-            if heightDiff>7 or heightDiff< -10 then
-                return finish(false,"Height change too large")
-            end
-            local jump=waypoint.Action==Enum.PathWaypointAction.Jump
-            -- A jump waypoint uses monitored takeoff, steering and landing.
-            local arrived,reason=autoWalkTo(waypoint.Position,params,char,human,root,
-                token,started,function() return routeBlocked end,jump)
-            if not arrived then return finish(false,reason) end
-        end
-        return finish(true)
-    end
-    local function autoApproachGoals(destination,params,root)
-        local goals={}
-        local toward=Vector3.new(root.Position.X-destination.X,0,
-            root.Position.Z-destination.Z)
-        toward=toward.Magnitude>0.01 and toward.Unit or Vector3.new(1,0,0)
-        local side=Vector3.new(-toward.Z,0,toward.X)
-        -- Sample walkable positions on several sides of a chest so an
-        -- inaccessible wall-side or offset chest pivot won't trap navigation.
-        local offsets={
-            Vector3.zero,
-            toward*5,-toward*5,side*5,-side*5,
-            (toward+side)*6,(toward-side)*6,
-            (-toward+side)*6,(-toward-side)*6,
-            toward*11,-toward*11,side*11,-side*11,
-        }
-        for _,offset in ipairs(offsets) do
-            local candidate=destination+offset
-            local ground=autoFloorAt(candidate+Vector3.new(0,8,0),params,26)
-            if ground and ground.Normal.Y>=0.58 then
-                local goal=ground.Position+Vector3.new(0,3,0)
-                if (goal-destination).Magnitude<=13.5 then
-                    local repeated=false
-                    for _,existing in ipairs(goals) do
-                        if (goal-existing).Magnitude<3 then repeated=true;break end
-                    end
-                    if not repeated then goals[#goals+1]=goal end
-                end
-            end
-        end
-        table.sort(goals,function(a,b)
-            local ca=(root.Position-a).Magnitude+(a-destination).Magnitude*0.3
-            local cb=(root.Position-b).Magnitude+(b-destination).Magnitude*0.3
-            return ca<cb
-        end)
-        return goals
-    end
-    -- Edge-following fallback: pathfinding is always attempted first.
-    -- Edge tracing is bounded, samples collidable geometry at most 5-10 Hz
-    -- during movement, and remembers visited directed edge segments.
-    local function autoShortDescent(landing,params,char,human,root,token)
-        local started=os.clock()
-        local startHeight=root.Position.Y
-        local previous=root.Position
-        local previousAt=started
-        local unsupportedAt=nil
-        autoStatus:SetText("Chest bot: Natural descent to nearby lower platform")
-        while autoRunning and token==autoGeneration and not self._closed do
-            if char~=Players.LocalPlayer.Character or human.Health<=0 then
-                return false,"Character changed during descent"
-            end
-            if autoMovementConflict() then return false,"Movement toggle active" end
-            local now=os.clock()
-            local current=root.Position
-            local dt=now-previousAt
-            if dt>0 and dt<0.7 then
-                local actual=(current-previous).Magnitude
-                local expected=math.max(25,
-                    math.max(human.WalkSpeed,root.AssemblyLinearVelocity.Magnitude)*dt*2.6+10)
-                if actual>expected then
-                    autoStopAt(root,human)
-                    return false,"Position correction detected"
-                end
-            end
-            previous,previousAt=current,now
-            if root.Anchored or human.PlatformStand
-                or human:GetState()==Enum.HumanoidStateType.Physics then
+            if now-started>75 then return false,"Direct movement timed out" end
+            local position=root.Position
+            local dt=now-lastSample
+            if dt>0 and dt<0.65 and (position-lastPosition).Magnitude
+                >math.max(28,human.WalkSpeed*dt*3+11) then
+                autoMotion.rollback=true
                 autoStopAt(root,human)
+                return false,"Position correction detected"
+            end
+            lastPosition,lastSample=position,now
+            if root.Anchored or human.PlatformStand
+                or human:GetState()==Enum.HumanoidStateType.Physics then
                 return false,"Game controls character movement"
             end
-            if (current-landing).Magnitude<=4.2
-                and current.Y<startHeight-1.6
-                and human.FloorMaterial~=Enum.Material.Air then
+            local destination=autoTargetPosition(chest)
+            if not destination then return false,"Chest streamed out" end
+            if (destination-position).Magnitude<=12.5 then
                 autoStopAt(root,human)
                 return true
             end
-            if now-started>3 then
-                autoStopAt(root,human)
-                return false,"Descent did not reach stable lower ground"
+            local toChest=Vector3.new(destination.X-position.X,0,
+                destination.Z-position.Z)
+            local direction=toChest.Magnitude>0.15 and toChest.Unit or nil
+            if not direction then
+                return false,"Chest at unreachable elevation"
             end
-            if autoFloorAt(current,params,6) then
-                unsupportedAt=nil
+            local floor=autoFloorAt(position,params,7)
+            if floor then
+                missingGroundAt=nil
             else
-                unsupportedAt=unsupportedAt or now
-                if now-unsupportedAt>1.0 then
-                    autoStopAt(root,human)
-                    return false,"Descent had no supporting floor"
-                end
+                missingGroundAt=missingGroundAt or now
             end
-            -- Normal Humanoid navigation only: no CFrame, noclip or forces.
-            human:MoveTo(landing)
-            task.wait(0.13)
+            local ahead=position+direction*math.min(3.8,toChest.Magnitude)
+            local nextFloor=autoFloorAt(ahead,params,9)
+            local wallHit=workspace:Raycast(position+Vector3.new(0,0.45,0),
+                direction*math.min(3.5,toChest.Magnitude),params)
+            local wall=wallHit and wallHit.Instance and wallHit.Instance:IsA("BasePart")
+                and wallHit.Instance.CanCollide
+                and math.abs(wallHit.Normal.Y)<0.48
+            local missingNext=not nextFloor or not floor
+                or (floor and nextFloor and (
+                    nextFloor.Position.Y-floor.Position.Y>2.8
+                    or floor.Position.Y-nextFloor.Position.Y>3.6))
+            local reason=nil
+            if wall or missingNext then
+                obstacleAttempts+=1
+                if obstacleAttempts>8 then return false,"Direct obstruction retried too often" end
+                autoStopAt(root,human)
+                local completed=false
+                if wall and floor and not missingNext and autoMotion.allowPhase then
+                    local crossed,why=autoMotion.phase(destination,params,
+                        char,human,root,token)
+                    completed=crossed
+                    reason=why
+                elseif wall and floor and autoMotion.allowPhase then
+                    -- The phase routine independently tests continuous floor.
+                    local crossed,why=autoMotion.phase(destination,params,
+                        char,human,root,token)
+                    completed=crossed
+                    reason=why
+                end
+                if not completed and not autoMotion.rollback and autoMotion.allowClimb then
+                    local climbed,why=autoMotion.climb(destination,params,
+                        char,human,root,token)
+                    completed=climbed
+                    reason=why
+                end
+                if autoMotion.rollback then
+                    return false,"Position correction detected"
+                end
+                if not completed then
+                    return false,reason or (wall
+                        and "Wall blocked direct route"
+                        or "No ground or climbable wall ahead")
+                end
+                progressPos=root.Position
+                progressAt=os.clock()
+                lastPosition=progressPos
+                lastSample=progressAt
+                lastMove=-1e9
+            else
+                if missingGroundAt and now-missingGroundAt>0.45 then
+                    return false,"Lost supporting ground"
+                end
+                if (position-progressPos).Magnitude>=1.5 then
+                    progressPos=position;progressAt=now
+                elseif now-progressAt>2.25 then
+                    return false,"Direct movement stuck (wall not traversable)"
+                end
+                if now-lastMove>=0.36 then
+                    -- Y stays near the current support surface; no vertical
+                    -- pulling toward a chest several floors above/below.
+                    human:MoveTo(Vector3.new(destination.X,position.Y,
+                        destination.Z))
+                    lastMove=now
+                end
+                task.wait(0.13)
+            end
         end
         return false,"Stopped"
-    end
-
-    local function autoTraceEdge(goal,destination,params,char,human,root,token,started,memory)
-        local traceBegin=os.clock()
-        local scanCache={}
-        local cacheEntries=0
-        local traceSteps=0
-        local lastReason="No edge found"
-        local function key(position,spacing)
-            return string.format("%d:%d:%d",
-                math.floor(position.X/spacing+0.5),
-                math.floor(position.Y/spacing+0.5),
-                math.floor(position.Z/spacing+0.5))
-        end
-        local function planarToward(from,to)
-            local v=Vector3.new(to.X-from.X,0,to.Z-from.Z)
-            return v.Magnitude>0.1 and v.Unit or Vector3.new(1,0,0)
-        end
-        local function sampledFloor(point,depth)
-            -- 0.65-second, 2-stud quantized floor cache, confined to this trace.
-            -- Re-scan frequently enough to accommodate streamed-in terrain.
-            local now=os.clock()
-            local k=key(point,1.8)..":"..tostring(depth)
-            local saved=scanCache[k]
-            if saved and now-saved.at<0.65 then return saved.hit or nil end
-            local hit=autoFloorAt(point,params,depth)
-            if cacheEntries>=190 then scanCache={};cacheEntries=0 end
-            scanCache[k]={at=now,hit=hit or false}
-            cacheEntries+=1
-            return hit
-        end
-        local function safeLevel(current,point)
-            local base=sampledFloor(current,7)
-            if not base then return false end
-            local delta=point-current
-            for _,factor in ipairs({0.33,0.66,1}) do
-                local floor=sampledFloor(current+delta*factor,8)
-                if not floor or math.abs(floor.Position.Y-base.Position.Y)>2.5
-                    or floor.Normal.Y<0.58 then return false end
-            end
-            local cast=workspace:Raycast(current+Vector3.new(0,0.65,0),
-                delta,params)
-            return not (cast and cast.Normal.Y<0.4)
-        end
-        local function scanBoundary(current,preferred,previousNormal)
-            local upper=sampledFloor(current,7)
-            if not upper then return nil end
-            local selected=nil
-            local bestScore=-math.huge
-            -- Twelve radial probes expose drops and vertical obstacles.
-            -- Their direction becomes the outward edge normal.
-            for index=0,11 do
-                local angle=index*math.pi/6
-                local outward=Vector3.new(math.cos(angle),0,math.sin(angle))
-                local far=sampledFloor(current+outward*5.4,14)
-                local cliff=not far or upper.Position.Y-far.Position.Y>2.7
-                local wall=false
-                if not cliff then
-                    local obstruction=workspace:Raycast(
-                        current+Vector3.new(0,0.5,0),outward*3.4,params)
-                    wall=obstruction~=nil and math.abs(obstruction.Normal.Y)<0.38
-                end
-                if cliff or wall then
-                    local score=outward:Dot(preferred)*0.85
-                        +(previousNormal and outward:Dot(previousNormal)*1.25 or 0)
-                        +(cliff and 0.35 or 0)
-                    if score>bestScore then
-                        bestScore=score
-                        selected={normal=outward,floor=upper,isCliff=cliff}
-                    end
-                end
-            end
-            return selected
-        end
-        local function nearbyDescent(current,edge)
-            if not edge.isCliff then return nil end
-            local outward=edge.normal
-            local tangent=Vector3.new(-outward.Z,0,outward.X)
-            local best,bestScore=nil,math.huge
-            for _,radius in ipairs({4.5,6.5,8}) do
-                for _,bias in ipairs({0,0.35,-0.35,0.7,-0.7}) do
-                    local direction=outward*math.cos(bias)+tangent*math.sin(bias)
-                    local spot=current+direction*radius
-                    local lower=sampledFloor(spot,16)
-                    if lower and lower.Normal.Y>=0.65 then
-                        local drop=edge.floor.Position.Y-lower.Position.Y
-                        if drop>=2.6 and drop<=8.5 then
-                            local landing=lower.Position+Vector3.new(0,3,0)
-                            local up=workspace:Raycast(lower.Position+Vector3.new(0,0.45,0),
-                                Vector3.new(0,3.8,0),params)
-                            local across=workspace:Raycast(current+Vector3.new(0,0.65,0),
-                                landing-current,params)
-                            if not up and not (across and across.Normal.Y<0.45) then
-                                local score=(landing-destination).Magnitude
-                                    +radius*0.4+drop*0.8
-                                local k=key(landing,3)
-                                if not memory.failedLandings[k] and score<bestScore then
-                                    best,bestScore=landing,score
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            return best
-        end
-        local function moveSupported(point)
-            if not safeLevel(root.Position,point) then
-                return false,"Unsafe edge transition"
-            end
-            return autoWalkTo(point,params,char,human,root,token,started,nil,false)
-        end
-        local function validSession()
-            if autoMotion.airTimedOut then
-                return false,"Aerial steering limit (2.5s)"
-            end
-            if not autoRunning or autoGeneration~=token or self._closed then
-                return false,"Stopped"
-            end
-            if char~=Players.LocalPlayer.Character or human.Health<=0 then
-                return false,"Character changed"
-            end
-            if autoMovementConflict() then return false,"Movement toggle active" end
-            if os.clock()-started>75 then return false,"Navigation time budget"
-            end
-            if os.clock()-traceBegin>43 then return false,"Edge tracing time budget" end
-            return true
-        end
-        local preferred=planarToward(root.Position,destination)
-        local edge=scanBoundary(root.Position,preferred,nil)
-        -- If we are in the middle of a broad platform, walk cautiously
-        -- toward the destination until an edge/wall is within probe range.
-        if not edge then
-            for _=1,8 do
-                local active,why=validSession()
-                if not active then return false,why end
-                local start=root.Position
-                local direction=planarToward(start,destination)
-                local candidate=start+direction*3.2
-                if not safeLevel(start,candidate) then
-                    lastReason="No supported approach to the boundary"
-                    break
-                end
-                local moved,reason=moveSupported(candidate)
-                if not moved then lastReason=reason;break end
-                traceSteps+=1
-                edge=scanBoundary(root.Position,direction,nil)
-                if edge then break end
-            end
-        end
-        if not edge then
-            autoStopAt(root,human)
-            return traceSteps>0,"No nearby edge; route needs replanning"
-        end
-        -- Keep a consistent left/right tracing orientation as the normal
-        -- turns around corners. Try the other side if the first loops.
-        local firstTangent=Vector3.new(-edge.normal.Z,0,edge.normal.X)
-        local firstSign=firstTangent:Dot(preferred)>=0 and 1 or -1
-        for pass=1,2 do
-            local side=pass==1 and firstSign or -firstSign
-            local previousNormal=nil
-            for step=1,21 do
-                local active,why=validSession()
-                if not active then autoStopAt(root,human);return false,why end
-                local current=root.Position
-                if (current-destination).Magnitude<=15 then
-                    autoStopAt(root,human)
-                    return true,"Chest interaction range reached"
-                end
-                preferred=planarToward(current,destination)
-                edge=scanBoundary(current,preferred,previousNormal)
-                if not edge then
-                    autoStopAt(root,human)
-                    return traceSteps>0,"Boundary ended - replan from current platform"
-                end
-                previousNormal=edge.normal
-                local edgeId=key(current,3.5)..":"..tostring(side)
-                local visits=memory.visited[edgeId] or 0
-                if visits>=2 then
-                    lastReason="Visited edge segment again"
-                    break
-                end
-                memory.visited[edgeId]=visits+1
-                memory.edgeCount+=1
-                local landing=nearbyDescent(current,edge)
-                if landing then
-                    local dropped,reason=autoShortDescent(
-                        landing,params,char,human,root,token)
-                    if dropped then
-                        memory.descents+=1
-                        autoStatus:SetText("Chest bot: Descended - replanning ground route")
-                        return true,"Reached a lower platform"
-                    end
-                    memory.failedLandings[key(landing,3)]=true
-                    if reason=="Position correction detected"
-                        or reason=="Movement toggle active"
-                        or reason=="Game controls character movement" then
-                        return false,reason
-                    end
-                    lastReason=reason or lastReason
-                end
-                local outward=edge.normal
-                local tangent=Vector3.new(-outward.Z,0,outward.X)*side
-                -- Move tangentially and keep a 2.5-5 stud inset from the edge.
-                local inner=sampledFloor(current+outward*2.7,8)
-                local nearCliff=not inner
-                    or edge.floor.Position.Y-inner.Position.Y>2.0
-                local inset=nearCliff and 1.5 or 0.45
-                local nextPoint=current+tangent*3.8-outward*inset
-                if not safeLevel(current,nextPoint) then
-                    nextPoint=current+tangent*2.9-outward*2.0
-                end
-                if not safeLevel(current,nextPoint) then
-                    lastReason="Corner has no supported tangent"
-                    break
-                end
-                autoStatus:SetText(string.format(
-                    "Chest bot: Edge %s %d/21 | visited %d | drops %d",
-                    side==1 and "left" or "right",step,memory.edgeCount,memory.descents))
-                local moved,reason=moveSupported(nextPoint)
-                if not moved then
-                    lastReason=reason or "Edge movement blocked"
-                    if reason=="Position correction detected"
-                        or reason=="Movement toggle active" then
-                        return false,reason
-                    end
-                    break
-                end
-                traceSteps+=1
-                if traceSteps>=29 then
-                    autoStopAt(root,human)
-                    return true,"Edge travel budget reached - replan"
-                end
-            end
-        end
-        autoStopAt(root,human)
-        return traceSteps>0,string.format(
-            "Edge traced %d steps; %s",traceSteps,lastReason)
-    end
-    local function autoNavigate(target,token)
-        local char=Players.LocalPlayer.Character
-        local human=char and char:FindFirstChildOfClass("Humanoid")
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not (human and root and human.Health>0) then
-            return false,"No living character"
-        end
-        local started=os.clock()
-        local params=autoRayParams(char)
-        local memory=autoEdgeMemory[target]
-        if not memory or os.clock()-memory.lastAttempt>100 then
-            memory={visited={},failedLandings={},edgeCount=0,descents=0,
-                lastAttempt=os.clock()}
-            autoEdgeMemory[target]=memory
-        end
-        memory.lastAttempt=os.clock()
-        local goalAttempts={}
-        local usedRouteHover=false
-        local reason="No reachable route"
-        for phase=1,4 do
-            if autoMotion.rollback then return false,"Position correction detected" end
-            if autoMotion.airTimedOut then
-                return false,"Aerial hover limit (2.5s)"
-            end
-            if not autoRunning or autoGeneration~=token or self._closed then
-                return false,"Stopped"
-            end
-            if autoMovementConflict() then return false,"Movement toggle active" end
-            if Players.LocalPlayer.Character~=char or human.Health<=0 then
-                return false,"Character changed"
-            end
-            if os.clock()-started>75 then
-                return false,"Navigation time budget exceeded"
-            end
-            local targetPos=autoTargetPosition(target)
-            if not targetPos then return false,"Chest streamed out" end
-            if (targetPos-root.Position).Magnitude<=9 then return true end
-            -- Recompute approach points after every edge trace or descent;
-            -- do not reuse stale goals from a different platform.
-            local goals=autoApproachGoals(targetPos,params,root)
-            local attempted=0
-            for _,goal in ipairs(goals) do
-                if attempted>=4 then break end
-                local routeKey=string.format("%d:%d:%d@%d:%d:%d",
-                    math.floor(goal.X/4),math.floor(goal.Y/4),
-                    math.floor(goal.Z/4),math.floor(root.Position.X/8),
-                    math.floor(root.Position.Y/8),math.floor(root.Position.Z/8))
-                if not goalAttempts[routeKey] then
-                    goalAttempts[routeKey]=true
-                    attempted+=1
-                    autoStatus:SetText(string.format(
-                        "Chest bot: Ground path %d/4 (phase %d/4)",attempted,phase))
-                    local arrived,why=autoWalkPath(
-                        goal,params,char,human,root,token,started)
-                    if arrived then
-                        local pos=autoTargetPosition(target)
-                        if pos and (pos-root.Position).Magnitude<=15 then
-                            autoStopAt(root,human)
-                            return true
-                        end
-                        reason="Path ended outside chest interaction range"
-                    else
-                        reason=why or reason
-                    end
-                    if autoMotion.rollback or autoMotion.airTimedOut
-                        or reason=="Position correction detected"
-                        or reason=="Movement toggle active"
-                        or reason=="Game controls character movement"
-                        or reason=="Character changed" or reason=="Stopped" then
-                        autoStopAt(root,human)
-                        return false,reason
-                    end
-                end
-            end
-            if phase>=4 then break end
-            local originalPos=root.Position
-            -- One local-hover attempt per chest route when a direct walking
-            -- route cannot be established. Then replan from its landing.
-            if autoMotion.allowHover and not usedRouteHover
-                and (targetPos-root.Position).Magnitude>=14 then
-                usedRouteHover=true
-                local hoverGoal=goals[1] or targetPos
-                autoStatus:SetText("Chest bot: Checking short aerial route")
-                local reached,why=autoMotion.hover(
-                    hoverGoal,params,char,human,root,token)
-                if autoMotion.rollback then return false,"Position correction detected" end
-                if autoMotion.airTimedOut then
-                    return false,"Aerial hover limit (2.5s)"
-                end
-                if reached then
-                    autoStatus:SetText("Chest bot: Landed on new platform - replanning")
-                    local landedTarget=autoTargetPosition(target)
-                    if landedTarget and (landedTarget-root.Position).Magnitude<=15 then
-                        return true
-                    end
-                else
-                    reason=why or reason
-                end
-            end
-            local edgeGoal=goals[1] or targetPos
-            autoStatus:SetText("Chest bot: Scanning edges for alternate route")
-            local traced,why=autoTraceEdge(
-                edgeGoal,targetPos,params,char,human,root,token,started,memory)
-            reason=why or reason
-            if autoMotion.rollback or autoMotion.airTimedOut
-                or reason=="Position correction detected"
-                or reason=="Movement toggle active"
-                or reason=="Game controls character movement"
-                or reason=="Character changed" or reason=="Stopped" then
-                return false,reason
-            end
-            if not traced or (root.Position-originalPos).Magnitude<2 then
-                break
-            end
-            -- A successful trace means we moved on real ground or descended.
-            -- Run the ordinary pathfinder again from the new platform.
-        end
-        autoStopAt(root,human)
-        return false,string.format(
-            "No safe approach: %s (%d edge segments, %d descents)",
-            reason,memory.edgeCount,memory.descents)
     end
     local function autoInteract(chest)
         local char=Players.LocalPlayer.Character
@@ -12412,17 +11763,19 @@ function Window.new(manager, placeId)
         return false,ok and "Opened interaction, but server confirmed no items" or "Claim request failed"
     end
 
+
     local function autoLoop(token)
         while autoRunning and autoGeneration==token and not self._closed do
             local char=Players.LocalPlayer.Character
-            local root=char and char:FindFirstChild("HumanoidRootPart")
             local human=char and char:FindFirstChildOfClass("Humanoid")
+            local root=char and char:FindFirstChild("HumanoidRootPart")
             local conflict=autoMovementConflict()
             if conflict then
                 autoMotion.restoreSpeed()
-                autoStatus:SetText("Chest bot: Paused - disable "..conflict)
+                autoStatus:SetText("Chest bot: Pause - disable "..conflict)
                 task.wait(1)
             elseif not (root and human and human.Health>0) then
+                autoMotion.restoreSpeed()
                 autoStatus:SetText("Chest bot: Waiting for character")
                 task.wait(1)
             else
@@ -12431,73 +11784,62 @@ function Window.new(manager, placeId)
                 if not chest then
                     if nearby>0 and skipped>0 then
                         autoStatus:SetText("Chest bot: "..skipped
-                            .." chests temporarily skipped; retrying soon")
+                            .." chests on cooldown; retrying soon")
                     else
                         autoStatus:SetText("Chest bot: No uncollected chests within "
                             ..autoMaxRange.." studs")
                     end
-                    task.wait(2)
+                    task.wait(1.5)
                 else
-                    autoStatus:SetText("Chest bot: Walking to chest ("..math.floor(dist).." studs)")
+                    autoStatus:SetText("Chest bot: Straight toward chest ("
+                        ..math.floor(dist).." studs)")
                     local reached,reason=autoNavigate(chest,token)
                     if not autoRunning or autoGeneration~=token then break end
-                    if reason=="Position correction detected"
-                        or autoMotion.rollback or autoMotion.airTimedOut then
-                        local stopReason=autoMotion.rollback
-                            and "Position correction detected"
-                            or (autoMotion.airTimedOut
-                                and "Aerial hover limit (2.5s)" or reason)
-                        autoLastRoute:SetText("Last route: "..tostring(stopReason))
-                        local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
-                        if toggle and toggle.Value then toggle:SetValue(false)
-                        else autoStop() end
-                        autoStatus:SetText("Chest bot: STOPPED - "..tostring(stopReason))
+                    if autoMotion.rollback or reason=="Position correction detected" then
+                        autoLastRoute:SetText("Last route: Position correction detected")
+                        local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
+                        if t and t.Value then t:SetValue(false) else autoStop() end
+                        autoStatus:SetText("Chest bot: STOPPED after position correction")
                         break
                     end
                     if reached then
-                        autoStatus:SetText("Chest bot: Collecting...")
+                        autoStatus:SetText("Chest bot: Opening chest...")
                         local collected,msg=autoInteract(chest)
                         if not autoRunning or autoGeneration~=token then break end
                         if collected then
-                            autoLastRoute:SetText("Last route: collected chest")
                             autoCollected+=1
                             autoIgnored[chest]=true
-                            autoStatus:SetText("Chest bot: "..msg)
+                            autoLastRoute:SetText("Last route: chest collected")
                         else
-                            autoLastRoute:SetText("Last route: "..tostring(msg):sub(1,96))
                             autoFailed+=1
                             autoIgnored[chest]=os.clock()+60
-                            autoStatus:SetText("Chest bot: "..msg)
+                            autoLastRoute:SetText("Last route: "..tostring(msg):sub(1,93))
                         end
+                        autoStatus:SetText("Chest bot: "..tostring(msg))
                     else
-                        autoLastRoute:SetText("Last route: "..tostring(reason):sub(1,105))
-                        if reason~="Movement toggle active" then
-                            autoFailed+=1
-                            -- Terrain failures retry sooner than an unopened
-                            -- chest, but are still throttled to avoid loops.
-                            autoIgnored[chest]=os.clock()+25
-                        end
+                        autoFailed+=1
+                        autoIgnored[chest]=os.clock()+25
+                        autoLastRoute:SetText("Last route: "..tostring(reason):sub(1,95))
                         autoStatus:SetText("Chest bot: "..tostring(reason))
                     end
                     autoStats:SetText("Collected: "..autoCollected.." | Failed: "..autoFailed)
-                    task.wait(0.6)
+                    task.wait(0.5)
                 end
             end
         end
     end
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
-        Text="Auto Collect Chests (Edge Navigation)",
+        Text="Auto Collect Chests (Straight Line)",
         Default=false,
-        Tooltip="Normal walking, selective noclip through short walls while grounded, and up to 2.5s local hover to checked landing. Experimental; server may correct.",
+        Tooltip="Travel directly toward each chest on the ground; phase short walls with ground beneath and climb adjacent walls at speed 35 when ground is missing.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
-            autoMotion.airTimedOut=false
             autoMotion.rollback=false
             autoGeneration+=1
-            autoStatus:SetText("Chest bot: Scanning safe walking routes...")
+            autoStatus:SetText("Chest bot: Direct ground navigation ready")
             task.spawn(autoLoop,autoGeneration)
         end,
     })
@@ -12505,8 +11847,8 @@ function Window.new(manager, placeId)
         Text="Stop Chest Bot",
         Func=function()
             autoStop()
-            local toggle=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
-            if toggle then pcall(function() toggle:SetValue(false) end) end
+            local t=library.Toggles and library.Toggles.HOLLOWED_AutoChestFarm
+            if t then pcall(function() t:SetValue(false) end) end
         end,
     })
     self._autoChestCleanup=autoStop
