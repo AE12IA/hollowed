@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-saved-path-speed-159
--- ReleaseNumber: 159
+-- Revision: hydroxide-ingredient-waypoints-160
+-- ReleaseNumber: 160
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 159)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-159")
+    self._gui:SetAttribute("HOLLOWED_Release", 160)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-160")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-159")
+    configurationBox:AddLabel("color-v1 / JOIN-160")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11144,8 +11144,9 @@ function Window.new(manager, placeId)
                     sphere.Material=Enum.Material.Neon
                     sphere.Transparency=0.3
                     sphere.Color=point.is_gate_point and Color3.fromRGB(255,105,180)
+                        or (point.wait_for_ingredient and Color3.fromRGB(65,220,140)
                         or (point.wait_for_trinket and Color3.fromRGB(0,100,255)
-                        or Color3.fromRGB(255,255,255))
+                        or Color3.fromRGB(255,255,255)))
                     sphere.Parent=folder
                     local billboard=Instance.new("BillboardGui")
                     billboard.Name="PointNumber"
@@ -11192,7 +11193,7 @@ function Window.new(manager, placeId)
                     bot.wait_time=math.clamp(tonumber(value) or 0,0,180)
                 end,
             })
-            local function createPoint(waitPoint)
+            local function createPoint(waitPoint,ingredientPoint)
                 if bot.path_running then
                     tell("Stop the bot before editing points")
                     return
@@ -11211,6 +11212,7 @@ function Window.new(manager, placeId)
                 table.insert(bot.path_points,{
                     position=position,
                     wait_for_trinket=waitPoint==true,
+                    wait_for_ingredient=ingredientPoint==true,
                     wait_time=waitTime,
                     is_gate_point=false,
                 })
@@ -11221,7 +11223,7 @@ function Window.new(manager, placeId)
                 end
                 tell(string.format("Point %d recorded at (%.0f, %.0f, %.0f)%s",
                     #bot.path_points,position.X,position.Y,position.Z,
-                    waitPoint and " [WAIT]" or ""))
+                    ingredientPoint and " [INGREDIENT]" or (waitPoint and " [CHEST]" or "")))
             end
             botBox:AddButton("Create Point",function() createPoint(false) end)
             botBox:AddLabel("Create Point Keybind"):AddKeyPicker(
@@ -11239,6 +11241,9 @@ function Window.new(manager, placeId)
             end)
             botBox:AddButton("Set Wait For Trinket (Chest Loot)",function()
                 createPoint(true)
+            end)
+            botBox:AddButton("Set Wait For Ingredient",function()
+                createPoint(false,true)
             end)
             botBox:AddButton({
                 Text="Clear Points",DoubleClick=true,
@@ -11258,7 +11263,7 @@ function Window.new(manager, placeId)
                 end,
             })
             botBox:AddLabel("Blue point = loot ALL chests within 30 studs, then continue")
-            botBox:AddLabel("White = point | Blue = wait | Pink = imported gate")
+            botBox:AddLabel("White = move | Blue = chest | Green = ingredient | Pink = gate")
             botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
             local nameInput=routeBox:AddInput("HOLLOWED_BotPathName",{
@@ -11321,6 +11326,7 @@ function Window.new(manager, placeId)
                     table.insert(data.points,{
                         x=point.position.X,y=point.position.Y,z=point.position.Z,
                         wait_for_trinket=point.wait_for_trinket==true,
+                        wait_for_ingredient=point.wait_for_ingredient==true,
                         wait_time=point.wait_time or 0,
                         is_gate_point=point.is_gate_point==true,
                         gate_location=point.gate_location,
@@ -11358,6 +11364,7 @@ function Window.new(manager, placeId)
                     points[#points+1]={
                         position=Vector3.new(x,y,z),
                         wait_for_trinket=entry.wait_for_trinket==true,
+                        wait_for_ingredient=entry.wait_for_ingredient==true,
                         wait_time=math.clamp(tonumber(entry.wait_time) or 0,0,180),
                         is_gate_point=entry.is_gate_point==true,
                         gate_location=entry.gate_location,
@@ -11837,6 +11844,118 @@ function Window.new(manager, placeId)
                 end
                 return false
             end
+            -- Search radius measured from the recorded ingredient waypoint.
+            -- Use already-tracked ESP objects when available; the fallback scan
+            -- runs once per checkpoint to avoid repeated 300 MB map scans.
+            local INGREDIENT_RADIUS=120
+            local function ingredientCandidates(center)
+                local seen={}
+                local found={}
+                local function consider(obj)
+                    if typeof(obj)~="Instance" or seen[obj]
+                        or not obj:IsDescendantOf(workspace) then return end
+                    local name=normalizedIngredientName(obj.Name)
+                    local matched=false
+                    for _,def in pairs(INGREDIENT_DEFS) do
+                        for _,alias in ipairs(def.names) do
+                            if name==alias or name:sub(1,#alias)==alias then matched=true;break end
+                        end
+                        if matched then break end
+                    end
+                    if not matched then return end
+                    local ancestor=obj.Parent
+                    while ancestor and ancestor~=workspace do
+                        if ancestor:IsA("Model") then
+                            local pn=normalizedIngredientName(ancestor.Name)
+                            for _,def in pairs(INGREDIENT_DEFS) do
+                                for _,alias in ipairs(def.names) do
+                                    if pn==alias or pn:sub(1,#alias)==alias then return end
+                                end
+                            end
+                        end
+                        ancestor=ancestor.Parent
+                    end
+                    local part=obj:IsA("BasePart") and obj
+                        or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart",true)))
+                    if not part then return end
+                    local distance=(part.Position-center).Magnitude
+                    if distance>INGREDIENT_RADIUS then return end
+                    seen[obj]=true
+                    found[#found+1]={object=obj,part=part,position=part.Position,distance=distance}
+                end
+                for _,kind in ipairs({"HealPlant","Reizoko","VantaBlack","FireRoot","BirdPlant"}) do
+                    local esp=manager._features and manager._features[kind.."ESP"]
+                    if esp and esp._known then
+                        for obj in pairs(esp._known) do consider(obj) end
+                    end
+                end
+                for i,obj in ipairs(workspace:GetDescendants()) do
+                    if obj:IsA("Model") or obj:IsA("BasePart") then consider(obj) end
+                    if i%400==0 then task.wait() end
+                end
+                table.sort(found,function(x,y) return x.distance<y.distance end)
+                return found
+            end
+            local function collectIngredientsAtPoint(index,point,token)
+                uiStatus:SetText("Path bot: Ingredient "..index.." - scanning 120 studs")
+                local candidates=ingredientCandidates(point.position)
+                local successes=0
+                for _,entry in ipairs(candidates) do
+                    if not bot.path_running or bot.token~=token or self._closed then return false end
+                    local obj=entry.object
+                    local part=entry.part
+                    if obj:IsDescendantOf(workspace) and part:IsDescendantOf(workspace) then
+                        local root,human=rootAndHuman()
+                        if not root or not human or human.Health<=0 then return false end
+                        local delta=root.Position-part.Position
+                        if delta.Magnitude>7 then
+                            local approach=part.Position+(delta.Magnitude>0.1 and delta.Unit or Vector3.new(0,0,1))*4
+                            uiStatus:SetText("Path bot: Ingredient "..index.." - approaching "..obj.Name)
+                            local reached=moveToPoint(index,{position=approach},token)
+                            if not reached then
+                                uiStatus:SetText("Path bot: Ingredient "..index.." - cannot reach "..obj.Name)
+                            end
+                        end
+                        if bot.path_running and bot.token==token and obj:IsDescendantOf(workspace) then
+                            local started=os.clock()
+                            local lastInteract=-math.huge
+                            while bot.path_running and bot.token==token and not self._closed
+                                and obj:IsDescendantOf(workspace) and os.clock()-started<5 do
+                                if os.clock()-lastInteract>=0.9 then
+                                    lastInteract=os.clock()
+                                    uiStatus:SetText("Path bot: Ingredient "..index.." - picking "..obj.Name)
+                                    local prompted=false
+                                    for _,desc in ipairs(obj:GetDescendants()) do
+                                        if desc:IsA("ProximityPrompt") and type(fireproximityprompt)=="function" then
+                                            prompted=pcall(fireproximityprompt,desc) or prompted
+                                        elseif desc:IsA("ClickDetector") and type(fireclickdetector)=="function" then
+                                            prompted=pcall(fireclickdetector,desc) or prompted
+                                        end
+                                    end
+                                    -- The game's custom E prompt may not be a
+                                    -- Roblox ProximityPrompt.
+                                    if type(keypress)=="function" and type(keyrelease)=="function" then
+                                        pcall(keypress,0x45)
+                                        task.wait(0.13)
+                                        pcall(keyrelease,0x45)
+                                    end
+                                    pcall(function()
+                                        local vim=game:GetService("VirtualInputManager")
+                                        vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                                        task.wait(0.13)
+                                        vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
+                                    end)
+                                end
+                                task.wait(0.15)
+                            end
+                            if not obj:IsDescendantOf(workspace) then successes+=1 end
+                        end
+                    end
+                end
+                uiStatus:SetText("Path bot: Ingredient "..index.." - confirmed "..successes
+                    .."/"..#candidates.." removed; continuing")
+                return bot.path_running and bot.token==token and not self._closed
+            end
             local function runPath(testMode,token)
                 local cycles=0
                 repeat
@@ -11862,6 +11981,9 @@ function Window.new(manager, placeId)
                         end
                         if point.wait_time>0 and not safeWait(point.wait_time,token) then
                             return
+                        end
+                        if point.wait_for_ingredient and not testMode then
+                            if not collectIngredientsAtPoint(index,point,token) then return end
                         end
                         if point.wait_for_trinket and not testMode then
                             -- A blue trinket point is now a chest-loot checkpoint.
