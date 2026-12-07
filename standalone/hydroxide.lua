@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: direct-chest-position-navigation-126
--- ReleaseNumber: 126
+-- Revision: vertical-chest-navigation-no-fall-127
+-- ReleaseNumber: 127
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10963,8 +10963,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 126)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-126")
+    self._gui:SetAttribute("HOLLOWED_Release", 127)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-127")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10983,7 +10983,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-126")
+    configurationBox:AddLabel("color-v1 / JOIN-127")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11072,6 +11072,14 @@ function Window.new(manager, placeId)
     local autoWalkSpeed=55
     local autoSpeedOriginal=setmetatable({},{__mode="k"})
     local autoOwnsNoclip=false
+    local autoOwnsNoFall=false
+    local autoLift=nil
+    local function autoClearLift()
+        if autoLift then
+            pcall(function() autoLift:Destroy() end)
+            autoLift=nil
+        end
+    end
     local function autoApplySpeed(human)
         if not (autoRunning and human and human.Parent) then return end
         if autoSpeedOriginal[human]==nil then autoSpeedOriginal[human]=human.WalkSpeed end
@@ -11080,6 +11088,7 @@ function Window.new(manager, placeId)
         end
     end
     local function autoRestoreMovement()
+        autoClearLift()
         for human,speed in pairs(autoSpeedOriginal) do
             if human and human.Parent then
                 pcall(function() human.WalkSpeed=speed end)
@@ -11090,6 +11099,11 @@ function Window.new(manager, placeId)
             autoOwnsNoclip=false
             manager:SetFeatureState("InfiniteYieldNoclip",false)
             local t=library.Toggles and library.Toggles.HOLLOWED_InfiniteYieldNoclip
+            if t then pcall(function() t:SetValue(false) end) end
+        end
+        if autoOwnsNoFall then
+            autoOwnsNoFall=false
+            local t=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
             if t then pcall(function() t:SetValue(false) end) end
         end
     end
@@ -11184,58 +11198,79 @@ function Window.new(manager, placeId)
         autoRestoreMovement()
         autoStatus:SetText("Chest bot: Stopped")
     end
-    -- Direct position steering. Pathfinding previously chose waypoints that
-    -- missed the chest or got stuck at model pivots. Noclip is already active,
-    -- so steer horizontally to the actual interaction position each tick.
+    -- 3D navigation: move horizontally with Humanoid:MoveTo and use a
+    -- temporary vertical BodyVelocity to climb/descend toward elevated chests.
+    -- The force is owned only by the automation and removed on stop/arrival.
     local function autoNavigate(target,token)
         local player=Players.LocalPlayer
         local char=player.Character
         local human=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not (human and root and human.Health>0) then return false,"No living character" end
+        autoClearLift()
         local started=os.clock()
         local lastMoved=started
         local previous=root.Position
         local lastRefresh=0
         local destination=nil
         local lastStatus=0
+        local function finish(success,reason)
+            autoClearLift()
+            return success,reason
+        end
         while autoRunning and autoGeneration==token and not self._closed do
-            if player.Character~=char or human.Health<=0 then return false,"Character changed" end
+            if player.Character~=char or human.Health<=0 then return finish(false,"Character changed") end
             if os.clock()-lastRefresh>=0.5 or not destination then
                 destination=autoTargetPosition(target)
                 lastRefresh=os.clock()
             end
-            if not destination then return false,"Chest streamed out" end
+            if not destination then return finish(false,"Chest streamed out") end
             local current=root.Position
             local offset=destination-current
             local planar=Vector3.new(offset.X,0,offset.Z)
             local distance=planar.Magnitude
-            -- A chest can be higher or lower than the character. Avoid
-            -- requiring the Humanoid to walk into a vertical coordinate.
-            if distance<=5 and math.abs(offset.Y)<=14 then
+            local height=offset.Y
+            if distance<=5 and math.abs(height)<=8 then
                 human:MoveTo(current)
-                return true
+                return finish(true)
             end
-            if os.clock()-started>75 then return false,"Navigation timeout" end
+            if os.clock()-started>75 then return finish(false,"Navigation timeout") end
             if (current-previous).Magnitude>1 then
                 lastMoved=os.clock()
                 previous=current
             elseif os.clock()-lastMoved>5 then
-                return false,"No movement toward chest"
+                return finish(false,"No movement toward chest")
             end
             autoApplySpeed(human)
             if distance>0.1 then
                 local step=math.min(distance,14)
                 local goal=current+planar.Unit*step
                 human:MoveTo(Vector3.new(goal.X,current.Y,goal.Z))
+            else
+                human:MoveTo(current)
+            end
+            -- Follow the chest's Y coordinate as well as X/Z. Gradually
+            -- reduce vertical speed near the target rather than overshooting.
+            if math.abs(height)>4 then
+                if not autoLift or autoLift.Parent~=root then
+                    autoClearLift()
+                    autoLift=Instance.new("BodyVelocity")
+                    autoLift.Name="HOLLOWED_ChestBotLift"
+                    autoLift.MaxForce=Vector3.new(0,150000,0)
+                    autoLift.P=15000
+                    autoLift.Parent=root
+                end
+                autoLift.Velocity=Vector3.new(0,math.clamp(height*2.5,-autoWalkSpeed,autoWalkSpeed),0)
+            else
+                autoClearLift()
             end
             if os.clock()-lastStatus>1 then
-                autoStatus:SetText("Chest bot: Closing in ("..math.floor(distance).." studs)")
+                autoStatus:SetText("Chest bot: "..math.floor(distance).." studs / height "..math.floor(height))
                 lastStatus=os.clock()
             end
             task.wait(0.13)
         end
-        return false,"Stopped"
+        return finish(false,"Stopped")
     end
     local function autoInteract(chest)
         local char=Players.LocalPlayer.Character
@@ -11357,12 +11392,19 @@ function Window.new(manager, placeId)
     automationBox:AddToggle("HOLLOWED_AutoChestFarm",{
         Text="Auto Collect Nearest Chest",
         Default=false,
-        Tooltip="Steers directly to the nearest chest's interaction position with adjustable speed and automatic Noclip. No teleport.",
+        Tooltip="Follows chest X/Y/Z coordinates, with adjustable speed, automatic Noclip and No Fall Damage.",
         Callback=function(enabled)
             if self._closed then return end
             if not enabled then autoStop();return end
             if autoRunning then return end
             autoRunning=true
+            -- No Fall Damage uses the existing movement toggle, so the bot
+            -- does not install a second hook or alter the feature's logic.
+            local noFallToggle=library.Toggles and library.Toggles.HOLLOWED_NoFallDamage
+            if noFallToggle and not noFallToggle.Value then
+                local ok=pcall(function() noFallToggle:SetValue(true) end)
+                if ok then autoOwnsNoFall=true end
+            end
             if not manager:GetFeatureState("InfiniteYieldNoclip") then
                 local ok=manager:SetFeatureState("InfiniteYieldNoclip",true)
                 if ok then
