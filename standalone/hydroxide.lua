@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-bot-autonofall-152
--- ReleaseNumber: 152
+-- Revision: hydroxide-chest-radius-153
+-- ReleaseNumber: 153
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 152)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-152")
+    self._gui:SetAttribute("HOLLOWED_Release", 153)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-153")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-152")
+    configurationBox:AddLabel("color-v1 / JOIN-153")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11257,7 +11257,7 @@ function Window.new(manager, placeId)
                     updateVisuals()
                 end,
             })
-            botBox:AddLabel("Blue point = loot ALL chests within 19 studs, then continue")
+            botBox:AddLabel("Blue point = loot ALL chests within 30 studs, then continue")
             botBox:AddLabel("White = point | Blue = wait | Pink = imported gate")
             botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
@@ -11596,7 +11596,7 @@ function Window.new(manager, placeId)
             -- as InstantChestPickup. Never advance based on a fixed timer alone.
             -- One blue waypoint services every nearby chest (19 studs from
             -- the recorded waypoint, not the character's changing position).
-            local CHEST_POINT_RADIUS=19
+            local CHEST_POINT_RADIUS=30
             local function chestPosition(chest)
                 if typeof(chest)~="Instance" or not chest:IsDescendantOf(workspace) then return nil end
                 local ok,pos=pcall(function()
@@ -11694,7 +11694,7 @@ function Window.new(manager, placeId)
                             uiStatus:SetText("Path bot: Chest "..index.." - cleared "..completed.." nearby")
                             return true
                         end
-                        uiStatus:SetText("Path bot: Chest "..index.." - scanning within 19 studs")
+                        uiStatus:SetText("Path bot: Chest "..index.." - scanning within 30 studs")
                         task.wait(0.25)
                     else
                         idleSince=os.clock()
@@ -11702,7 +11702,7 @@ function Window.new(manager, placeId)
                         local chest=target.chest
                         local root,human=rootAndHuman()
                         if not root or not human or human.Health<=0 then return false end
-                        -- A 19-stud search radius does not mean E works at 19
+                        -- A 30-stud search radius does not mean E works at 19
                         -- studs. Walk toward each chest until interaction range.
                         local distance=(root.Position-target.position).Magnitude
                         if distance>7 then
