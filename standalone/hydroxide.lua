@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: skywalker-glide-experiment-132
--- ReleaseNumber: 132
+-- Revision: scoped-skywalker-glide-133
+-- ReleaseNumber: 133
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 132)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-132")
+    self._gui:SetAttribute("HOLLOWED_Release", 133)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-133")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-132")
+    configurationBox:AddLabel("color-v1 / JOIN-133")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11846,6 +11846,7 @@ function Window.new(manager, placeId)
     -- forward 35 studs/sec, downward 5 studs/sec, limited 8 sec,
     -- stops near the ground or when stunned. It does NOT send SKFly,
     -- grant a class or override server-side movement validation.
+    do -- Restrict Glide locals to this block; prevents Luau 200-register overflow
     local glideEnabled=false
     local glideActive=false
     local glideVelocity=nil
@@ -12118,6 +12119,7 @@ function Window.new(manager, placeId)
         glideEnabled=false
         glideStop()
     end
+    end -- Skywalker Glide local scope
 
     addToggle(movementBox, "InfiniteYieldNoclip", "Noclip",
         "Continuously disables collision on your character locally; server collision checks may still apply")
