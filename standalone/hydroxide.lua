@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-camera-relative-climb-input-176
--- ReleaseNumber: 176
+-- Revision: hollowed-face-nearest-climb-wall-177
+-- ReleaseNumber: 177
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 176)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-176")
+    self._gui:SetAttribute("HOLLOWED_Release", 177)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-177")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-176")
+    configurationBox:AddLabel("color-v1 / JOIN-177")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11874,16 +11874,43 @@ function Window.new(manager, placeId)
                     end
                     local originalFlat=Vector3.new(point.position.X-root.Position.X,0,
                         point.position.Z-root.Position.Z)
-                    local forward=originalFlat.Magnitude>0.5 and originalFlat.Unit
+                    local forward=originalFlat.Magnitude>0.75 and originalFlat.Unit
                         or Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z).Unit
                     local cast=RaycastParams.new()
                     cast.FilterType=Enum.RaycastFilterType.Exclude
                     cast.FilterDescendantsInstances={char}
-                    local wall=workspace:Raycast(root.Position,forward*6,cast)
-                    if wall and math.abs(wall.Normal.Y)<0.6 then
-                        local against=-wall.Normal
-                        forward=Vector3.new(against.X,0,against.Z).Unit
+                    -- The end waypoint may be almost directly ABOVE the
+                    -- start, so its horizontal offset cannot identify the
+                    -- wall. Search all directions for the nearest vertical
+                    -- surface instead of trusting the avatar's initial angle.
+                    local function nearestClimbWall()
+                        local bestDistance=math.huge
+                        local bestFacing=nil
+                        local position=root.Position
+                        for step=0,15 do
+                            local angle=step*math.pi/8
+                            local direction=Vector3.new(math.cos(angle),0,math.sin(angle))
+                            local castOrigins={
+                                position,
+                                position+Vector3.new(0,1.8,0),
+                            }
+                            for _,origin in ipairs(castOrigins) do
+                                local hit=workspace:Raycast(origin,direction*7,cast)
+                                if hit and hit.Instance and hit.Instance.CanCollide
+                                    and math.abs(hit.Normal.Y)<0.35 then
+                                    local horizontal=Vector3.new(-hit.Normal.X,0,-hit.Normal.Z)
+                                    local distance=(hit.Position-origin).Magnitude
+                                    if horizontal.Magnitude>0.7 and distance<bestDistance then
+                                        bestDistance=distance
+                                        bestFacing=horizontal.Unit
+                                    end
+                                end
+                            end
+                        end
+                        return bestFacing,bestDistance
                     end
+                    local wallDirection,wallDistance=nearestClimbWall()
+                    if wallDirection then forward=wallDirection end
                     human.AutoRotate=false
                     if previousClimbSpeed~=nil then
                         climbSpeedValue.Value=bot.bot_climb_speed
@@ -11915,6 +11942,13 @@ function Window.new(manager, placeId)
                         end
                         climbActive=climbValue.Value==true
                         if climbActive then initiated=true end
+                        -- Face the surface itself, independent of the camera.
+                        -- Only change yaw; retain the root's current position.
+                        if forward.Magnitude>0.1 then
+                            local horizontal=Vector3.new(forward.X,0,forward.Z).Unit
+                            local facing=CFrame.lookAt(pos,pos+horizontal)
+                            root.CFrame=facing
+                        end
                         -- This game's controller requires held movement
                         -- input to climb, not just Humanoid:Move. Select the
                         -- input relative to the CURRENT camera so the actual
@@ -11983,6 +12017,7 @@ function Window.new(manager, placeId)
                         end
                         local mana=char:FindFirstChild("Mana")
                         uiStatus:SetText("Path bot: Climb "..index
+                            .." | Wall="..(wallDirection and string.format("%.1f",wallDistance).."st" or "not detected")
                             .." | Climbing="..tostring(climbActive)
                             .." | Mana="..(mana and tostring(math.floor(mana.Value)) or "?")
                             .." | ClimbSpeed="..tostring(bot.bot_climb_speed)
