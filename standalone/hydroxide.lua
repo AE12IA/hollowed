@@ -11049,7 +11049,8 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("Modern UI  /  JOIN-190")
+    configurationBox:AddLabel("color-v1 / JOIN-190")
+    configurationBox:AddLabel("Modern Obsidian UI")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
