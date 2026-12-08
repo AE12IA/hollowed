@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-unlimited-route-points-165
--- ReleaseNumber: 165
+-- Revision: hollowed-text-rename-166
+-- ReleaseNumber: 166
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -2123,7 +2123,7 @@ function InfiniteYieldNoclip:Disable()
 end
 function InfiniteYieldNoclip:Cleanup() self:Disable() end
 
--- Player ESP based on HYDROXIDE's core Name / Box / Range / Chams options.
+-- Player ESP based on HOLLOWED's core Name / Box / Range / Chams options.
 -- Uses standard client-side player and character objects; game-specific mana,
 -- intent, racial/class and status effect sources are intentionally not fabricated.
 local PlayerESP = {}
@@ -2701,7 +2701,7 @@ end)()
 local FlyClassicStudio = (function()
 --!strict
 -- Classic RenderStepped comparison controller. Client-side movement only.
--- Reproduces original HYDROXIDE's RenderStepped/direct-velocity approach for
+-- Reproduces original HOLLOWED's RenderStepped/direct-velocity approach for
 -- controlled comparison. Server-side movement validation is not modified.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -10428,7 +10428,7 @@ end)()
 
 local MainWindow = (function()
 --!strict
--- HOLLOWED feature adapter for the ORIGINAL HYDROXIDE Obsidian UI library.
+-- HOLLOWED feature adapter for the ORIGINAL HOLLOWED Obsidian UI library.
 -- The visual shell, tabs, switches, sliders, fonts and groupboxes are upstream.
 -- This module only connects HOLLOWED feature controllers and local diagnostics.
 local Players = game:GetService("Players")
@@ -10949,7 +10949,7 @@ function Window.new(manager, placeId)
         _manaRun = nil,
     }, Window)
 
-    -- Library is the same dependency used by HYDROXIDE, not a visual imitation.
+    -- Library is the same dependency used by HOLLOWED, not a visual imitation.
     local library = originalFactory(nil, nil)
     self._library = library
     library.Scheme.BackgroundColor = Color3.fromRGB(15, 15, 15)
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 165)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-165")
+    self._gui:SetAttribute("HOLLOWED_Release", 166)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-166")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-165")
+    configurationBox:AddLabel("color-v1 / JOIN-166")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11073,7 +11073,7 @@ function Window.new(manager, placeId)
 
 
 
-    -- HYDROXIDE-style editable point routes. The recorded point workflow,
+    -- HOLLOWED-style editable point routes. The recorded point workflow,
     -- numbered visuals and JSON format come from ROGUE/rogue_ui.lua.
     -- Movement deliberately uses real Humanoid walking rather than the
     -- original client CFrame tween, which causes rollbacks in this game.
@@ -11432,15 +11432,15 @@ function Window.new(manager, placeId)
 
 
             routeBox:AddToggle("HOLLOWED_BotHydroxideTween",{
-                Text="HYDROXIDE Tween Movement",
+                Text="HOLLOWED Tween Movement",
                 Default=true,
-                Tooltip="Original HYDROXIDE-style direct CFrame tween between route points at the chosen speed, with temporary local noclip. May cause severe server rubberbanding. Turn off to use ordinary walking.",
+                Tooltip="Original HOLLOWED-style direct CFrame tween between route points at the chosen speed, with temporary local noclip. May cause severe server rubberbanding. Turn off to use ordinary walking.",
                 Callback=function(value) bot.hydroxide_tween=value==true end,
             })
             savedSpeedSlider=routeBox:AddSlider("HOLLOWED_BotTweenSpeed",{
-                Text="HYDROXIDE Path Speed",
+                Text="HOLLOWED Path Speed",
                 Default=100,Min=10,Max=300,Rounding=0,
-                Tooltip="CFrame tween speed in studs/s (HYDROXIDE default: 100). Experimental; not server-authorized movement.",
+                Tooltip="CFrame tween speed in studs/s (HOLLOWED default: 100). Experimental; not server-authorized movement.",
                 Callback=function(v)
                     bot.tween_speed=math.clamp(tonumber(v) or 100,10,300)
                 end,
@@ -11483,7 +11483,7 @@ function Window.new(manager, placeId)
                         if not bot.path_running or bot.token~=token or self._closed then
                             return
                         end
-                        -- Mirror HYDROXIDE's local collision handling,
+                        -- Mirror HOLLOWED's local collision handling,
                         -- restoring original states when travel ends.
                         for _,part in ipairs(char:GetDescendants()) do
                             if part:IsA("BasePart") then
@@ -11517,7 +11517,7 @@ function Window.new(manager, placeId)
                 cancelTween()
                 if reached then return true end
                 return false,string.format(
-                    "HYDROXIDE tween could not reach point %d; server may have corrected movement",index)
+                    "HOLLOWED tween could not reach point %d; server may have corrected movement",index)
             end
             local botNoFallPrevious=nil
             local function stop()
@@ -12049,7 +12049,7 @@ function Window.new(manager, placeId)
                         uiStatus:SetText(string.format("Path bot: Point %d/%d (%s)",
                             index,#bot.path_points,testMode and "test" or "start"))
                         if point.is_gate_point then
-                            tell("Point "..index.." is a HYDROXIDE gate point; gate execution is unavailable here")
+                            tell("Point "..index.." is a HOLLOWED gate point; gate execution is unavailable here")
                             stop()
                             return
                         end
@@ -13324,7 +13324,7 @@ function Window.new(manager, placeId)
                 joinBusy=false
                 return
             end
-            -- HYDROXIDE-style presence lookup through the executor HTTP API.
+            -- HOLLOWED-style presence lookup through the executor HTTP API.
             -- Does not access private server data or bypass Roblox join settings.
             local requestFn
             local okRequest, resolvedRequest=pcall(function()
@@ -13491,7 +13491,7 @@ function Window.new(manager, placeId)
         Suffix=" studs",
         Callback=function(range) PLAYER_ESP_OPTIONS.Range=range end,
     })
-    -- HYDROXIDE Proximity Notifier: nearest player, name, distance, ~10 FPS.
+    -- HOLLOWED Proximity Notifier: nearest player, name, distance, ~10 FPS.
     -- Same HUD dimensions/placement/font and distance range as upstream.
     -- HOLLOWED has no upstream friend/ally registry, so Ignore Allies
     -- considers Roblox teammates and confirmed Roblox friends.
@@ -13606,7 +13606,7 @@ function Window.new(manager, placeId)
     end))
     self._proximityCleanup=clearProximity
 
-    -- HYDROXIDE-style staff detection. Group roles are checked by name,
+    -- HOLLOWED-style staff detection. Group roles are checked by name,
     -- because group rank numbers vary and need not be consecutive.
     local STAFF_GROUP_ID=8291158
     local STAFF_ROLES={
@@ -13885,7 +13885,7 @@ function Window.new(manager, placeId)
     -- Charge bodies below are intentionally unchanged.
     do
         (function()
-    -- Better Mana Charge: HYDROXIDE's ping-adjusted missing-Charge loop,
+    -- Better Mana Charge: HOLLOWED's ping-adjusted missing-Charge loop,
     -- adapted to this game's decompiled ManaLoad RemoteFunction.
     -- No synthetic key events, periodic sound scans, or blind RP retries.
     local betterManaEnabled=false
@@ -13910,7 +13910,7 @@ function Window.new(manager, placeId)
         return 0.1+getManaPing()/900
     end
     local function chargeRecognized(character)
-        -- Original HYDROXIDE checks for the replicated Charge instance.
+        -- Original HOLLOWED checks for the replicated Charge instance.
         -- This experience also exposes a ChargingMana BoolValue.
         if character:FindFirstChild("Charge") then return true end
         local state=character:FindFirstChild("ChargingMana")
@@ -13991,7 +13991,7 @@ function Window.new(manager, placeId)
             remoteRequest(true,token,character)
         end
         task.spawn(function()
-            -- Match original HYDROXIDE timing; check replicated charge state
+            -- Match original HOLLOWED timing; check replicated charge state
             -- rather than constantly injecting G or listening for RP sounds.
             task.wait(pingDelay())
             local lastStart=os.clock()
