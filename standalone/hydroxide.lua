@@ -13160,12 +13160,11 @@ function Window.new(manager, placeId)
                 if not value or self._closed then return end
                 enabled=true
                 onAdded=workspace.DescendantAdded:Connect(function(obj)
-                    if obj:IsA("BasePart") then
-                        task.defer(function()
-                            suppress(obj)
-                            if enabled then updateStatus() end
-                        end)
-                    end
+                    if not qualifies(obj) then return end
+                    task.defer(function()
+                        suppress(obj)
+                        if enabled then updateStatus() end
+                    end)
                 end)
                 onCharacter=Players.LocalPlayer.CharacterAdded:Connect(function()
                     -- Newly loaded hazard parts are tracked by DescendantAdded.
