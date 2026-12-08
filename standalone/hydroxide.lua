@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-bot-auto-mana-170
--- ReleaseNumber: 170
+-- Revision: hollowed-visualize-default-off-171
+-- ReleaseNumber: 171
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 170)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-170")
+    self._gui:SetAttribute("HOLLOWED_Release", 171)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-171")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-170")
+    configurationBox:AddLabel("color-v1 / JOIN-171")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11351,7 +11351,7 @@ function Window.new(manager, placeId)
                 end,
             })
             botBox:AddToggle("HOLLOWED_VisualizeBotPoints",{
-                Text="Visualize Points",Default=true,
+                Text="Visualize Points",Default=false,
                 Callback=function(value)
                     bot.visualize_enabled=value==true
                     updateVisuals()
