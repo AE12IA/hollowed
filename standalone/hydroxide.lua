@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-spawn-location-esp-161
--- ReleaseNumber: 161
+-- Revision: hydroxide-ingredient-spot-pickup-162
+-- ReleaseNumber: 162
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 161)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-161")
+    self._gui:SetAttribute("HOLLOWED_Release", 162)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-162")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-161")
+    configurationBox:AddLabel("color-v1 / JOIN-162")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11848,112 +11848,155 @@ function Window.new(manager, placeId)
             -- Use already-tracked ESP objects when available; the fallback scan
             -- runs once per checkpoint to avoid repeated 300 MB map scans.
             local INGREDIENT_RADIUS=120
+
             local function ingredientCandidates(center)
                 local seen={}
                 local found={}
-                local function consider(obj)
-                    if typeof(obj)~="Instance" or seen[obj]
-                        or not obj:IsDescendantOf(workspace) then return end
+                local function ingredientName(obj)
+                    if not obj then return nil end
                     local name=normalizedIngredientName(obj.Name)
-                    local matched=false
                     for _,def in pairs(INGREDIENT_DEFS) do
                         for _,alias in ipairs(def.names) do
-                            if name==alias or name:sub(1,#alias)==alias then matched=true;break end
+                            if name==alias or name:sub(1,#alias)==alias then
+                                return obj.Name
+                            end
                         end
-                        if matched then break end
                     end
-                    if not matched then return end
-                    local ancestor=obj.Parent
-                    while ancestor and ancestor~=workspace do
-                        if ancestor:IsA("Model") then
-                            local pn=normalizedIngredientName(ancestor.Name)
-                            for _,def in pairs(INGREDIENT_DEFS) do
-                                for _,alias in ipairs(def.names) do
-                                    if pn==alias or pn:sub(1,#alias)==alias then return end
+                    return nil
+                end
+                local function add(obj,spot)
+                    if not obj or not obj:IsDescendantOf(workspace) then return end
+                    local name=ingredientName(obj)
+                    if not name then return end
+                    local part=spot
+                    if not part then
+                        part=obj:IsA("BasePart") and obj
+                            or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart",true)))
+                    end
+                    if not part or not part:IsA("BasePart") then return end
+                    local distance=(part.Position-center).Magnitude
+                    if distance>INGREDIENT_RADIUS then return end
+                    local key=spot or obj
+                    if seen[key] then return end
+                    seen[key]=true
+                    found[#found+1]={
+                        object=obj,spot=spot,part=part,name=name,
+                        position=part.Position,distance=distance,
+                    }
+                end
+                -- The game's TrinketLoad client makes one TrinketSpot per
+                -- rendered item. MainObj.Value points to the exact plant.
+                local interactions=workspace:FindFirstChild("Interactions")
+                if interactions then
+                    for _,groupName in ipairs({"Mouse","Button"}) do
+                        local group=interactions:FindFirstChild(groupName)
+                        if group then
+                            for _,spot in ipairs(group:GetChildren()) do
+                                if spot:IsA("BasePart") and spot.Name=="TrinketSpot" then
+                                    local mainObj=spot:FindFirstChild("MainObj")
+                                    if mainObj and mainObj:IsA("ObjectValue") then
+                                        add(mainObj.Value,spot)
+                                    end
                                 end
                             end
                         end
-                        ancestor=ancestor.Parent
                     end
-                    local part=obj:IsA("BasePart") and obj
-                        or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart",true)))
-                    if not part then return end
-                    local distance=(part.Position-center).Magnitude
-                    if distance>INGREDIENT_RADIUS then return end
-                    seen[obj]=true
-                    found[#found+1]={object=obj,part=part,position=part.Position,distance=distance}
                 end
+                -- Fallback to the same live model instances shown by ESP.
                 for _,kind in ipairs({"HealPlant","Reizoko","VantaBlack","FireRoot","BirdPlant"}) do
                     local esp=manager._features and manager._features[kind.."ESP"]
                     if esp and esp._known then
-                        for obj in pairs(esp._known) do consider(obj) end
+                        for obj in pairs(esp._known) do
+                            local spot=obj.Parent
+                            if spot and spot.Name=="TrinketSpot" then
+                                add(obj,spot)
+                            else
+                                add(obj,nil)
+                            end
+                        end
                     end
                 end
-                for i,obj in ipairs(workspace:GetDescendants()) do
-                    if obj:IsA("Model") or obj:IsA("BasePart") then consider(obj) end
-                    if i%400==0 then task.wait() end
-                end
-                table.sort(found,function(x,y) return x.distance<y.distance end)
+                table.sort(found,function(a,b) return a.distance<b.distance end)
                 return found
             end
             local function collectIngredientsAtPoint(index,point,token)
-                uiStatus:SetText("Path bot: Ingredient "..index.." - scanning 120 studs")
-                local candidates=ingredientCandidates(point.position)
-                local successes=0
+                local candidates={}
+                local scanStart=os.clock()
+                -- Give streamed-in TrinketSpot objects time to appear.
+                repeat
+                    if not bot.path_running or bot.token~=token or self._closed then return false end
+                    candidates=ingredientCandidates(point.position)
+                    uiStatus:SetText("Path bot: Ingredient "..index.." - "
+                        ..#candidates.." live spots within 120 studs")
+                    if #candidates>0 then break end
+                    task.wait(0.35)
+                until os.clock()-scanStart>=3.0
+                if #candidates==0 then
+                    uiStatus:SetText("Path bot: Ingredient "..index.." - none nearby; continuing")
+                    return true
+                end
+                local confirmed=0
                 for _,entry in ipairs(candidates) do
                     if not bot.path_running or bot.token~=token or self._closed then return false end
                     local obj=entry.object
+                    local spot=entry.spot
                     local part=entry.part
                     if obj:IsDescendantOf(workspace) and part:IsDescendantOf(workspace) then
                         local root,human=rootAndHuman()
                         if not root or not human or human.Health<=0 then return false end
-                        local delta=root.Position-part.Position
-                        if delta.Magnitude>7 then
-                            local approach=part.Position+(delta.Magnitude>0.1 and delta.Unit or Vector3.new(0,0,1))*4
-                            uiStatus:SetText("Path bot: Ingredient "..index.." - approaching "..obj.Name)
+                        local distance=(root.Position-part.Position).Magnitude
+                        if distance>6 then
+                            local delta=root.Position-part.Position
+                            local approach=part.Position+(delta.Magnitude>0.1 and delta.Unit or Vector3.new(0,0,1))*3
+                            uiStatus:SetText("Path bot: Ingredient "..index.." - going to "..entry.name)
                             local reached=moveToPoint(index,{position=approach},token)
                             if not reached then
-                                uiStatus:SetText("Path bot: Ingredient "..index.." - cannot reach "..obj.Name)
+                                uiStatus:SetText("Path bot: Ingredient "..index.." - couldn't reach "..entry.name)
                             end
                         end
-                        if bot.path_running and bot.token==token and obj:IsDescendantOf(workspace) then
-                            local started=os.clock()
-                            local lastInteract=-math.huge
-                            while bot.path_running and bot.token==token and not self._closed
-                                and obj:IsDescendantOf(workspace) and os.clock()-started<5 do
-                                if os.clock()-lastInteract>=0.9 then
-                                    lastInteract=os.clock()
-                                    uiStatus:SetText("Path bot: Ingredient "..index.." - picking "..obj.Name)
-                                    local prompted=false
-                                    for _,desc in ipairs(obj:GetDescendants()) do
-                                        if desc:IsA("ProximityPrompt") and type(fireproximityprompt)=="function" then
-                                            prompted=pcall(fireproximityprompt,desc) or prompted
-                                        elseif desc:IsA("ClickDetector") and type(fireclickdetector)=="function" then
-                                            prompted=pcall(fireclickdetector,desc) or prompted
-                                        end
+                        local began=os.clock()
+                        local lastTry=-math.huge
+                        while bot.path_running and bot.token==token and not self._closed
+                            and obj:IsDescendantOf(workspace) and os.clock()-began<5 do
+                            local currentRoot=rootAndHuman()
+                            if not currentRoot or (currentRoot.Position-part.Position).Magnitude>9 then
+                                uiStatus:SetText("Path bot: Ingredient "..index.." - out of pickup range")
+                                break
+                            end
+                            if os.clock()-lastTry>=0.95 then
+                                lastTry=os.clock()
+                                uiStatus:SetText("Path bot: Ingredient "..index.." - requesting "..entry.name)
+                                -- Exact mechanism from exported TrinketLoad:
+                                -- CustomCall.Value = ItemSpawns.Trinket.Request,
+                                -- CustomArgument1 = the item's world position.
+                                if spot and spot:IsDescendantOf(workspace) then
+                                    local custom=spot:FindFirstChild("CustomCall")
+                                    local remote=custom and custom:IsA("ObjectValue") and custom.Value
+                                    local argument=spot:GetAttribute("CustomArgument1")
+                                    if remote and remote:IsA("RemoteEvent")
+                                        and typeof(argument)=="Vector3" then
+                                        pcall(function() remote:FireServer(argument) end)
                                     end
-                                    -- The game's custom E prompt may not be a
-                                    -- Roblox ProximityPrompt.
-                                    if type(keypress)=="function" and type(keyrelease)=="function" then
-                                        pcall(keypress,0x45)
-                                        task.wait(0.13)
-                                        pcall(keyrelease,0x45)
-                                    end
-                                    pcall(function()
-                                        local vim=game:GetService("VirtualInputManager")
-                                        vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
-                                        task.wait(0.13)
-                                        vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
-                                    end)
                                 end
-                                task.wait(0.15)
+                                -- Secondary fallback for non-TrinketSpot pickups.
+                                local promptOwner=spot or obj
+                                for _,desc in ipairs(promptOwner:GetDescendants()) do
+                                    if desc:IsA("ProximityPrompt")
+                                        and type(fireproximityprompt)=="function" then
+                                        pcall(fireproximityprompt,desc)
+                                    elseif desc:IsA("ClickDetector")
+                                        and type(fireclickdetector)=="function" then
+                                        pcall(fireclickdetector,desc)
+                                    end
+                                end
                             end
-                            if not obj:IsDescendantOf(workspace) then successes+=1 end
+                            task.wait(0.16)
                         end
+                        if not obj:IsDescendantOf(workspace) then confirmed+=1 end
                     end
                 end
-                uiStatus:SetText("Path bot: Ingredient "..index.." - confirmed "..successes
-                    .."/"..#candidates.." removed; continuing")
+                uiStatus:SetText("Path bot: Ingredient "..index.." - picked "..confirmed
+                    .."/"..#candidates.."; continuing")
                 return bot.path_running and bot.token==token and not self._closed
             end
             local function runPath(testMode,token)
