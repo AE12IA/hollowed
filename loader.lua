@@ -1,9 +1,9 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 -- Universal PlaceId support. Retain the verified-release fallback.
-local MIN_RELEASE = 123
+local MIN_RELEASE = 190
 local REVISION_PREFIX = "JOIN-"
-local PIN = "583442ef3281a14e7df24e25ac10e828eec25bcc"
+local PIN = "d537362ae3d323dc0511188b755ac2f92cc72d35"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
@@ -144,10 +144,10 @@ local function fetchRuntime()
     end
     return bestSource,bestNumber,bestId or table.concat(problems," | ")
 end
-status("Permanent loader active: locating latest verified release (minimum JOIN-123)...", false)
+status("Permanent loader active: locating latest verified release (minimum JOIN-"..MIN_RELEASE..")...", false)
 local source, version, sourceId = fetchRuntime()
 if not source then
-    status("Latest runtime fetch failed; refusing to load older than JOIN-123. " .. tostring(sourceId), true)
+    status("Latest runtime fetch failed; refusing to load older than JOIN-"..MIN_RELEASE..". " .. tostring(sourceId), true)
     return
 end
 local compiled, compileError = loadstring(source)
