@@ -13166,7 +13166,6 @@ function Window.new(manager, placeId)
                             if enabled then updateStatus() end
                         end)
                     end
-                end
                 end)
                 onCharacter=Players.LocalPlayer.CharacterAdded:Connect(function()
                     -- Newly loaded hazard parts are tracked by DescendantAdded.
