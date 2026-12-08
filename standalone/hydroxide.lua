@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-climb-end-handoff-179
--- ReleaseNumber: 179
+-- Revision: hollowed-relative-wall-arrows-180
+-- ReleaseNumber: 180
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 179)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-179")
+    self._gui:SetAttribute("HOLLOWED_Release", 180)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-180")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-179")
+    configurationBox:AddLabel("color-v1 / JOIN-180")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11128,8 +11128,25 @@ function Window.new(manager, placeId)
                 ["+X"]=Vector3.new(1,0,0),["-X"]=Vector3.new(-1,0,0),
                 ["+Z"]=Vector3.new(0,0,1),["-Z"]=Vector3.new(0,0,-1),
             }
-            local selectedWallAxis="Auto"
+            local selectedWallAxis="Facing"
             local selectedVerticalAxis="+Y"
+            local function wallDirectionFromFacing(root,mode)
+                if climbAxes[mode] then return climbAxes[mode] end
+                if mode=="Auto" then return nil end
+                local vector=(mode=="Left" or mode=="Right")
+                    and root.CFrame.RightVector or root.CFrame.LookVector
+                if mode=="Left" or mode=="Back" then vector=-vector end
+                local horizontal=Vector3.new(vector.X,0,vector.Z)
+                return horizontal.Magnitude>0.01 and horizontal.Unit or nil
+            end
+            local function pointWallDirection(point)
+                local saved=point.wall_direction
+                if typeof(saved)=="Vector3" then
+                    local flat=Vector3.new(saved.X,0,saved.Z)
+                    if flat.Magnitude>0.01 then return flat.Unit end
+                end
+                return climbAxes[point.wall_axis]
+            end
             local function climbDirectionMarker(folder,position,direction,color,name)
                 local length=4
                 local shaft=Instance.new("Part")
@@ -11185,7 +11202,7 @@ function Window.new(manager, placeId)
                         or Color3.fromRGB(255,255,255)))))
                     sphere.Parent=folder
                     if point.climb_start then
-                        local wall=climbAxes[point.wall_axis]
+                        local wall=pointWallDirection(point)
                         if wall then
                             climbDirectionMarker(folder,point.position,wall,
                                 Color3.fromRGB(255,165,55),"Wall "..point.wall_axis)
@@ -11241,11 +11258,11 @@ function Window.new(manager, placeId)
                 end,
             })
             botBox:AddDropdown("HOLLOWED_ClimbWallAxis",{
-                Text="Climb Start: X/Z Arrow (toward wall)",
-                Values={"Auto","+X","-X","+Z","-Z"},
-                Default="Auto",Multi=false,
+                Text="Climb Start: Wall Direction",
+                Values={"Facing","Back","Left","Right","Auto","+X","-X","+Z","-Z"},
+                Default="Facing",Multi=false,
                 Callback=function(value)
-                    selectedWallAxis=climbAxes[tostring(value)] and tostring(value) or "Auto"
+                    selectedWallAxis=tostring(value or "Facing")
                 end,
             })
             botBox:AddDropdown("HOLLOWED_ClimbVerticalAxis",{
@@ -11279,6 +11296,7 @@ function Window.new(manager, placeId)
                     climb_start=climbType=="start",
                     climb_end=climbType=="end",
                     wall_axis=climbType=="start" and selectedWallAxis or nil,
+                    wall_direction=climbType=="start" and wallDirectionFromFacing(root,selectedWallAxis) or nil,
                     vertical_axis=climbType=="start" and selectedVerticalAxis or nil,
                     wait_time=waitTime,
                     is_gate_point=false,
@@ -11370,6 +11388,7 @@ function Window.new(manager, placeId)
                         climb_start=insertType=="Climb Start",
                         climb_end=insertType=="Climb End",
                         wall_axis=insertType=="Climb Start" and selectedWallAxis or nil,
+                        wall_direction=insertType=="Climb Start" and wallDirectionFromFacing(rootAndHuman(),selectedWallAxis) or nil,
                         vertical_axis=insertType=="Climb Start" and selectedVerticalAxis or nil,
                         wait_time=math.clamp(tonumber(waitInput.Value) or 0,0,180),
                         is_gate_point=false,
@@ -11423,6 +11442,7 @@ function Window.new(manager, placeId)
             })
             botBox:AddLabel("Blue point = loot ALL chests within 30 studs, then continue")
             botBox:AddLabel("White move | Blue chest | Green ingredient | Orange climb start | Purple climb end")
+            botBox:AddLabel("Climb Facing = toward where your character looks WHEN recording.")
             botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
             local nameInput=routeBox:AddInput("HOLLOWED_BotPathName",{
@@ -11489,6 +11509,8 @@ function Window.new(manager, placeId)
                         climb_start=point.climb_start==true,
                         climb_end=point.climb_end==true,
                         wall_axis=point.wall_axis,
+                        wall_dx=point.wall_direction and point.wall_direction.X or nil,
+                        wall_dz=point.wall_direction and point.wall_direction.Z or nil,
                         vertical_axis=point.vertical_axis,
                         wait_time=point.wait_time or 0,
                         is_gate_point=point.is_gate_point==true,
@@ -11531,7 +11553,9 @@ function Window.new(manager, placeId)
                         wait_for_ingredient=entry.wait_for_ingredient==true,
                         climb_start=entry.climb_start==true,
                         climb_end=entry.climb_end==true,
-                        wall_axis=climbAxes[entry.wall_axis] and entry.wall_axis or "Auto",
+                        wall_axis=tostring(entry.wall_axis or "Auto"),
+                        wall_direction=(tonumber(entry.wall_dx) and tonumber(entry.wall_dz))
+                            and Vector3.new(tonumber(entry.wall_dx),0,tonumber(entry.wall_dz)) or nil,
                         vertical_axis=entry.vertical_axis=="-Y" and "-Y" or "+Y",
                         wait_time=math.clamp(tonumber(entry.wait_time) or 0,0,180),
                         is_gate_point=entry.is_gate_point==true,
@@ -11976,7 +12000,7 @@ function Window.new(manager, placeId)
                         end
                         return bestFacing,bestDistance
                     end
-                    local configured=startPoint and climbAxes[startPoint.wall_axis]
+                    local configured=startPoint and pointWallDirection(startPoint)
                     local wallDirection,wallDistance
                     if configured then
                         wallDirection=configured
