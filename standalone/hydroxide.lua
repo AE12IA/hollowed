@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-ingredient-wait-4-5s-172
--- ReleaseNumber: 172
+-- Revision: hollowed-climb-game-input-173
+-- ReleaseNumber: 173
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 172)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-172")
+    self._gui:SetAttribute("HOLLOWED_Release", 173)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-173")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-172")
+    configurationBox:AddLabel("color-v1 / JOIN-173")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11793,50 +11793,112 @@ function Window.new(manager, placeId)
             -- Climb End. For ordinary walking, follow the game's Humanoid
             -- Climbing state; tween mode remains an experimental 3D traversal,
             -- not a server-authorized climb or anti-cheat bypass.
+            -- Climb is a custom game action, bound to Space in the exported
+            -- DefaultKeybinds module. Character.Climbing is a BoolValue; a
+            -- generic Humanoid Climbing state / CFrame tween will not activate
+            -- the game's actual wall climbing mechanism.
             local function climbToEnd(index,point,token)
                 local root,human,char=rootAndHuman()
                 if not root or not human or human.Health<=0 then
                     return false,"Character unavailable for climb"
                 end
-                if bot.hydroxide_tween then
-                    uiStatus:SetText("Path bot: Climb "..index.." - 3D movement (experimental)")
-                    return tweenToPoint(index,point,token)
-                end
-                local started=os.clock()
-                local previous=root.Position
-                local stalledAt=started
-                while bot.path_running and bot.token==token and not self._closed do
-                    if Players.LocalPlayer.Character~=char or human.Health<=0 then
-                        return false,"Character changed during climb"
+                local previousAutoRotate=human.AutoRotate
+                local heldW=false
+                local function sendKey(key,down)
+                    local worked=false
+                    if type(keypress)=="function" and type(keyrelease)=="function" then
+                        local code=key==Enum.KeyCode.W and 0x57 or 0x20
+                        worked=pcall(down and keypress or keyrelease,code)
                     end
-                    local delta=point.position-root.Position
-                    local planar=Vector3.new(delta.X,0,delta.Z)
-                    if planar.Magnitude<=4 and math.abs(delta.Y)<=4 then
+                    local vimWorked=pcall(function()
+                        game:GetService("VirtualInputManager"):SendKeyEvent(down,key,false,game)
+                    end)
+                    return worked or vimWorked
+                end
+                local function clean()
+                    if heldW then sendKey(Enum.KeyCode.W,false);heldW=false end
+                    if human and human.Parent then
+                        human.AutoRotate=previousAutoRotate
                         human:Move(Vector3.zero,false)
                         human:MoveTo(root.Position)
-                        return true
                     end
-                    if os.clock()-started>35 then return false,"Climb timed out" end
-                    if (root.Position-previous).Magnitude>0.6 then
-                        previous=root.Position
-                        stalledAt=os.clock()
-                    elseif os.clock()-stalledAt>5 then
-                        return false,"Climb stuck (requires climbable wall)"
-                    end
-                    local state=human:GetState()
-                    if state==Enum.HumanoidStateType.Climbing then
-                        -- In the Roblox humanoid climbing state, forward input
-                        -- drives the character upward along its climb surface.
-                        human:Move(Vector3.new(0,0,-1),true)
-                    else
-                        if planar.Magnitude>1 then
-                            human:MoveTo(Vector3.new(point.position.X,root.Position.Y,point.position.Z))
-                        end
-                        human.Jump=true
-                    end
-                    task.wait(0.13)
                 end
-                return false,"Stopped"
+                local function attempt()
+                    local started=os.clock()
+                    local lastProgress=started
+                    local lastHeight=root.Position.Y
+                    local lastSpace=-math.huge
+                    local climbActive=false
+                    local initiated=false
+                    local climbValue=char:FindFirstChild("Climbing")
+                    if not climbValue or not climbValue:IsA("BoolValue") then
+                        return false,"Character.Climbing value unavailable"
+                    end
+                    local originalFlat=Vector3.new(point.position.X-root.Position.X,0,
+                        point.position.Z-root.Position.Z)
+                    local forward=originalFlat.Magnitude>0.5 and originalFlat.Unit
+                        or Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z).Unit
+                    local cast=RaycastParams.new()
+                    cast.FilterType=Enum.RaycastFilterType.Exclude
+                    cast.FilterDescendantsInstances={char}
+                    local wall=workspace:Raycast(root.Position,forward*6,cast)
+                    if wall and math.abs(wall.Normal.Y)<0.6 then
+                        local against=-wall.Normal
+                        forward=Vector3.new(against.X,0,against.Z).Unit
+                    end
+                    human.AutoRotate=false
+                    while bot.path_running and bot.token==token and not self._closed do
+                        if Players.LocalPlayer.Character~=char or human.Health<=0 then
+                            return false,"Character changed during climb"
+                        end
+                        local pos=root.Position
+                        local toEnd=point.position-pos
+                        local flat=Vector3.new(toEnd.X,0,toEnd.Z)
+                        if flat.Magnitude<=4 and math.abs(toEnd.Y)<=4 then
+                            return true
+                        end
+                        local now=os.clock()
+                        if now-started>35 then return false,"Climb timed out (35s)" end
+                        if pos.Y>lastHeight+0.45 then
+                            lastHeight=pos.Y
+                            lastProgress=now
+                        elseif now-lastProgress>8 then
+                            return false,"Not climbing upward; check wall or Space input"
+                        end
+                        climbActive=climbValue.Value==true
+                        if climbActive then initiated=true end
+                        -- Face the surface while trying to grab it. The game
+                        -- uses Space for Climb, not Roblox's ladder state.
+                        local look=Vector3.new(forward.X,0,forward.Z)
+                        if look.Magnitude>0.05 then
+                            root.CFrame=CFrame.lookAt(pos,pos+look)
+                        end
+                        human:Move(forward,false)
+                        if not heldW then
+                            heldW=sendKey(Enum.KeyCode.W,true)
+                        end
+                        if not climbActive and now-lastSpace>=1.15 then
+                            lastSpace=now
+                            sendKey(Enum.KeyCode.Space,true)
+                            task.wait(0.13)
+                            sendKey(Enum.KeyCode.Space,false)
+                        end
+                        local mana=char:FindFirstChild("Mana")
+                        uiStatus:SetText("Path bot: Climb "..index
+                            .." | Climbing="..tostring(climbActive)
+                            .." | Mana="..(mana and tostring(math.floor(mana.Value)) or "?")
+                            .." | Y remaining="..tostring(math.floor(math.max(0,toEnd.Y))))
+                        if not initiated and now-started>8 then
+                            return false,"Climb never activated (Space/wall not recognized)"
+                        end
+                        task.wait(0.12)
+                    end
+                    return false,"Stopped"
+                end
+                local ok,reached,why=pcall(attempt)
+                clean()
+                if not ok then return false,"Climb input error: "..tostring(reached) end
+                return reached,why
             end
             -- Chest loot point: use the same server-confirmed Collect All request
             -- as InstantChestPickup. Never advance based on a fixed timer alone.
