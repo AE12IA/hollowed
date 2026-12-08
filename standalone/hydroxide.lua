@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-face-nearest-climb-wall-177
--- ReleaseNumber: 177
+-- Revision: hollowed-climb-axis-arrows-178
+-- ReleaseNumber: 178
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 177)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-177")
+    self._gui:SetAttribute("HOLLOWED_Release", 178)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-178")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-177")
+    configurationBox:AddLabel("color-v1 / JOIN-178")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11124,6 +11124,38 @@ function Window.new(manager, placeId)
                 if visFolder then pcall(function() visFolder:Destroy() end) end
                 visFolder=nil
             end
+            local climbAxes={
+                ["+X"]=Vector3.new(1,0,0),["-X"]=Vector3.new(-1,0,0),
+                ["+Z"]=Vector3.new(0,0,1),["-Z"]=Vector3.new(0,0,-1),
+            }
+            local selectedWallAxis="Auto"
+            local selectedVerticalAxis="+Y"
+            local function climbDirectionMarker(folder,position,direction,color,name)
+                local length=4
+                local shaft=Instance.new("Part")
+                shaft.Name=name.." Shaft"
+                shaft.Anchored=true
+                shaft.CanCollide=false
+                shaft.CanTouch=false
+                shaft.CanQuery=false
+                shaft.Material=Enum.Material.Neon
+                shaft.Color=color
+                shaft.Size=Vector3.new(0.23,0.23,length)
+                shaft.CFrame=CFrame.lookAt(position+direction*length*0.5,position+direction*length)
+                shaft.Parent=folder
+                local head=Instance.new("Part")
+                head.Name=name.." Tip"
+                head.Shape=Enum.PartType.Ball
+                head.Size=Vector3.new(0.8,0.8,0.8)
+                head.Anchored=true
+                head.CanCollide=false
+                head.CanTouch=false
+                head.CanQuery=false
+                head.Material=Enum.Material.Neon
+                head.Color=color
+                head.Position=position+direction*length
+                head.Parent=folder
+            end
             local function updateVisuals()
                 destroyVisuals()
                 if not bot.visualize_enabled or #bot.path_points==0 then return end
@@ -11152,6 +11184,17 @@ function Window.new(manager, placeId)
                         or (point.wait_for_trinket and Color3.fromRGB(0,100,255)
                         or Color3.fromRGB(255,255,255)))))
                     sphere.Parent=folder
+                    if point.climb_start then
+                        local wall=climbAxes[point.wall_axis]
+                        if wall then
+                            climbDirectionMarker(folder,point.position,wall,
+                                Color3.fromRGB(255,165,55),"Wall "..point.wall_axis)
+                        end
+                        local vertical=(point.vertical_axis=="-Y")
+                            and Vector3.new(0,-1,0) or Vector3.new(0,1,0)
+                        climbDirectionMarker(folder,point.position,vertical,
+                            Color3.fromRGB(80,230,255),"Climb "..(point.vertical_axis or "+Y"))
+                    end
                     local billboard=Instance.new("BillboardGui")
                     billboard.Name="PointNumber"
                     billboard.Size=UDim2.fromOffset(point.is_gate_point and 105 or 54,46)
@@ -11197,6 +11240,22 @@ function Window.new(manager, placeId)
                     bot.wait_time=math.clamp(tonumber(value) or 0,0,180)
                 end,
             })
+            botBox:AddDropdown("HOLLOWED_ClimbWallAxis",{
+                Text="Climb Start: X/Z Arrow (toward wall)",
+                Values={"Auto","+X","-X","+Z","-Z"},
+                Default="Auto",Multi=false,
+                Callback=function(value)
+                    selectedWallAxis=climbAxes[tostring(value)] and tostring(value) or "Auto"
+                end,
+            })
+            botBox:AddDropdown("HOLLOWED_ClimbVerticalAxis",{
+                Text="Climb Start: Y Arrow",
+                Values={"+Y","-Y"},
+                Default="+Y",Multi=false,
+                Callback=function(value)
+                    selectedVerticalAxis=value=="-Y" and "-Y" or "+Y"
+                end,
+            })
             local function createPoint(waitPoint,ingredientPoint,climbType)
                 if bot.path_running then
                     tell("Stop the bot before editing points")
@@ -11219,6 +11278,8 @@ function Window.new(manager, placeId)
                     wait_for_ingredient=ingredientPoint==true,
                     climb_start=climbType=="start",
                     climb_end=climbType=="end",
+                    wall_axis=climbType=="start" and selectedWallAxis or nil,
+                    vertical_axis=climbType=="start" and selectedVerticalAxis or nil,
                     wait_time=waitTime,
                     is_gate_point=false,
                 })
@@ -11308,6 +11369,8 @@ function Window.new(manager, placeId)
                         wait_for_ingredient=insertType=="Ingredient",
                         climb_start=insertType=="Climb Start",
                         climb_end=insertType=="Climb End",
+                        wall_axis=insertType=="Climb Start" and selectedWallAxis or nil,
+                        vertical_axis=insertType=="Climb Start" and selectedVerticalAxis or nil,
                         wait_time=math.clamp(tonumber(waitInput.Value) or 0,0,180),
                         is_gate_point=false,
                     }
@@ -11425,6 +11488,8 @@ function Window.new(manager, placeId)
                         wait_for_ingredient=point.wait_for_ingredient==true,
                         climb_start=point.climb_start==true,
                         climb_end=point.climb_end==true,
+                        wall_axis=point.wall_axis,
+                        vertical_axis=point.vertical_axis,
                         wait_time=point.wait_time or 0,
                         is_gate_point=point.is_gate_point==true,
                         gate_location=point.gate_location,
@@ -11466,6 +11531,8 @@ function Window.new(manager, placeId)
                         wait_for_ingredient=entry.wait_for_ingredient==true,
                         climb_start=entry.climb_start==true,
                         climb_end=entry.climb_end==true,
+                        wall_axis=climbAxes[entry.wall_axis] and entry.wall_axis or "Auto",
+                        vertical_axis=entry.vertical_axis=="-Y" and "-Y" or "+Y",
                         wait_time=math.clamp(tonumber(entry.wait_time) or 0,0,180),
                         is_gate_point=entry.is_gate_point==true,
                         gate_location=entry.gate_location,
@@ -11816,7 +11883,7 @@ function Window.new(manager, placeId)
             -- DefaultKeybinds module. Character.Climbing is a BoolValue; a
             -- generic Humanoid Climbing state / CFrame tween will not activate
             -- the game's actual wall climbing mechanism.
-            local function climbToEnd(index,point,token)
+            local function climbToEnd(index,point,token,startPoint)
                 local root,human,char=rootAndHuman()
                 if not root or not human or human.Health<=0 then
                     return false,"Character unavailable for climb"
@@ -11909,8 +11976,20 @@ function Window.new(manager, placeId)
                         end
                         return bestFacing,bestDistance
                     end
-                    local wallDirection,wallDistance=nearestClimbWall()
+                    local configured=startPoint and climbAxes[startPoint.wall_axis]
+                    local wallDirection,wallDistance
+                    if configured then
+                        wallDirection=configured
+                        local hit=workspace:Raycast(root.Position,configured*8,cast)
+                        wallDistance=hit and (hit.Position-root.Position).Magnitude or nil
+                    else
+                        wallDirection,wallDistance=nearestClimbWall()
+                    end
                     if wallDirection then forward=wallDirection end
+                    local climbingDown=startPoint and startPoint.vertical_axis=="-Y"
+                    if climbingDown and point.position.Y>=root.Position.Y then
+                        return false,"Climb End must be below Start for -Y"
+                    end
                     human.AutoRotate=false
                     if previousClimbSpeed~=nil then
                         climbSpeedValue.Value=bot.bot_climb_speed
@@ -11934,11 +12013,12 @@ function Window.new(manager, placeId)
                         end
                         local now=os.clock()
                         if now-started>35 then return false,"Climb timed out (35s)" end
-                        if pos.Y>lastHeight+0.45 then
+                        if (not climbingDown and pos.Y>lastHeight+0.45)
+                            or (climbingDown and pos.Y<lastHeight-0.45) then
                             lastHeight=pos.Y
                             lastProgress=now
                         elseif now-lastProgress>8 then
-                            return false,"Not climbing upward; check wall or Space input"
+                            return false,"No vertical progress; check X/Z arrow, wall, or Space input"
                         end
                         climbActive=climbValue.Value==true
                         if climbActive then initiated=true end
@@ -11979,6 +12059,16 @@ function Window.new(manager, placeId)
                             end
                         else
                             desired[Enum.KeyCode.W]=true
+                        end
+                        if climbingDown and climbActive then
+                            local swapped={}
+                            for key in pairs(desired) do
+                                swapped[key==Enum.KeyCode.W and Enum.KeyCode.S
+                                    or (key==Enum.KeyCode.S and Enum.KeyCode.W
+                                    or (key==Enum.KeyCode.A and Enum.KeyCode.D
+                                    or Enum.KeyCode.A))]=true
+                            end
+                            desired=swapped
                         end
                         for _,key in ipairs(directionKeys) do
                             if heldDirections[key] and not desired[key] then
@@ -12021,7 +12111,9 @@ function Window.new(manager, placeId)
                             .." | Climbing="..tostring(climbActive)
                             .." | Mana="..(mana and tostring(math.floor(mana.Value)) or "?")
                             .." | ClimbSpeed="..tostring(bot.bot_climb_speed)
-                            .." | Y remaining="..tostring(math.floor(math.max(0,toEnd.Y))))
+                            .." | Axis="..(startPoint and tostring(startPoint.wall_axis or "Auto") or "Auto")
+                            .."/"..(climbingDown and "-Y" or "+Y")
+                            .." | Y remaining="..tostring(math.floor(math.abs(toEnd.Y))))
                         if not initiated and now-started>8 then
                             return false,"Climb never activated (Space/wall not recognized)"
                         end
@@ -12531,7 +12623,7 @@ function Window.new(manager, placeId)
                                 return
                             end
                             uiStatus:SetText("Path bot: Climbing "..index.." -> "..(index+1))
-                            local climbed,climbReason=climbToEnd(index+1,nextPoint,token)
+                            local climbed,climbReason=climbToEnd(index+1,nextPoint,token,point)
                             if not climbed then
                                 tell(climbReason)
                                 stop()
