@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-esp-dungeon-performance-189
--- ReleaseNumber: 189
+-- Revision: hollowed-modern-obsidian-ui-190
+-- ReleaseNumber: 190
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -9109,7 +9109,7 @@ function Library:CreateWindow(WindowInfo)
         --// Title
         local TitleHolder = New("Frame", {
             BackgroundTransparency = 1,
-            Size = UDim2.new(0.3, -8, 1, 0),
+            Size = UDim2.new(0.23, -8, 1, 0),
             Parent = TopBar,
         })
         New("UIListLayout", {
@@ -9151,8 +9151,8 @@ function Library:CreateWindow(WindowInfo)
         local RightWrapper = New("Frame", {
             BackgroundTransparency = 1,
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0.3, 0, 0.5, 0),
-            Size = UDim2.new(0.7, -49, 1, -16),
+            Position = UDim2.new(0.23, 0, 0.5, 0),
+            Size = UDim2.new(0.77, -49, 1, -16),
             Parent = TopBar,
         })
 
@@ -9333,7 +9333,7 @@ function Library:CreateWindow(WindowInfo)
             CanvasSize = UDim2.fromScale(0, 0),
             Position = UDim2.fromOffset(0, 49),
             ScrollBarThickness = 0,
-            Size = UDim2.new(0.3, 0, 1, -70),
+            Size = UDim2.new(0.23, 0, 1, -70),
             Parent = MainFrame,
         })
 
@@ -9349,7 +9349,7 @@ function Library:CreateWindow(WindowInfo)
             end,
             Name = "Container",
             Position = UDim2.new(1, 0, 0, 49),
-            Size = UDim2.new(0.7, -1, 1, -70),
+            Size = UDim2.new(0.77, -1, 1, -70),
             Parent = MainFrame,
         })
 
@@ -9725,6 +9725,7 @@ function Library:CreateWindow(WindowInfo)
                     Text = Info.Name,
                     TextSize = 15,
                     TextXAlignment = Enum.TextXAlignment.Left,
+                    FontFace = Font.fromEnum(Enum.Font.GothamBold),
                     Parent = GroupboxHolder,
                 })
                 New("UIPadding", {
@@ -9763,9 +9764,52 @@ function Library:CreateWindow(WindowInfo)
                 Elements = {},
             }
 
+            -- Collapsible, accessible groupboxes keep their existing option objects
+            -- and callback state intact; only the panel's presentation changes.
+            local collapsedByDefault = {
+                ["Enemy ESP"] = true,
+                ["Proximity Notifier"] = true,
+                ["Staff Detection"] = true,
+                ["Server Hop"] = true,
+                ["Chest Utilities"] = true,
+                ["Join Player"] = true,
+                ["World Progression"] = true,
+            }
+            Groupbox.Collapsed = collapsedByDefault[Info.Name] == true
+            local collapseButton = New("TextButton", {
+                Name = "HOLLOWED_CollapseGroup",
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 0, 0, 0),
+                Size = UDim2.new(1, 0, 0, 34),
+                Text = "",
+                ZIndex = 5,
+                Parent = GroupboxHolder,
+            })
+            local arrow = New("TextLabel", {
+                Name = "CollapseArrow",
+                BackgroundTransparency = 1,
+                Position = UDim2.new(1, -33, 0, 0),
+                Size = UDim2.fromOffset(25, 34),
+                TextColor3 = "AccentColor",
+                TextSize = 17,
+                Text = Groupbox.Collapsed and ">" or "v",
+                ZIndex = 6,
+                Parent = GroupboxHolder,
+            })
             function Groupbox:Resize()
-                Background.Size = UDim2.new(1, 0, 0, GroupboxList.AbsoluteContentSize.Y + 53 * Library.DPIScale)
+                GroupboxContainer.Visible = not self.Collapsed
+                Background.Size = UDim2.new(1, 0, 0,
+                    self.Collapsed and 38 * Library.DPIScale
+                    or GroupboxList.AbsoluteContentSize.Y + 53 * Library.DPIScale)
             end
+            function Groupbox:SetCollapsed(value)
+                self.Collapsed = value == true
+                arrow.Text = self.Collapsed and ">" or "v"
+                self:Resize()
+            end
+            collapseButton.MouseButton1Click:Connect(function()
+                Groupbox:SetCollapsed(not Groupbox.Collapsed)
+            end)
 
             -- Auto-resize when content changes
             GroupboxList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
@@ -10958,31 +11002,33 @@ function Window.new(manager, placeId)
     -- Library is the same dependency used by HOLLOWED, not a visual imitation.
     local library = originalFactory(nil, nil)
     self._library = library
-    library.Scheme.BackgroundColor = Color3.fromRGB(15, 15, 15)
-    library.Scheme.MainColor = Color3.fromRGB(25, 25, 25)
-    library.Scheme.AccentColor = Color3.fromRGB(125, 85, 255)
-    library.Scheme.OutlineColor = Color3.fromRGB(40, 40, 40)
-    library.Scheme.FontColor = Color3.new(1, 1, 1)
-    library.Scheme.Font = Font.fromEnum(Enum.Font.Code)
+    library.Scheme.BackgroundColor = Color3.fromRGB(17, 18, 24)
+    library.Scheme.MainColor = Color3.fromRGB(29, 29, 39)
+    library.Scheme.AccentColor = Color3.fromRGB(128, 83, 242)
+    library.Scheme.OutlineColor = Color3.fromRGB(54, 51, 67)
+    library.Scheme.FontColor = Color3.fromRGB(229, 228, 238)
+    library.Scheme.Font = Font.fromEnum(Enum.Font.Gotham)
     library.ShowCustomCursor = false
 
     local main = library:CreateWindow({
         Title = "HOLLOWED",
-        Footer = "",
+        Footer = "HOLLOWED  |  JOIN-190  |  RightControl to toggle",
         NotifySide = "Left",
         Center = true,
         AutoShow = true,
         Resizable = true,
         DisableSearch = false,
-        Size = UDim2.fromOffset(720, 600),
+        Font = Enum.Font.Gotham,
+        CornerRadius = 8,
+        Size = UDim2.fromOffset(900, 650),
         ToggleKeybind = Config.DefaultKeybind,
         ShowCustomCursor = false,
     })
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 189)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-189")
+    self._gui:SetAttribute("HOLLOWED_Release", 190)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-190")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10990,7 +11036,7 @@ function Window.new(manager, placeId)
     local dungeonTab = main:AddTab("Dungeon", "map")
     local configTab = main:AddTab("Config", "save")
 
-    local dungeonBox = dungeonTab:AddLeftGroupbox("Loot Room ESP")
+    local dungeonBox = dungeonTab:AddLeftGroupbox("Dungeon Tools")
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local enemyBox = visualTab:AddLeftGroupbox("Enemy ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
@@ -11003,7 +11049,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-189")
+    configurationBox:AddLabel("Modern UI  /  JOIN-190")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11088,8 +11134,8 @@ function Window.new(manager, placeId)
     do
         (function()
             local Http=game:GetService("HttpService")
-            local botBox=automationTab:AddLeftGroupbox("Trinket Bot")
-            local routeBox=automationTab:AddRightGroupbox("Trinket Bot Config")
+            local botBox=automationTab:AddLeftGroupbox("Path Editor")
+            local routeBox=automationTab:AddRightGroupbox("Saved Paths & Bot Settings")
             local bot={
                 path_points={},point_visualizations={},visualize_enabled=false,
                 path_running=false,current_path_name="",token=0,
@@ -11100,9 +11146,11 @@ function Window.new(manager, placeId)
                 walking_after_climb=false,
             }
             local fileFolder="HOLLOWED/trinket_paths"
+            botBox:AddLabel("WAYPOINTS  /  PATH EDITOR")
             local uiStatus=botBox:AddLabel("Path bot: Off")
             local botManaStatus=botBox:AddLabel("Bot Mana: Off")
             local uiCount=botBox:AddLabel("Points: 0 | Current: -")
+            routeBox:AddLabel("SAVED ROUTES  /  EXECUTION")
             local uiName=routeBox:AddLabel("Currently Editing: None")
             local uiFileStatus=routeBox:AddLabel("Saved paths: file API availability pending")
             local visFolder=nil
