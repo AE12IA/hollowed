@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-vanta-alert-167
--- ReleaseNumber: 167
+-- Revision: hollowed-waypoint-editor-168
+-- ReleaseNumber: 168
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 167)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-167")
+    self._gui:SetAttribute("HOLLOWED_Release", 168)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-168")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-167")
+    configurationBox:AddLabel("color-v1 / JOIN-168")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11245,6 +11245,85 @@ function Window.new(manager, placeId)
             botBox:AddButton("Set Wait For Ingredient",function()
                 createPoint(false,true)
             end)
+
+            -- Edit large paths by waypoint number without rebuilding a route.
+            do
+                local editIndex=botBox:AddInput("HOLLOWED_BotEditPointIndex",{
+                    Text="Edit Point # (e.g. 100)",
+                    Default="100",Numeric=true,Finished=false,
+                    Placeholder="Waypoint number",Callback=function() end,
+                })
+                local insertType="Move"
+                botBox:AddDropdown("HOLLOWED_BotEditPointType",{
+                    Text="New Point Type",
+                    Values={"Move","Chest","Ingredient"},
+                    Default="Move",Multi=false,
+                    Callback=function(value)
+                        insertType=tostring(value or "Move")
+                    end,
+                })
+                local function indexNumber(allowZero)
+                    local number=tonumber(editIndex.Value)
+                    if not number or number%1~=0
+                        or number<(allowZero and 0 or 1)
+                        or number>#bot.path_points then
+                        tell("Choose a point number between "
+                            ..(allowZero and "0" or "1").." and "..#bot.path_points)
+                        return nil
+                    end
+                    return number
+                end
+                local function currentPosition()
+                    local root,human=rootAndHuman()
+                    if not root or not human or human.Health<=0 then
+                        tell("Spawn as a living character before editing")
+                        return nil
+                    end
+                    return root.Position
+                end
+                botBox:AddButton("Insert Point After #",function()
+                    if bot.path_running then tell("Stop bot before editing");return end
+                    local index=indexNumber(true)
+                    if not index then return end
+                    local position=currentPosition()
+                    if not position then return end
+                    local point={
+                        position=position,
+                        wait_for_trinket=insertType=="Chest",
+                        wait_for_ingredient=insertType=="Ingredient",
+                        wait_time=math.clamp(tonumber(waitInput.Value) or 0,0,180),
+                        is_gate_point=false,
+                    }
+                    table.insert(bot.path_points,index+1,point)
+                    updateCount()
+                    updateVisuals()
+                    tell("Inserted "..insertType.." point at #"..(index+1)
+                        .." (now "..#bot.path_points.." points). Save Path to keep changes.")
+                end)
+                botBox:AddButton("Move Point # To My Position",function()
+                    if bot.path_running then tell("Stop bot before editing");return end
+                    local index=indexNumber(false)
+                    if not index then return end
+                    local position=currentPosition()
+                    if not position then return end
+                    -- Preserve existing chest, ingredient and gate settings.
+                    bot.path_points[index].position=position
+                    updateVisuals()
+                    tell("Moved point #"..index.." to your current position. Save Path to keep changes.")
+                end)
+                botBox:AddButton({Text="Delete Point #",DoubleClick=true,Func=function()
+                    if bot.path_running then tell("Stop bot before editing");return end
+                    local index=indexNumber(false)
+                    if not index then return end
+                    table.remove(bot.path_points,index)
+                    updateCount()
+                    updateVisuals()
+                    tell("Deleted point #"..index.." (now "..#bot.path_points
+                        .." points). Save Path to keep changes.")
+                end})
+                botBox:AddLabel("Insert after 100 = new #101; subsequent points shift forward.")
+            end
+
             botBox:AddButton({
                 Text="Clear Points",DoubleClick=true,
                 Func=function()
