@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-ingredient-spot-pickup-162
--- ReleaseNumber: 162
+-- Revision: hydroxide-ingredient-e-fallback-163
+-- ReleaseNumber: 163
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 162)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-162")
+    self._gui:SetAttribute("HOLLOWED_Release", 163)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-163")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-162")
+    configurationBox:AddLabel("color-v1 / JOIN-163")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11966,19 +11966,24 @@ function Window.new(manager, placeId)
                             if os.clock()-lastTry>=0.95 then
                                 lastTry=os.clock()
                                 uiStatus:SetText("Path bot: Ingredient "..index.." - requesting "..entry.name)
-                                -- Exact mechanism from exported TrinketLoad:
-                                -- CustomCall.Value = ItemSpawns.Trinket.Request,
-                                -- CustomArgument1 = the item's world position.
+                                -- The XML confirms that Trinket.Request is a
+                                -- RemoteEvent and CustomArgument1 is a Vector3.
+                                -- A direct request might be rejected; also send
+                                -- the ordinary E interaction visible on screen.
+                                local requestOk=false
+                                local requestPath="no TrinketSpot"
                                 if spot and spot:IsDescendantOf(workspace) then
                                     local custom=spot:FindFirstChild("CustomCall")
                                     local remote=custom and custom:IsA("ObjectValue") and custom.Value
                                     local argument=spot:GetAttribute("CustomArgument1")
                                     if remote and remote:IsA("RemoteEvent")
                                         and typeof(argument)=="Vector3" then
-                                        pcall(function() remote:FireServer(argument) end)
+                                        requestPath="Request event fired"
+                                        requestOk=pcall(function() remote:FireServer(argument) end)
+                                    else
+                                        requestPath="missing valid CustomCall/position"
                                     end
                                 end
-                                -- Secondary fallback for non-TrinketSpot pickups.
                                 local promptOwner=spot or obj
                                 for _,desc in ipairs(promptOwner:GetDescendants()) do
                                     if desc:IsA("ProximityPrompt")
@@ -11989,6 +11994,20 @@ function Window.new(manager, placeId)
                                         pcall(fireclickdetector,desc)
                                     end
                                 end
+                                -- Restore E-key fallback removed in JOIN-162.
+                                if type(keypress)=="function" and type(keyrelease)=="function" then
+                                    pcall(keypress,0x45)
+                                    task.wait(0.20)
+                                    pcall(keyrelease,0x45)
+                                end
+                                pcall(function()
+                                    local vim=game:GetService("VirtualInputManager")
+                                    vim:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                                    task.wait(0.20)
+                                    vim:SendKeyEvent(false,Enum.KeyCode.E,false,game)
+                                end)
+                                uiStatus:SetText("Path bot: "..entry.name.." - "
+                                    ..requestPath..(requestOk and " + E" or "; E fallback"))
                             end
                             task.wait(0.16)
                         end
