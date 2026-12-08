@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-dungeon-reader-map-186
--- ReleaseNumber: 186
+-- Revision: hollowed-vanta-notification-volume-187
+-- ReleaseNumber: 187
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 186)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-186")
+    self._gui:SetAttribute("HOLLOWED_Release", 187)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-187")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10997,7 +10997,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-186")
+    configurationBox:AddLabel("color-v1 / JOIN-187")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -13369,7 +13369,7 @@ function Window.new(manager, placeId)
                                 local sound=Instance.new("Sound")
                                 sound.Name="HOLLOWED_VantaBlackProximity"
                                 sound.SoundId="rbxassetid://6432593850"
-                                sound.Volume=1.5
+                                sound.Volume=6
                                 sound.Parent=game:GetService("SoundService")
                                 pcall(function() sound:Play() end)
                                 game:GetService("Debris"):AddItem(sound,5)
