@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-climb-axis-arrows-178
--- ReleaseNumber: 178
+-- Revision: hollowed-climb-end-handoff-179
+-- ReleaseNumber: 179
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 178)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-178")
+    self._gui:SetAttribute("HOLLOWED_Release", 179)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-179")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-178")
+    configurationBox:AddLabel("color-v1 / JOIN-179")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12003,13 +12003,26 @@ function Window.new(manager, placeId)
                         local pos=root.Position
                         local toEnd=point.position-pos
                         local flat=Vector3.new(toEnd.X,0,toEnd.Z)
-                        if flat.Magnitude<=4 and math.abs(toEnd.Y)<=4 then
-                            -- Only finish after the custom climbing state has
-                            -- stopped; otherwise the next tween would pull the
-                            -- character directly off the wall.
-                            if not climbValue.Value then
-                                return true
-                            end
+                        -- The custom Climbing BoolValue can stay true after reaching
+                        -- the top. Do NOT keep holding the wall input once the
+                        -- recorded Climb End height has been reached.
+                        local verticalReached=climbingDown
+                            and pos.Y<=point.position.Y+2
+                            or (not climbingDown and pos.Y>=point.position.Y-2)
+                        local closeToEnd=flat.Magnitude<=6 and math.abs(toEnd.Y)<=4
+                        local ledgeReached=initiated and verticalReached
+                            and human.FloorMaterial~=Enum.Material.Air
+                        if closeToEnd or ledgeReached then
+                            uiStatus:SetText("Path bot: Climb End #"..index
+                                .." reached; releasing climb inputs and resuming route")
+                            return true
+                        end
+                        -- If the endpoint is horizontally offset past the ledge,
+                        -- hand control back to waypoint navigation as soon as the
+                        -- required height has been reached.
+                        if initiated and verticalReached then
+                            uiStatus:SetText("Path bot: Climb End height reached; resuming route")
+                            return true
                         end
                         local now=os.clock()
                         if now-started>35 then return false,"Climb timed out (35s)" end
@@ -12631,7 +12644,12 @@ function Window.new(manager, placeId)
                             end
                             index+=1
                             point=nextPoint
-                            bot.walking_after_climb=true
+                            -- climbToEnd() releases all simulated keys, restores
+                            -- AutoRotate and cancels the last MoveTo. Immediately
+                            -- use the selected ordinary bot movement for the next point.
+                            bot.walking_after_climb=false
+                            uiStatus:SetText("Path bot: Climb End #"..index
+                                .." complete; normal path navigation restored")
                         end
                         if point.wait_time>0 and not safeWait(point.wait_time,token) then
                             return
