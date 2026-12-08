@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-vanta-notification-volume-187
--- ReleaseNumber: 187
+-- Revision: hollowed-dungeon-freecam-188
+-- ReleaseNumber: 188
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 187)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-187")
+    self._gui:SetAttribute("HOLLOWED_Release", 188)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-188")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10997,7 +10997,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-187")
+    configurationBox:AddLabel("color-v1 / JOIN-188")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12806,268 +12806,147 @@ function Window.new(manager, placeId)
         end)()
     end
 
-    -- Dungeon Reader: map actually replicated room models without visiting them.
-    -- The weekly procedural layout remains unknown when rooms are server-only.
+    -- Infinite Yield-style Freecam: local camera movement, no character teleport.
+    -- Adapted from EdgeIY/infiniteyield (MIT), with independent HOLLOWED control
+    -- bindings, state restore, and teardown. No extra script is executed.
     do
-        local enabled=false
-        local mapGui=nil
-        local surface=nil
-        local info=nil
-        local remembered={}
-        local roomCount=0
-        local scanGeneration=0
-        local onAdded=nil
-        local elapsed=0
-        local zoom=1
-        local mapStatus=dungeonBox:AddLabel("Dungeon Reader: Off")
-        local function classify(model)
-            if not model:IsA("Model") or not model:IsDescendantOf(workspace) then return nil end
-            local name=model.Name:lower()
-            if name:match("^lootroom[_%d]*$") then return "LOOT" end
-            if name:match("^emptyrooms?[_%d]*$") then return "EMPTY" end
-            if name:match("^bridgeroom[_%d]*$") then return "BRIDGE" end
-            if name:match("^squareroom%d+[_%d]*$") then return "ROOM" end
-            if name:match("^specialroom[_%d]*$") then return "SPECIAL" end
-            if name:match("^room%d+[_%d]*$") then return "ROOM" end
-            if name=="mainroom" then return "START" end
-            return nil
+        local UIS=game:GetService("UserInputService")
+        local CAS=game:GetService("ContextActionService")
+        local camera=nil
+        local active=false
+        local speed=1
+        local pos=Vector3.zero
+        local rotation=Vector2.zero
+        local mouseDelta=Vector2.zero
+        local velocity=Vector3.zero
+        local panVelocity=Vector2.zero
+        local keys={W=0,A=0,S=0,D=0,E=0,Q=0,Up=0,Down=0}
+        local oldState=nil
+        local renderName="HOLLOWED_DungeonFreecam"
+        local keyName="HOLLOWED_FreecamKeyboard"
+        local mouseName="HOLLOWED_FreecamMouse"
+        local status=dungeonBox:AddLabel("Freecam: Off")
+        local function spring(current,velocityValue,goal,frequency,dt)
+            local f=frequency*2*math.pi
+            local decay=math.exp(-f*dt)
+            local offset=goal-current
+            local nextValue=goal+(velocityValue*dt-offset*(f*dt+1))*decay
+            local nextVelocity=(f*dt*(offset*f-velocityValue)+velocityValue)*decay
+            return nextValue,nextVelocity
         end
-        local palette={
-            LOOT=Color3.fromRGB(193,114,244),
-            EMPTY=Color3.fromRGB(96,123,150),
-            BRIDGE=Color3.fromRGB(230,173,81),
-            SPECIAL=Color3.fromRGB(235,105,109),
-            START=Color3.fromRGB(93,220,147),
-            ROOM=Color3.fromRGB(113,169,235),
-        }
-        local function makeText(parent,text,size,position,background)
-            local label=Instance.new("TextLabel")
-            label.BackgroundColor3=background or Color3.fromRGB(21,27,42)
-            label.BackgroundTransparency=background and 0 or 1
-            label.BorderSizePixel=0
-            label.Text=text
-            label.TextColor3=Color3.fromRGB(232,237,248)
-            label.TextSize=size
-            label.Font=Enum.Font.Gotham
-            label.Position=position or UDim2.new()
-            label.Size=UDim2.fromScale(1,1)
-            label.Parent=parent
-            return label
-        end
-        local function createMap()
-            if mapGui then return end
-            local player=Players.LocalPlayer
-            local gui=Instance.new("ScreenGui")
-            gui.Name="HOLLOWED_DungeonReader"
-            gui.ResetOnSpawn=false
-            gui.IgnoreGuiInset=true
-            gui.DisplayOrder=110
-            local window=Instance.new("Frame")
-            window.Name="DungeonReaderWindow"
-            window.Size=UDim2.fromOffset(590,490)
-            window.Position=UDim2.new(0.5,-295,0.5,-245)
-            window.BackgroundColor3=Color3.fromRGB(19,24,37)
-            window.BorderSizePixel=0
-            window.Active=true
-            window.Parent=gui
-            local corner=Instance.new("UICorner")
-            corner.CornerRadius=UDim.new(0,10)
-            corner.Parent=window
-            local title=makeText(window,"DUNGEON READER  |  loaded weekly layout",17,UDim2.fromOffset(16,6))
-            title.Size=UDim2.new(1,-80,0,35)
-            title.TextXAlignment=Enum.TextXAlignment.Left
-            title.Font=Enum.Font.GothamBold
-            local close=Instance.new("TextButton")
-            close.Name="Close"
-            close.Text="X"
-            close.Font=Enum.Font.GothamBold
-            close.TextSize=17
-            close.TextColor3=Color3.new(1,1,1)
-            close.BackgroundColor3=Color3.fromRGB(79,44,61)
-            close.Size=UDim2.fromOffset(34,30)
-            close.Position=UDim2.new(1,-43,0,8)
-            close.Parent=window
-            close.MouseButton1Click:Connect(function()
-                if library.Toggles and library.Toggles.HOLLOWED_DungeonReader then
-                    library.Toggles.HOLLOWED_DungeonReader:SetValue(false)
-                end
-            end)
-            local panel=Instance.new("Frame")
-            panel.Name="Map"
-            panel.BackgroundColor3=Color3.fromRGB(10,15,27)
-            panel.BorderSizePixel=0
-            panel.Position=UDim2.fromOffset(16,53)
-            panel.Size=UDim2.new(1,-32,1,-101)
-            panel.ClipsDescendants=true
-            panel.Parent=window
-            surface=panel
-            info=makeText(window,"Scanning replicated room models...",13,UDim2.new(0,16,1,-40))
-            info.TextXAlignment=Enum.TextXAlignment.Left
-            info.Size=UDim2.new(1,-28,0,32)
-            local drag=false
-            local dragOrigin,windowOrigin
-            title.Active=true
-            title.InputBegan:Connect(function(input)
-                if input.UserInputType==Enum.UserInputType.MouseButton1 then
-                    drag=true
-                    dragOrigin=input.Position
-                    windowOrigin=window.Position
-                end
-            end)
-            title.InputEnded:Connect(function(input)
-                if input.UserInputType==Enum.UserInputType.MouseButton1 then drag=false end
-            end)
-            self._maid:Give(game:GetService("UserInputService").InputChanged:Connect(function(input)
-                if drag and input.UserInputType==Enum.UserInputType.MouseMovement then
-                    local delta=input.Position-dragOrigin
-                    window.Position=windowOrigin+UDim2.fromOffset(delta.X,delta.Y)
-                end
-            end))
-            gui.Parent=player:WaitForChild("PlayerGui")
-            mapGui=gui
-        end
-        local function remember(obj)
-            if not enabled then return end
-            local kind=classify(obj)
-            if not kind or remembered[obj] then return end
-            local ok,pivot=pcall(function() return obj:GetPivot() end)
-            if not ok then return end
-            remembered[obj]={kind=kind,pos=pivot.Position,name=obj.Name}
-            roomCount+=1
-        end
-        local function draw()
-            if not enabled or not surface or not surface.Parent then return end
-            for _,child in ipairs(surface:GetChildren()) do child:Destroy() end
-            local player=Players.LocalPlayer
-            local char=player and player.Character
-            local root=char and char:FindFirstChild("HumanoidRootPart")
-            local x0,x1,z0,z1=math.huge,-math.huge,math.huge,-math.huge
-            local count=0
-            local loot=0
-            for _,data in pairs(remembered) do
-                local p=data.pos
-                x0=math.min(x0,p.X);x1=math.max(x1,p.X)
-                z0=math.min(z0,p.Z);z1=math.max(z1,p.Z)
-                count+=1
-                if data.kind=="LOOT" then loot+=1 end
+        local function keyHandler(_,state,input)
+            if keys[input.KeyCode.Name]~=nil then
+                keys[input.KeyCode.Name]=state==Enum.UserInputState.Begin and 1 or 0
             end
-            if count==0 then
-                local msg=makeText(surface,"No dungeon rooms replicated yet",17)
-                msg.TextColor3=Color3.fromRGB(191,205,224)
-                mapStatus:SetText("Dungeon Reader: no loaded rooms")
-                if info then info.Text="No matching room models in Workspace; undisclosed rooms cannot be mapped" end
+            return Enum.ContextActionResult.Sink
+        end
+        local function mouseHandler(_,state,input)
+            if state==Enum.UserInputState.Change then
+                mouseDelta+=Vector2.new(-input.Delta.Y,-input.Delta.X)
+            end
+            return Enum.ContextActionResult.Sink
+        end
+        local function stop()
+            if not active then return end
+            active=false
+            CAS:UnbindAction(keyName)
+            CAS:UnbindAction(mouseName)
+            RunService:UnbindFromRenderStep(renderName)
+            if camera and oldState then
+                pcall(function()
+                    camera.CameraType=oldState.type
+                    camera.CameraSubject=oldState.subject
+                    camera.CFrame=oldState.cframe
+                    camera.Focus=oldState.focus
+                    camera.FieldOfView=oldState.fov
+                end)
+            end
+            if oldState then
+                UIS.MouseBehavior=oldState.mouseBehavior
+                UIS.MouseIconEnabled=oldState.mouseIcon
+            end
+            oldState=nil
+            table.clear(keys)
+            for _,name in ipairs({"W","A","S","D","E","Q","Up","Down"}) do keys[name]=0 end
+            velocity=Vector3.zero
+            panVelocity=Vector2.zero
+            mouseDelta=Vector2.zero
+            status:SetText("Freecam: Off")
+        end
+        local function start()
+            if active then return end
+            camera=workspace.CurrentCamera
+            if not camera then self:Notify("No active camera");return end
+            oldState={
+                type=camera.CameraType,subject=camera.CameraSubject,
+                cframe=camera.CFrame,focus=camera.Focus,fov=camera.FieldOfView,
+                mouseBehavior=UIS.MouseBehavior,mouseIcon=UIS.MouseIconEnabled,
+            }
+            pos=camera.CFrame.Position
+            local pitch,yaw=camera.CFrame:ToOrientation()
+            rotation=Vector2.new(pitch,yaw)
+            velocity=Vector3.zero
+            panVelocity=Vector2.zero
+            mouseDelta=Vector2.zero
+            camera.CameraType=Enum.CameraType.Scriptable
+            UIS.MouseIconEnabled=true
+            UIS.MouseBehavior=Enum.MouseBehavior.Default
+            active=true
+            CAS:BindActionAtPriority(keyName,keyHandler,false,
+                Enum.ContextActionPriority.High.Value,
+                Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,
+                Enum.KeyCode.Q,Enum.KeyCode.E,Enum.KeyCode.Up,Enum.KeyCode.Down)
+            CAS:BindActionAtPriority(mouseName,mouseHandler,false,
+                Enum.ContextActionPriority.High.Value,Enum.UserInputType.MouseMovement)
+            local ok,err=pcall(function()
+                RunService:BindToRenderStep(renderName,Enum.RenderPriority.Camera.Value+1,function(dt)
+                    if not active then return end
+                    local cameraNow=workspace.CurrentCamera
+                    if not cameraNow then return end
+                    dt=math.min(dt,0.12)
+                    local wheelSpeed=(keys.Up-keys.Down)*dt*0.75
+                    if wheelSpeed~=0 then speed=math.clamp(speed+wheelSpeed,0.05,4) end
+                    local target=Vector3.new(keys.D-keys.A,keys.E-keys.Q,keys.S-keys.W)
+                    local shift=UIS:IsKeyDown(Enum.KeyCode.LeftShift)
+                    target*=speed*(shift and 0.25 or 1)
+                    velocity=select(1,spring(velocity,Vector3.zero,target,5,dt))
+                    local nextPan
+                    nextPan,panVelocity=spring(mouseDelta*(math.pi/64),panVelocity,Vector2.zero,5,dt)
+                    mouseDelta=Vector2.zero
+                    rotation+=nextPan*Vector2.new(0.75,1)*8*dt
+                    rotation=Vector2.new(math.clamp(rotation.X,-math.rad(89),math.rad(89)),rotation.Y%(2*math.pi))
+                    local cf=CFrame.new(pos)*CFrame.fromOrientation(rotation.X,rotation.Y,0)
+                        *CFrame.new(velocity*64*dt)
+                    pos=cf.Position
+                    cameraNow.CameraType=Enum.CameraType.Scriptable
+                    cameraNow.CFrame=cf
+                    cameraNow.Focus=cf*CFrame.new(0,0,-16)
+                end)
+            end)
+            if not ok then
+                stop()
+                self:Notify("Freecam failed: "..tostring(err))
                 return
             end
-            local w=surface.AbsoluteSize.X
-            local h=surface.AbsoluteSize.Y
-            if w<=0 or h<=0 then return end
-            local sx=(w-76)/math.max(100,x1-x0)
-            local sz=(h-76)/math.max(100,z1-z0)
-            local scale=math.min(sx,sz)*zoom
-            local midX=(x0+x1)/2
-            local midZ=(z0+z1)/2
-            local function project(pos)
-                return w/2+(pos.X-midX)*scale,h/2+(pos.Z-midZ)*scale
-            end
-            for _,data in pairs(remembered) do
-                local x,y=project(data.pos)
-                if x>=-25 and x<=w+25 and y>=-25 and y<=h+25 then
-                    local marker=Instance.new("Frame")
-                    marker.Name="Room_"..data.kind
-                    marker.Size=UDim2.fromOffset(22,22)
-                    marker.Position=UDim2.fromOffset(x-11,y-11)
-                    marker.BackgroundColor3=palette[data.kind] or palette.ROOM
-                    marker.BorderSizePixel=0
-                    marker.Parent=surface
-                    local round=Instance.new("UICorner")
-                    round.CornerRadius=UDim.new(0,4)
-                    round.Parent=marker
-                    local txt=makeText(marker,data.kind=="LOOT" and "$" or
-                        (data.kind=="EMPTY" and "-" or (data.kind=="START" and "S" or "")),11)
-                    txt.Font=Enum.Font.GothamBold
-                end
-            end
-            if root then
-                local px,py=project(root.Position)
-                if px>=0 and px<=w and py>=0 and py<=h then
-                    local dot=Instance.new("Frame")
-                    dot.Name="You"
-                    dot.Size=UDim2.fromOffset(13,13)
-                    dot.Position=UDim2.fromOffset(px-6.5,py-6.5)
-                    dot.BackgroundColor3=Color3.fromRGB(255,255,255)
-                    dot.BorderSizePixel=0
-                    dot.ZIndex=10
-                    dot.Parent=surface
-                    local corner2=Instance.new("UICorner")
-                    corner2.CornerRadius=UDim.new(1,0)
-                    corner2.Parent=dot
-                end
-            end
-            mapStatus:SetText("Dungeon Reader: "..count.." rooms ("..loot.." loot)")
-            if info then
-                info.Text=count.." mapped  |  "..loot.." loot  |  Blue=room  Purple=loot  Gray=empty  White=you"
-            end
+            status:SetText("Freecam: ON | WASD move, E/Q up/down")
+            self:Notify("Freecam ON: WASD, E/Q, mouse look; Shift slow, Up/Down speed")
         end
-        local function turnOff()
-            enabled=false
-            scanGeneration+=1
-            if onAdded then onAdded:Disconnect();onAdded=nil end
-            if mapGui then mapGui:Destroy();mapGui=nil end
-            surface=nil
-            info=nil
-            table.clear(remembered)
-            roomCount=0
-            mapStatus:SetText("Dungeon Reader: Off")
-        end
-        dungeonBox:AddToggle("HOLLOWED_DungeonReader",{
-            Text="Dungeon Reader Map",Default=false,
-            Tooltip="2D overview of replicated dungeon room templates, including loot and empty rooms",
+        dungeonBox:AddToggle("HOLLOWED_DungeonFreecam",{
+            Text="Freecam (Infinite Yield style)",Default=false,
+            Tooltip="Client camera only: WASD move, E/Q vertical, mouse look, Shift slow, arrows adjust speed",
             Callback=function(value)
-                turnOff()
-                if not value or self._closed then return end
-                enabled=true
-                createMap()
-                local generation=scanGeneration
-                onAdded=workspace.DescendantAdded:Connect(function(obj)
-                    if enabled and obj:IsA("Model") then
-                        task.defer(function()
-                            if enabled then remember(obj) end
-                        end)
-                    end
-                end)
-                task.spawn(function()
-                    for i,obj in ipairs(workspace:GetDescendants()) do
-                        if not enabled or generation~=scanGeneration or self._closed then return end
-                        if obj:IsA("Model") then remember(obj) end
-                        if i%1500==0 then task.wait() end
-                    end
-                    draw()
-                end)
+                if self._closed then return end
+                if value then start() else stop() end
             end,
         })
-        dungeonBox:AddSlider("HOLLOWED_DungeonReaderZoom",{
-            Text="Reader Zoom",Default=100,Min=50,Max=300,Rounding=0,
+        dungeonBox:AddSlider("HOLLOWED_DungeonFreecamSpeed",{
+            Text="Freecam Speed",Default=100,Min=5,Max=400,Rounding=0,
             Suffix="%",
-            Callback=function(value) zoom=(tonumber(value) or 100)/100;draw() end,
+            Callback=function(value) speed=(tonumber(value) or 100)/100 end,
         })
-        dungeonBox:AddButton("Refresh Dungeon Reader",function()
-            if not enabled then self:Notify("Enable Dungeon Reader Map first");return end
-            task.spawn(function()
-                for i,obj in ipairs(workspace:GetDescendants()) do
-                    if not enabled then return end
-                    if obj:IsA("Model") then remember(obj) end
-                    if i%1500==0 then task.wait() end
-                end
-                draw()
-            end)
-        end)
-        dungeonBox:AddLabel("Shows replicated rooms; cannot reveal server-hidden layout.")
-        self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-            if not enabled or self._closed then return end
-            elapsed+=dt
-            if elapsed>=2 then elapsed=0;draw() end
-        end))
-        self._dungeonReaderCleanup=turnOff
+        dungeonBox:AddLabel("WASD: move | E/Q: up/down | Mouse: look")
+        dungeonBox:AddLabel("Shift: slow | Up/Down: adjust movement speed")
+        self._dungeonFreecamCleanup=stop
     end
 
     -- Dungeon loot-room ESP for place 115800450420681.
@@ -15713,8 +15592,8 @@ function Window.new(manager, placeId)
         if library.Toggles and library.Toggles.HOLLOWED_DungeonNoKillBricks then
             library.Toggles.HOLLOWED_DungeonNoKillBricks:SetValue(false)
         end
-        if library.Toggles and library.Toggles.HOLLOWED_DungeonReader then
-            library.Toggles.HOLLOWED_DungeonReader:SetValue(false)
+        if library.Toggles and library.Toggles.HOLLOWED_DungeonFreecam then
+            library.Toggles.HOLLOWED_DungeonFreecam:SetValue(false)
         end
         self:Notify("All features disabled")
     end)
@@ -15976,7 +15855,7 @@ function Window:Destroy()
     if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
     if self._dungeonLootCleanup then self._dungeonLootCleanup() end
     if self._dungeonHazardCleanup then self._dungeonHazardCleanup() end
-    if self._dungeonReaderCleanup then self._dungeonReaderCleanup() end
+    if self._dungeonFreecamCleanup then self._dungeonFreecamCleanup() end
     if self._flyCleanup then self._flyCleanup() end
     if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
