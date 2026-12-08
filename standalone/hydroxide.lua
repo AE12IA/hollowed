@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-dungeon-loot-room-esp-184
--- ReleaseNumber: 184
+-- Revision: hollowed-dungeon-local-hazard-touch-185
+-- ReleaseNumber: 185
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 184)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-184")
+    self._gui:SetAttribute("HOLLOWED_Release", 185)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-185")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10997,7 +10997,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-184")
+    configurationBox:AddLabel("color-v1 / JOIN-185")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12951,6 +12951,83 @@ function Window.new(manager, placeId)
             if tickElapsed>=1 then tickElapsed=0;update() end
         end))
         self._dungeonLootCleanup=function() enabled=false;clear() end
+    end
+
+    -- Experimental dungeon hazard contact suppression.
+    -- The exported dungeon place does not include authoritative server damage
+    -- handlers. CanTouch is local only; it is NOT server-side invulnerability.
+    do
+        local enabled=false
+        local originals=setmetatable({},{__mode="k"})
+        local onAdded=nil
+        local onCharacter=nil
+        local status=dungeonBox:AddLabel("No Kill Bricks: Off")
+        local active=0
+        local function qualifies(part)
+            if not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then return false end
+            local player=Players.LocalPlayer
+            if player and player.Character and part:IsDescendantOf(player.Character) then return false end
+            local n=part.Name:lower():gsub("[^%a]","")
+            -- Only explicit hazard names; don't accidentally disable all
+            -- dungeon geometry or combat-created decorative spike effects.
+            return n=="killbrick" or n=="killpart" or n=="deathbrick"
+                or n=="deathpart" or n=="instantkill" or n=="killzone"
+                or n=="lava" or n=="lavapart" or n=="acid"
+                or n=="acidpool" or n=="hazard" or n=="damagepart"
+        end
+        local function updateStatus()
+            status:SetText(enabled and ("No Kill Bricks: "..active.." local touch targets (experimental)")
+                or "No Kill Bricks: Off")
+        end
+        local function suppress(part)
+            if not enabled or not qualifies(part) or originals[part]~=nil then return end
+            originals[part]=part.CanTouch and "touch" or "untouch"
+            local ok=pcall(function() part.CanTouch=false end)
+            if ok then active+=1 else originals[part]=nil end
+            updateStatus()
+        end
+        local function reset()
+            enabled=false
+            if onAdded then onAdded:Disconnect();onAdded=nil end
+            if onCharacter then onCharacter:Disconnect();onCharacter=nil end
+            for part,original in pairs(originals) do
+                if part.Parent then
+                    pcall(function() part.CanTouch=original=="touch" end)
+                end
+                originals[part]=nil
+            end
+            active=0
+            updateStatus()
+        end
+        dungeonBox:AddToggle("HOLLOWED_DungeonNoKillBricks",{
+            Text="No Kill Bricks (Experimental)",
+            Default=false,
+            Tooltip="Client-side CanTouch suppression for explicitly named hazards; server damage can still occur",
+            Callback=function(value)
+                reset()
+                if not value or self._closed then return end
+                enabled=true
+                onAdded=workspace.DescendantAdded:Connect(function(obj)
+                    if obj:IsA("BasePart") then task.defer(function() suppress(obj) end) end
+                end)
+                onCharacter=Players.LocalPlayer.CharacterAdded:Connect(function()
+                    -- Newly loaded hazard parts are tracked by DescendantAdded.
+                    updateStatus()
+                end)
+                task.spawn(function()
+                    for i,obj in ipairs(workspace:GetDescendants()) do
+                        if not enabled or self._closed then return end
+                        if obj:IsA("BasePart") then suppress(obj) end
+                        if i%1500==0 then task.wait() end
+                    end
+                    updateStatus()
+                    self:Notify("No Kill Bricks: client-only experiment; server hazards can still damage you")
+                end)
+            end,
+        })
+        dungeonBox:AddLabel("Disables local touch on named hazards only.")
+        dungeonBox:AddLabel("Server-side damage is NOT prevented.")
+        self._dungeonHazardCleanup=reset
     end
 
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
@@ -15369,6 +15446,9 @@ function Window.new(manager, placeId)
         if library.Toggles and library.Toggles.HOLLOWED_DungeonLootRoomESP then
             library.Toggles.HOLLOWED_DungeonLootRoomESP:SetValue(false)
         end
+        if library.Toggles and library.Toggles.HOLLOWED_DungeonNoKillBricks then
+            library.Toggles.HOLLOWED_DungeonNoKillBricks:SetValue(false)
+        end
         self:Notify("All features disabled")
     end)
     configurationBox:AddButton("Unload HOLLOWED", function()
@@ -15628,6 +15708,7 @@ function Window:Destroy()
     if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
     if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
     if self._dungeonLootCleanup then self._dungeonLootCleanup() end
+    if self._dungeonHazardCleanup then self._dungeonHazardCleanup() end
     if self._flyCleanup then self._flyCleanup() end
     if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
