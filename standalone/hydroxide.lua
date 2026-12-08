@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-relative-wall-arrows-180
--- ReleaseNumber: 180
+-- Revision: hollowed-vertical-climb-input-181
+-- ReleaseNumber: 181
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 180)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-180")
+    self._gui:SetAttribute("HOLLOWED_Release", 181)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-181")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-180")
+    configurationBox:AddLabel("color-v1 / JOIN-181")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12097,15 +12097,14 @@ function Window.new(manager, placeId)
                         else
                             desired[Enum.KeyCode.W]=true
                         end
-                        if climbingDown and climbActive then
-                            local swapped={}
-                            for key in pairs(desired) do
-                                swapped[key==Enum.KeyCode.W and Enum.KeyCode.S
-                                    or (key==Enum.KeyCode.S and Enum.KeyCode.W
-                                    or (key==Enum.KeyCode.A and Enum.KeyCode.D
-                                    or Enum.KeyCode.A))]=true
-                            end
-                            desired=swapped
+                        -- Once climbing is active, movement is relative to the
+                        -- wall, not camera/world X/Z. Holding A or D makes the
+                        -- avatar traverse sideways rather than ascend.
+                        -- Keep the camera-relative wall approach only BEFORE
+                        -- the custom climbing state activates.
+                        if climbActive then
+                            desired={[climbingDown and Enum.KeyCode.S
+                                or Enum.KeyCode.W]=true}
                         end
                         for _,key in ipairs(directionKeys) do
                             if heldDirections[key] and not desired[key] then
@@ -12118,9 +12117,15 @@ function Window.new(manager, placeId)
                                 heldDirections[key]=sendKey(key,true)
                             end
                         end
-                        -- A world-space movement fallback helps when simulated
-                        -- input is filtered by the game's input handler.
-                        human:Move(forward,false)
+                        -- Approach the wall before activation only. During
+                        -- Climbing the game's own W/S controller handles
+                        -- vertical movement. World-space forward Move() on
+                        -- every tick causes sideways drift on the wall.
+                        if not climbActive then
+                            human:Move(forward,false)
+                        else
+                            human:Move(Vector3.zero,false)
+                        end
                         -- Custom climbing needs an initial jump followed by
                         -- a second Space press while airborne and facing wall.
                         -- Only retry after giving the climb state time to update.
@@ -12150,6 +12155,7 @@ function Window.new(manager, placeId)
                             .." | ClimbSpeed="..tostring(bot.bot_climb_speed)
                             .." | Axis="..(startPoint and tostring(startPoint.wall_axis or "Auto") or "Auto")
                             .."/"..(climbingDown and "-Y" or "+Y")
+                            .." | Key="..(climbActive and (climbingDown and "S (down)" or "W (up)") or "approach")
                             .." | Y remaining="..tostring(math.floor(math.abs(toEnd.Y))))
                         if not initiated and now-started>8 then
                             return false,"Climb never activated (Space/wall not recognized)"
