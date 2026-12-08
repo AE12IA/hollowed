@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-dungeon-freecam-188
--- ReleaseNumber: 188
+-- Revision: hollowed-esp-dungeon-performance-189
+-- ReleaseNumber: 189
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1314,7 +1314,13 @@ function InterestPointESP:_refresh()
         if not item:IsDescendantOf(workspace) or not self:_matches(item) then
             self:_remove(item)
         else
-            local part=self:_part(item)
+            -- Cache the resolved part across refreshes; resolve again only
+            -- when streaming removes or replaces the old BasePart.
+            local part=data.resolvedPart
+            if not (part and part:IsDescendantOf(workspace)) then
+                part=self:_part(item)
+                data.resolvedPart=part
+            end
             if part and part:IsDescendantOf(workspace) then
                 local distance=(part.Position-cameraPos).Magnitude
                 if distance<=2000 and ((self._kind=="Snake" or self._kind=="Hippo" or self._kind=="Crocodile") or not WorldProgress:IsCollected(self._kind,item,part)) then
@@ -10975,8 +10981,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 188)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-188")
+    self._gui:SetAttribute("HOLLOWED_Release", 189)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-189")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10997,7 +11003,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-188")
+    configurationBox:AddLabel("color-v1 / JOIN-189")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -13069,7 +13075,10 @@ function Window.new(manager, placeId)
                 enabled=value==true
                 if not enabled then status:SetText("Loot rooms: Off");return end
                 subscriptions[#subscriptions+1]=workspace.DescendantAdded:Connect(function(obj)
-                    -- Defer so newly streamed room children are parented first.
+                    -- Most dungeon descendants are unrelated geometry.
+                    -- Only queue new models and known door-marker names.
+                    if not (obj:IsA("Model")
+                        or obj.Name=="EnterDoor" or obj.Name=="EndDoor") then return end
                     task.defer(function() if enabled then inspect(obj) end end)
                 end)
                 task.spawn(function()
@@ -13127,7 +13136,7 @@ function Window.new(manager, placeId)
             originals[part]=part.CanTouch and "touch" or "untouch"
             local ok=pcall(function() part.CanTouch=false end)
             if ok then active+=1 else originals[part]=nil end
-            updateStatus()
+            -- Do not redraw a UI label for every part in the initial scan.
         end
         local function reset()
             enabled=false
@@ -13151,7 +13160,13 @@ function Window.new(manager, placeId)
                 if not value or self._closed then return end
                 enabled=true
                 onAdded=workspace.DescendantAdded:Connect(function(obj)
-                    if obj:IsA("BasePart") then task.defer(function() suppress(obj) end) end
+                    if obj:IsA("BasePart") then
+                        task.defer(function()
+                            suppress(obj)
+                            if enabled then updateStatus() end
+                        end)
+                    end
+                end
                 end)
                 onCharacter=Players.LocalPlayer.CharacterAdded:Connect(function()
                     -- Newly loaded hazard parts are tracked by DescendantAdded.
