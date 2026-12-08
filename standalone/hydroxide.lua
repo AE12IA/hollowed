@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-climb-flight-fallback-182
--- ReleaseNumber: 182
+-- Revision: hollowed-vanta-proximity-notifier-183
+-- ReleaseNumber: 183
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 182)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-182")
+    self._gui:SetAttribute("HOLLOWED_Release", 183)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-183")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-182")
+    configurationBox:AddLabel("color-v1 / JOIN-183")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12808,6 +12808,133 @@ function Window.new(manager, placeId)
     addToggle(ingredientBox, "HealPlantESP", "Heal Plant ESP", "Only currently replicated Heal Plants")
     addToggle(ingredientBox, "ReizokoESP", "Reizoko ESP", "Only currently replicated Reizoko")
     addToggle(ingredientBox, "VantaBlackESP", "Vanta Black ESP", "Only currently replicated Vanta Black")
+    -- Independent Vanta Black proximity notifications, even with bot and ESP off.
+    -- Uses only replicated instances; never claims unstreamed plants are known.
+    do
+        local enabled=false
+        local radius=300
+        local elapsed=0
+        local tracked=setmetatable({},{__mode="k"})
+        local announced=setmetatable({},{__mode="k"})
+        local watchedConnection=nil
+        local function canonicalVanta(obj)
+            if not (obj and (obj:IsA("Model") or obj:IsA("BasePart"))
+                and obj:IsDescendantOf(workspace)) then return nil end
+            if normalizedIngredientName(obj.Name):sub(1,10)~="vantablack" then return nil end
+            local parent=obj.Parent
+            while parent and parent~=workspace do
+                if (parent:IsA("Model") or parent:IsA("BasePart"))
+                    and normalizedIngredientName(parent.Name):sub(1,10)=="vantablack" then
+                    return nil
+                end
+                parent=parent.Parent
+            end
+            return obj
+        end
+        local function addCandidate(obj)
+            local target=canonicalVanta(obj)
+            if target then tracked[target]=true end
+        end
+        local function rescan()
+            local esp=manager._features and manager._features.VantaBlackESP
+            if esp and esp._known then
+                for obj in pairs(esp._known) do addCandidate(obj) end
+            end
+            local interactions=workspace:FindFirstChild("Interactions")
+            if interactions then
+                for _,groupName in ipairs({"Mouse","Button"}) do
+                    local group=interactions:FindFirstChild(groupName)
+                    if group then
+                        for _,spot in ipairs(group:GetChildren()) do
+                            if spot.Name=="TrinketSpot" then
+                                local value=spot:FindFirstChild("MainObj")
+                                if value and value:IsA("ObjectValue") then
+                                    addCandidate(value.Value)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        local function scanNearby()
+            if not enabled or self._closed then return end
+            rescan()
+            local char=Players.LocalPlayer.Character
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            for obj in pairs(tracked) do
+                if not obj:IsDescendantOf(workspace) then
+                    tracked[obj]=nil
+                    announced[obj]=nil
+                else
+                    local part=obj:IsA("BasePart") and obj
+                        or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart",true)))
+                    if part then
+                        local distance=(part.Position-root.Position).Magnitude
+                        if distance<=radius then
+                            if not announced[obj] then
+                                announced[obj]=true
+                                self:Notify("Vanta Black nearby! ("..math.floor(distance).." studs)")
+                                local sound=Instance.new("Sound")
+                                sound.Name="HOLLOWED_VantaBlackProximity"
+                                sound.SoundId="rbxassetid://6432593850"
+                                sound.Volume=1.5
+                                sound.Parent=game:GetService("SoundService")
+                                pcall(function() sound:Play() end)
+                                game:GetService("Debris"):AddItem(sound,5)
+                            end
+                        else
+                            announced[obj]=nil
+                        end
+                    end
+                end
+            end
+        end
+        local function disable()
+            enabled=false
+            elapsed=0
+            if watchedConnection then watchedConnection:Disconnect();watchedConnection=nil end
+            table.clear(tracked)
+            table.clear(announced)
+        end
+        ingredientBox:AddToggle("HOLLOWED_VantaBlackNotifier",{
+            Text="Vanta Black Nearby Notification",
+            Default=false,
+            Tooltip="Notify once when a replicated Vanta Black enters your selected range, with sound",
+            Callback=function(value)
+                if self._closed then return end
+                disable()
+                enabled=value==true
+                if enabled then
+                    watchedConnection=workspace.DescendantAdded:Connect(addCandidate)
+                    -- Initial discovery also works when Vanta Black ESP is disabled.
+                    task.spawn(function()
+                        for i,obj in ipairs(workspace:GetDescendants()) do
+                            if not enabled or self._closed then return end
+                            if (obj:IsA("Model") or obj:IsA("BasePart"))
+                                and normalizedIngredientName(obj.Name):sub(1,10)=="vantablack" then
+                                addCandidate(obj)
+                            end
+                            if i%1500==0 then task.wait() end
+                        end
+                        scanNearby()
+                    end)
+                end
+            end,
+        })
+        ingredientBox:AddSlider("HOLLOWED_VantaBlackNotifyRange",{
+            Text="Vanta Black Notify Range",Default=300,Min=25,Max=2000,
+            Rounding=0,Suffix=" studs",
+            Callback=function(value) radius=tonumber(value) or 300 end,
+        })
+        self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+            if not enabled or self._closed then return end
+            elapsed+=dt
+            if elapsed>=1.5 then elapsed=0;scanNearby() end
+        end))
+        self._vantaNotifyCleanup=disable
+    end
     addToggle(ingredientBox, "FireRootESP", "Fire Root ESP", "Only currently replicated Fire Root")
     addToggle(ingredientBox, "BirdPlantESP", "Bird Plant ESP", "Only currently replicated Bird Plants")
 
@@ -15087,6 +15214,9 @@ function Window.new(manager, placeId)
         if library.Toggles and library.Toggles.HOLLOWED_NoFog then
             library.Toggles.HOLLOWED_NoFog:SetValue(false)
         end
+        if library.Toggles and library.Toggles.HOLLOWED_VantaBlackNotifier then
+            library.Toggles.HOLLOWED_VantaBlackNotifier:SetValue(false)
+        end
         self:Notify("All features disabled")
     end)
     configurationBox:AddButton("Unload HOLLOWED", function()
@@ -15344,6 +15474,7 @@ function Window:Destroy()
     if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
     if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
+    if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
     if self._flyCleanup then self._flyCleanup() end
     if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
