@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-climb-startpoint-169
--- ReleaseNumber: 169
+-- Revision: hollowed-bot-auto-mana-170
+-- ReleaseNumber: 170
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 169)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-169")
+    self._gui:SetAttribute("HOLLOWED_Release", 170)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-170")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-169")
+    configurationBox:AddLabel("color-v1 / JOIN-170")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11092,6 +11092,7 @@ function Window.new(manager, placeId)
             }
             local fileFolder="HOLLOWED/trinket_paths"
             local uiStatus=botBox:AddLabel("Path bot: Off")
+            local botManaStatus=botBox:AddLabel("Bot Mana: Off")
             local uiCount=botBox:AddLabel("Points: 0 | Current: -")
             local uiName=routeBox:AddLabel("Currently Editing: None")
             local uiFileStatus=routeBox:AddLabel("Saved paths: file API availability pending")
@@ -11626,8 +11627,79 @@ function Window.new(manager, placeId)
                 return false,string.format(
                     "HOLLOWED tween could not reach point %d; server may have corrected movement",index)
             end
+            -- Bot-owned mana charging is independent of Better Mana Charge.
+            -- It only sends ManaLoad while the route is active and the player
+            -- is not physically holding G, and releases on stop/error.
+            local botManaToken=0
+            local botManaOwned=false
+            local function botManaRemote()
+                local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
+                local remote=folder and folder:FindFirstChild("Ask")
+                return remote and remote:IsA("RemoteFunction") and remote or nil
+            end
+            local function botManaRelease()
+                botManaToken+=1
+                local owned=botManaOwned
+                botManaOwned=false
+                botManaStatus:SetText("Bot Mana: Off")
+                if owned and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                    task.spawn(function()
+                        local remote=botManaRemote()
+                        if remote then
+                            pcall(function() remote:InvokeServer("ManaLoad",false) end)
+                        end
+                    end)
+                end
+            end
+            local function botManaRun(token)
+                botManaToken+=1
+                local manaToken=botManaToken
+                local lastRequest=-math.huge
+                local requestInFlight=false
+                while bot.path_running and bot.token==token
+                    and manaToken==botManaToken and not self._closed do
+                    local char=Players.LocalPlayer.Character
+                    local human=char and char:FindFirstChildOfClass("Humanoid")
+                    if char and human and human.Health>0 then
+                        local state=char:FindFirstChild("ChargingMana")
+                        local recognized=char:FindFirstChild("Charge")~=nil
+                            or (state and state:IsA("BoolValue") and state.Value==true)
+                        local manual=UserInputService:IsKeyDown(Enum.KeyCode.G)
+                        if manual then
+                            botManaStatus:SetText("Bot Mana: manual G held")
+                        elseif recognized then
+                            botManaStatus:SetText("Bot Mana: charging")
+                        elseif not requestInFlight and os.clock()-lastRequest>=0.7 then
+                            lastRequest=os.clock()
+                            requestInFlight=true
+                            local remote=botManaRemote()
+                            if remote then
+                                botManaStatus:SetText("Bot Mana: requesting charge")
+                                local ok=pcall(function()
+                                    remote:InvokeServer("ManaLoad",true)
+                                end)
+                                if ok then
+                                    botManaOwned=true
+                                end
+                                if manaToken~=botManaToken or not bot.path_running
+                                    or bot.token~=token or self._closed then
+                                    if ok and not UserInputService:IsKeyDown(Enum.KeyCode.G) then
+                                        pcall(function() remote:InvokeServer("ManaLoad",false) end)
+                                    end
+                                    break
+                                end
+                            else
+                                botManaStatus:SetText("Bot Mana: ManaLoad unavailable")
+                            end
+                            requestInFlight=false
+                        end
+                    end
+                    task.wait(0.20)
+                end
+            end
             local botNoFallPrevious=nil
             local function stop()
+                botManaRelease()
                 bot.path_running=false
                 bot.token+=1
                 -- Restore the user's No Fall preference when the bot ends.
@@ -12339,6 +12411,7 @@ function Window.new(manager, placeId)
                 bot.token+=1
                 bot.current_index=0
                 local token=bot.token
+                task.spawn(function() botManaRun(token) end)
                 task.spawn(function()
                     local ok,err=pcall(runPath,testMode,token)
                     if not ok and bot.token==token then
