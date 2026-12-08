@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-vanta-proximity-notifier-183
--- ReleaseNumber: 183
+-- Revision: hollowed-dungeon-loot-room-esp-184
+-- ReleaseNumber: 184
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,14 +10975,16 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 183)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-183")
+    self._gui:SetAttribute("HOLLOWED_Release", 184)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-184")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
     local automationTab = main:AddTab("Automation", "bot")
+    local dungeonTab = main:AddTab("Dungeon", "map")
     local configTab = main:AddTab("Config", "save")
 
+    local dungeonBox = dungeonTab:AddLeftGroupbox("Loot Room ESP")
     local espBox = visualTab:AddLeftGroupbox("World ESP")
     local enemyBox = visualTab:AddLeftGroupbox("Enemy ESP")
     local playerBox = visualTab:AddRightGroupbox("Player ESP")
@@ -10995,7 +10997,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-183")
+    configurationBox:AddLabel("color-v1 / JOIN-184")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -12802,6 +12804,153 @@ function Window.new(manager, placeId)
                 destroyVisuals()
             end
         end)()
+    end
+
+    -- Dungeon loot-room ESP for place 115800450420681.
+    -- The export shows CustomRoom modules expecting EnterDoor and EndDoor;
+    -- a room matching both door markers is considerably more reliable than
+    -- generic name-only "room" detection. No unreplicated room can be shown.
+    do
+        local enabled=false
+        local distanceLimit=4000
+        local records={}
+        local subscriptions={}
+        local tickElapsed=0
+        local status=dungeonBox:AddLabel("Loot rooms: Off")
+        local function isLootRoom(model)
+            if not model:IsA("Model") or not model:IsDescendantOf(workspace) then return false end
+            local lower=model.Name:lower():gsub("[^%a]","")
+            if lower:find("lootroom",1,true) or lower=="customroom" then return true end
+            -- Every exported CustomRoom template has both door assemblies.
+            return model:FindFirstChild("EnterDoor")~=nil and model:FindFirstChild("EndDoor")~=nil
+        end
+        local function anchorFor(model)
+            if model.PrimaryPart then return model.PrimaryPart end
+            local door=model:FindFirstChild("EnterDoor")
+            if door then
+                if door:IsA("BasePart") then return door end
+                local part=door:FindFirstChildWhichIsA("BasePart",true)
+                if part then return part end
+            end
+            return model:FindFirstChildWhichIsA("BasePart",true)
+        end
+        local function clear()
+            for _,con in ipairs(subscriptions) do con:Disconnect() end
+            table.clear(subscriptions)
+            for _,data in pairs(records) do
+                if data.billboard then data.billboard:Destroy() end
+                if data.highlight then data.highlight:Destroy() end
+            end
+            table.clear(records)
+            tickElapsed=0
+        end
+        local function track(model)
+            if not enabled or records[model] or not isLootRoom(model) then return end
+            local part=anchorFor(model)
+            if not part then return end
+            local bill=Instance.new("BillboardGui")
+            bill.Name="HOLLOWED_DungeonLootRoomMarker"
+            bill.Adornee=part
+            bill.AlwaysOnTop=true
+            bill.Size=UDim2.fromOffset(180,42)
+            bill.StudsOffsetWorldSpace=Vector3.new(0,7,0)
+            bill.Enabled=false
+            local label=Instance.new("TextLabel")
+            label.BackgroundColor3=Color3.fromRGB(20,15,32)
+            label.BackgroundTransparency=0.15
+            label.Size=UDim2.fromScale(1,1)
+            label.Font=Enum.Font.GothamBold
+            label.TextSize=14
+            label.TextColor3=Color3.fromRGB(241,195,255)
+            label.TextStrokeTransparency=0.45
+            label.Text="LOOT ROOM"
+            label.Parent=bill
+            bill.Parent=part
+            local highlight=Instance.new("Highlight")
+            highlight.Name="HOLLOWED_LootRoomHighlight"
+            highlight.Adornee=model
+            highlight.FillColor=Color3.fromRGB(164,75,225)
+            highlight.OutlineColor=Color3.fromRGB(245,192,255)
+            highlight.FillTransparency=0.85
+            highlight.OutlineTransparency=0.15
+            highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+            highlight.Enabled=false
+            highlight.Parent=model
+            records[model]={part=part,billboard=bill,label=label,highlight=highlight}
+        end
+        local function inspect(obj)
+            if not enabled then return end
+            if obj:IsA("Model") then
+                track(obj)
+                if obj.Name=="EnterDoor" or obj.Name=="EndDoor" then
+                    local parent=obj.Parent
+                    if parent and parent:IsA("Model") then track(parent) end
+                end
+            elseif obj.Name=="EnterDoor" or obj.Name=="EndDoor" then
+                local parent=obj.Parent
+                if parent and parent:IsA("Model") then track(parent) end
+            end
+        end
+        local function update()
+            if not enabled or self._closed then return end
+            local player=Players.LocalPlayer
+            local char=player and player.Character
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            local visible=0
+            local total=0
+            for model,data in pairs(records) do
+                if not model:IsDescendantOf(workspace) or not data.part:IsDescendantOf(workspace) then
+                    data.billboard:Destroy()
+                    data.highlight:Destroy()
+                    records[model]=nil
+                else
+                    total+=1
+                    local dist=root and (root.Position-data.part.Position).Magnitude or math.huge
+                    local shown=dist<=distanceLimit
+                    data.billboard.Enabled=shown
+                    data.highlight.Enabled=shown
+                    if shown then
+                        visible+=1
+                        data.label.Text="LOOT ROOM | "..math.floor(dist).." studs"
+                    end
+                end
+            end
+            status:SetText("Loot rooms: "..visible.." nearby / "..total.." loaded")
+        end
+        dungeonBox:AddToggle("HOLLOWED_DungeonLootRoomESP",{
+            Text="Loot Room ESP",
+            Default=false,
+            Tooltip="Highlight replicated dungeon loot rooms; works only for rooms loaded on your client",
+            Callback=function(value)
+                clear()
+                enabled=value==true
+                if not enabled then status:SetText("Loot rooms: Off");return end
+                subscriptions[#subscriptions+1]=workspace.DescendantAdded:Connect(function(obj)
+                    -- Defer so newly streamed room children are parented first.
+                    task.defer(function() if enabled then inspect(obj) end end)
+                end)
+                task.spawn(function()
+                    for i,obj in ipairs(workspace:GetDescendants()) do
+                        if not enabled or self._closed then return end
+                        if obj:IsA("Model") and isLootRoom(obj) then track(obj) end
+                        if i%1500==0 then task.wait() end
+                    end
+                    update()
+                end)
+            end,
+        })
+        dungeonBox:AddSlider("HOLLOWED_DungeonLootRange",{
+            Text="Loot Room ESP Range",Default=4000,Min=100,Max=10000,
+            Rounding=0,Suffix=" studs",
+            Callback=function(value) distanceLimit=tonumber(value) or 4000;update() end,
+        })
+        dungeonBox:AddLabel("Only rooms replicated to the client can be highlighted.")
+        self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+            if not enabled or self._closed then return end
+            tickElapsed+=dt
+            if tickElapsed>=1 then tickElapsed=0;update() end
+        end))
+        self._dungeonLootCleanup=function() enabled=false;clear() end
     end
 
     addToggle(playerBox, "PlayerESP", "Player ESP", "Player name, distance, box and highlights")
@@ -15217,6 +15366,9 @@ function Window.new(manager, placeId)
         if library.Toggles and library.Toggles.HOLLOWED_VantaBlackNotifier then
             library.Toggles.HOLLOWED_VantaBlackNotifier:SetValue(false)
         end
+        if library.Toggles and library.Toggles.HOLLOWED_DungeonLootRoomESP then
+            library.Toggles.HOLLOWED_DungeonLootRoomESP:SetValue(false)
+        end
         self:Notify("All features disabled")
     end)
     configurationBox:AddButton("Unload HOLLOWED", function()
@@ -15475,6 +15627,7 @@ function Window:Destroy()
     if self._autoChestCleanup then self._autoChestCleanup() end
     if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
     if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
+    if self._dungeonLootCleanup then self._dungeonLootCleanup() end
     if self._flyCleanup then self._flyCleanup() end
     if self._glideCleanup then self._glideCleanup() end
     if self._manaRun then self._manaRun:Disable() end
