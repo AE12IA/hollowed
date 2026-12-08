@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-climb-game-input-173
--- ReleaseNumber: 173
+-- Revision: hollowed-double-space-climb-174
+-- ReleaseNumber: 174
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 173)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-173")
+    self._gui:SetAttribute("HOLLOWED_Release", 174)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-174")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-173")
+    configurationBox:AddLabel("color-v1 / JOIN-174")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11086,7 +11086,7 @@ function Window.new(manager, placeId)
                 path_points={},point_visualizations={},visualize_enabled=false,
                 path_running=false,current_path_name="",token=0,
                 loop_path=false,collect_chests=false,wait_time=0,
-                hydroxide_tween=true,tween_speed=100,active_tween=nil,
+                hydroxide_tween=true,tween_speed=100,bot_climb_speed=35,active_tween=nil,
                 collisions={},collision_conn=nil,
                 status="Off",current_index=0,start_index=1,
             }
@@ -11431,6 +11431,7 @@ function Window.new(manager, placeId)
                 end
                 data.settings.loop_path=bot.loop_path
                 data.settings.tween_speed=math.clamp(tonumber(bot.tween_speed) or 100,10,300)
+                data.settings.bot_climb_speed=math.clamp(tonumber(bot.bot_climb_speed) or 35,10,100)
                 local success,why=pcall(function()
                     writefile(fileFolder.."/"..name..".json",Http:JSONEncode(data))
                 end)
@@ -11479,6 +11480,14 @@ function Window.new(manager, placeId)
                     bot.tween_speed=math.clamp(speed,10,300)
                     if savedSpeedSlider then
                         pcall(function() savedSpeedSlider:SetValue(bot.tween_speed) end)
+                    end
+                end
+                local savedClimb=tonumber(savedSettings.bot_climb_speed)
+                if savedClimb and savedClimb==savedClimb then
+                    bot.bot_climb_speed=math.clamp(savedClimb,10,100)
+                    local slider=library.Options and library.Options.HOLLOWED_BotClimbSpeed
+                    if slider then
+                        pcall(function() slider:SetValue(bot.bot_climb_speed) end)
                     end
                 end
                 setPathName(name)
@@ -11551,6 +11560,14 @@ function Window.new(manager, placeId)
                 Tooltip="CFrame tween speed in studs/s (HOLLOWED default: 100). Experimental; not server-authorized movement.",
                 Callback=function(v)
                     bot.tween_speed=math.clamp(tonumber(v) or 100,10,300)
+                end,
+            })
+            local botClimbSlider=routeBox:AddSlider("HOLLOWED_BotClimbSpeed",{
+                Text="Bot Climb Speed Boost",
+                Default=35,Min=10,Max=100,Rounding=0,
+                Tooltip="Applies to the character's local ClimbSpeed NumberValue only during Climb Start to Climb End. Restores it afterward.",
+                Callback=function(v)
+                    bot.bot_climb_speed=math.clamp(tonumber(v) or 35,10,100)
                 end,
             })
             local TweenService=game:GetService("TweenService")
@@ -11803,6 +11820,9 @@ function Window.new(manager, placeId)
                     return false,"Character unavailable for climb"
                 end
                 local previousAutoRotate=human.AutoRotate
+                local climbSpeedValue=char:FindFirstChild("ClimbSpeed")
+                local previousClimbSpeed=climbSpeedValue
+                    and climbSpeedValue:IsA("NumberValue") and climbSpeedValue.Value or nil
                 local heldW=false
                 local function sendKey(key,down)
                     local worked=false
@@ -11817,6 +11837,10 @@ function Window.new(manager, placeId)
                 end
                 local function clean()
                     if heldW then sendKey(Enum.KeyCode.W,false);heldW=false end
+                    sendKey(Enum.KeyCode.Space,false)
+                    if previousClimbSpeed~=nil and climbSpeedValue and climbSpeedValue.Parent then
+                        pcall(function() climbSpeedValue.Value=previousClimbSpeed end)
+                    end
                     if human and human.Parent then
                         human.AutoRotate=previousAutoRotate
                         human:Move(Vector3.zero,false)
@@ -11827,7 +11851,7 @@ function Window.new(manager, placeId)
                     local started=os.clock()
                     local lastProgress=started
                     local lastHeight=root.Position.Y
-                    local lastSpace=-math.huge
+                    local lastDoubleSpace=-math.huge
                     local climbActive=false
                     local initiated=false
                     local climbValue=char:FindFirstChild("Climbing")
@@ -11847,6 +11871,11 @@ function Window.new(manager, placeId)
                         forward=Vector3.new(against.X,0,against.Z).Unit
                     end
                     human.AutoRotate=false
+                    if previousClimbSpeed~=nil then
+                        climbSpeedValue.Value=bot.bot_climb_speed
+                    else
+                        uiStatus:SetText("Path bot: ClimbSpeed value missing; using default")
+                    end
                     while bot.path_running and bot.token==token and not self._closed do
                         if Players.LocalPlayer.Character~=char or human.Health<=0 then
                             return false,"Character changed during climb"
@@ -11877,16 +11906,32 @@ function Window.new(manager, placeId)
                         if not heldW then
                             heldW=sendKey(Enum.KeyCode.W,true)
                         end
-                        if not climbActive and now-lastSpace>=1.15 then
-                            lastSpace=now
+                        -- Custom climbing needs an initial jump followed by
+                        -- a second Space press while airborne and facing wall.
+                        -- Only retry after giving the climb state time to update.
+                        if not climbActive and now-lastDoubleSpace>=2.0 then
+                            lastDoubleSpace=now
                             sendKey(Enum.KeyCode.Space,true)
-                            task.wait(0.13)
+                            human.Jump=true
+                            task.wait(0.09)
                             sendKey(Enum.KeyCode.Space,false)
+                            task.wait(0.17)
+                            if bot.path_running and bot.token==token
+                                and not self._closed and not climbValue.Value then
+                                sendKey(Enum.KeyCode.Space,true)
+                                task.wait(0.11)
+                                sendKey(Enum.KeyCode.Space,false)
+                            end
+                        end
+                        if previousClimbSpeed~=nil and climbSpeedValue.Parent
+                            and climbSpeedValue.Value~=bot.bot_climb_speed then
+                            climbSpeedValue.Value=bot.bot_climb_speed
                         end
                         local mana=char:FindFirstChild("Mana")
                         uiStatus:SetText("Path bot: Climb "..index
                             .." | Climbing="..tostring(climbActive)
                             .." | Mana="..(mana and tostring(math.floor(mana.Value)) or "?")
+                            .." | ClimbSpeed="..tostring(bot.bot_climb_speed)
                             .." | Y remaining="..tostring(math.floor(math.max(0,toEnd.Y))))
                         if not initiated and now-started>8 then
                             return false,"Climb never activated (Space/wall not recognized)"
