@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-camera-independent-climb-175
--- ReleaseNumber: 175
+-- Revision: hollowed-camera-relative-climb-input-176
+-- ReleaseNumber: 176
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 175)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-175")
+    self._gui:SetAttribute("HOLLOWED_Release", 176)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-176")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-175")
+    configurationBox:AddLabel("color-v1 / JOIN-176")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11825,10 +11825,18 @@ function Window.new(manager, placeId)
                 local climbSpeedValue=char:FindFirstChild("ClimbSpeed")
                 local previousClimbSpeed=climbSpeedValue
                     and climbSpeedValue:IsA("NumberValue") and climbSpeedValue.Value or nil
+                local heldDirections={}
+                local directionKeys={
+                    Enum.KeyCode.W,Enum.KeyCode.A,
+                    Enum.KeyCode.S,Enum.KeyCode.D
+                }
                 local function sendKey(key,down)
                     local worked=false
                     if type(keypress)=="function" and type(keyrelease)=="function" then
-                        local code=key==Enum.KeyCode.W and 0x57 or 0x20
+                        local code=key==Enum.KeyCode.W and 0x57
+                            or (key==Enum.KeyCode.A and 0x41
+                            or (key==Enum.KeyCode.S and 0x53
+                            or (key==Enum.KeyCode.D and 0x44 or 0x20)))
                         worked=pcall(down and keypress or keyrelease,code)
                     end
                     local vimWorked=pcall(function()
@@ -11837,6 +11845,12 @@ function Window.new(manager, placeId)
                     return worked or vimWorked
                 end
                 local function clean()
+                    for _,key in ipairs(directionKeys) do
+                        if heldDirections[key] then
+                            sendKey(key,false)
+                            heldDirections[key]=nil
+                        end
+                    end
                     sendKey(Enum.KeyCode.Space,false)
                     if previousClimbSpeed~=nil and climbSpeedValue and climbSpeedValue.Parent then
                         pcall(function() climbSpeedValue.Value=previousClimbSpeed end)
@@ -11901,13 +11915,50 @@ function Window.new(manager, placeId)
                         end
                         climbActive=climbValue.Value==true
                         if climbActive then initiated=true end
-                        -- Face the surface while trying to grab it. The game
-                        -- uses Space for Climb, not Roblox's ladder state.
-                        local look=Vector3.new(forward.X,0,forward.Z)
-                        -- Do not rotate the HumanoidRootPart every frame and
-                        -- do not inject W (W follows camera direction).
-                        -- Move in a fixed world-space direction so the player
-                        -- can freely orbit the camera while the bot climbs.
+                        -- This game's controller requires held movement
+                        -- input to climb, not just Humanoid:Move. Select the
+                        -- input relative to the CURRENT camera so the actual
+                        -- movement stays toward the same wall when the user
+                        -- looks around (W/A/S/D can change dynamically).
+                        local camera=workspace.CurrentCamera
+                        local desired={}
+                        if camera then
+                            local camLook=camera.CFrame.LookVector
+                            local camRight=camera.CFrame.RightVector
+                            local horizontalLook=Vector3.new(camLook.X,0,camLook.Z)
+                            local horizontalRight=Vector3.new(camRight.X,0,camRight.Z)
+                            if horizontalLook.Magnitude>0.1
+                                and horizontalRight.Magnitude>0.1 then
+                                local ahead=forward:Dot(horizontalLook.Unit)
+                                local side=forward:Dot(horizontalRight.Unit)
+                                -- Choose the dominant horizontal input axis;
+                                -- prevents an accidental diagonal motion.
+                                if math.abs(ahead)>=math.abs(side) then
+                                    desired[ahead>=0 and Enum.KeyCode.W
+                                        or Enum.KeyCode.S]=true
+                                else
+                                    desired[side>=0 and Enum.KeyCode.D
+                                        or Enum.KeyCode.A]=true
+                                end
+                            else
+                                desired[Enum.KeyCode.W]=true
+                            end
+                        else
+                            desired[Enum.KeyCode.W]=true
+                        end
+                        for _,key in ipairs(directionKeys) do
+                            if heldDirections[key] and not desired[key] then
+                                sendKey(key,false)
+                                heldDirections[key]=nil
+                            end
+                        end
+                        for _,key in ipairs(directionKeys) do
+                            if desired[key] and not heldDirections[key] then
+                                heldDirections[key]=sendKey(key,true)
+                            end
+                        end
+                        -- A world-space movement fallback helps when simulated
+                        -- input is filtered by the game's input handler.
                         human:Move(forward,false)
                         -- Custom climbing needs an initial jump followed by
                         -- a second Space press while airborne and facing wall.
