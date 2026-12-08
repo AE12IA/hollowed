@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-vertical-climb-input-181
--- ReleaseNumber: 181
+-- Revision: hollowed-climb-flight-fallback-182
+-- ReleaseNumber: 182
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 181)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-181")
+    self._gui:SetAttribute("HOLLOWED_Release", 182)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-182")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-181")
+    configurationBox:AddLabel("color-v1 / JOIN-182")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11959,6 +11959,7 @@ function Window.new(manager, placeId)
                     local lastDoubleSpace=-math.huge
                     local climbActive=false
                     local initiated=false
+                    local climbStoppedAt=nil
                     local climbValue=char:FindFirstChild("Climbing")
                     if not climbValue or not climbValue:IsA("BoolValue") then
                         return false,"Character.Climbing value unavailable"
@@ -12058,7 +12059,18 @@ function Window.new(manager, placeId)
                             return false,"No vertical progress; check X/Z arrow, wall, or Space input"
                         end
                         climbActive=climbValue.Value==true
-                        if climbActive then initiated=true end
+                        if climbActive then
+                            initiated=true
+                            climbStoppedAt=nil
+                        elseif initiated then
+                            -- The game released its climbing state before the
+                            -- recorded Climb End. Debounce brief state changes.
+                            climbStoppedAt=climbStoppedAt or now
+                            if now-climbStoppedAt>=0.35 then
+                                uiStatus:SetText("Path bot: Climb interrupted; flying to Climb End #"..index)
+                                return "flight"
+                            end
+                        end
                         -- Face the surface itself, independent of the camera.
                         -- Only change yaw; retain the root's current position.
                         if forward.Magnitude>0.1 then
@@ -12167,6 +12179,20 @@ function Window.new(manager, placeId)
                 local ok,reached,why=pcall(attempt)
                 clean()
                 if not ok then return false,"Climb input error: "..tostring(reached) end
+                if reached=="flight" then
+                    -- Existing tween flight owns its own cancellation and
+                    -- restores temporary collision changes afterward.
+                    -- Only resume the route after the end point was reached.
+                    if not bot.path_running or bot.token~=token or self._closed then
+                        return false,"Bot stopped before climb flight"
+                    end
+                    uiStatus:SetText("Path bot: Flying remaining distance to Climb End #"..index)
+                    local flown,flightReason=tweenToPoint(index,point,token)
+                    if not flown then
+                        return false,"Climb flight failed: "..tostring(flightReason)
+                    end
+                    return true
+                end
                 return reached,why
             end
             -- Chest loot point: use the same server-confirmed Collect All request
