@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-text-rename-166
--- ReleaseNumber: 166
+-- Revision: hollowed-vanta-alert-167
+-- ReleaseNumber: 167
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 166)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-166")
+    self._gui:SetAttribute("HOLLOWED_Release", 167)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-167")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-166")
+    configurationBox:AddLabel("color-v1 / JOIN-167")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11847,6 +11847,35 @@ function Window.new(manager, placeId)
             -- Use already-tracked ESP objects when available; the fallback scan
             -- runs once per checkpoint to avoid repeated 300 MB map scans.
             local INGREDIENT_RADIUS=120
+            -- HYDROXIDE plays this sound for its artifact discovery batch.
+            -- HOLLOWED uses the same asset specifically for Vanta Black.
+            local vantaAlerted=setmetatable({},{__mode="k"})
+            local function vantaFound(obj)
+                if not bot.path_running or not obj or vantaAlerted[obj]
+                    or not obj:IsDescendantOf(workspace) then return end
+                local root=Players.LocalPlayer.Character
+                root=root and root:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+                local part=obj:IsA("BasePart") and obj
+                    or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart",true)))
+                if not part or (part.Position-root.Position).Magnitude>300 then return end
+                vantaAlerted[obj]=true
+                local sound=Instance.new("Sound")
+                sound.Name="HOLLOWED_VantaBlackAlert"
+                sound.SoundId="rbxassetid://6432593850"
+                sound.Volume=2
+                sound.Parent=game:GetService("SoundService")
+                pcall(function() sound:Play() end)
+                game:GetService("Debris"):AddItem(sound,5)
+                self:Notify("Vanta Black detected nearby!")
+            end
+            self._maid:Give(workspace.DescendantAdded:Connect(function(obj)
+                if bot.path_running
+                    and (obj:IsA("Model") or obj:IsA("BasePart"))
+                    and normalizedIngredientName(obj.Name):sub(1,10)=="vantablack" then
+                    vantaFound(obj)
+                end
+            end))
 
             local function ingredientCandidates(center)
                 local seen={}
@@ -11878,6 +11907,9 @@ function Window.new(manager, placeId)
                     local key=spot or obj
                     if seen[key] then return end
                     seen[key]=true
+                    if normalizedIngredientName(name):sub(1,10)=="vantablack" then
+                        vantaFound(obj)
+                    end
                     found[#found+1]={
                         object=obj,spot=spot,part=part,name=name,
                         position=part.Position,distance=distance,
@@ -12107,6 +12139,12 @@ function Window.new(manager, placeId)
                     pcall(function() noFallToggle:SetValue(true) end)
                 end
                 bot.path_running=true
+                vantaAlerted=setmetatable({},{__mode="k"})
+                -- Check currently tracked live Vanta Black plants on start.
+                local vantaESP=manager._features and manager._features.VantaBlackESP
+                if vantaESP and vantaESP._known then
+                    for obj in pairs(vantaESP._known) do vantaFound(obj) end
+                end
                 bot.token+=1
                 bot.current_index=0
                 local token=bot.token
