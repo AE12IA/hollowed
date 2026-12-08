@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hydroxide-ingredient-e-fallback-163
--- ReleaseNumber: 163
+-- Revision: hydroxide-ingredient-rescan-164
+-- ReleaseNumber: 164
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 163)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-163")
+    self._gui:SetAttribute("HOLLOWED_Release", 164)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-164")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-163")
+    configurationBox:AddLabel("color-v1 / JOIN-164")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11920,23 +11920,40 @@ function Window.new(manager, placeId)
                 return found
             end
             local function collectIngredientsAtPoint(index,point,token)
-                local candidates={}
-                local scanStart=os.clock()
-                -- Give streamed-in TrinketSpot objects time to appear.
-                repeat
-                    if not bot.path_running or bot.token~=token or self._closed then return false end
-                    candidates=ingredientCandidates(point.position)
-                    uiStatus:SetText("Path bot: Ingredient "..index.." - "
-                        ..#candidates.." live spots within 120 studs")
-                    if #candidates>0 then break end
-                    task.wait(0.35)
-                until os.clock()-scanStart>=3.0
-                if #candidates==0 then
-                    uiStatus:SetText("Path bot: Ingredient "..index.." - none nearby; continuing")
-                    return true
-                end
+                local tried={}
                 local confirmed=0
-                for _,entry in ipairs(candidates) do
+                local attempts=0
+                local scanStart=os.clock()
+                local quietSince=os.clock()
+                local maxCheckpoint=60
+                -- Re-scan after each attempted pickup: nearby plants may stream
+                -- in as the player travels toward another ingredient.
+                while bot.path_running and bot.token==token and not self._closed
+                    and os.clock()-scanStart<maxCheckpoint do
+                    local candidates=ingredientCandidates(point.position)
+                    local nextEntry=nil
+                    for _,entry in ipairs(candidates) do
+                        local id=entry.spot or entry.object
+                        if not tried[id] then
+                            nextEntry=entry
+                            break
+                        end
+                    end
+                    if not nextEntry then
+                        if os.clock()-quietSince>=3 then
+                            uiStatus:SetText("Path bot: Ingredient "..index
+                                .." - attempted "..attempts..", collected "..confirmed
+                                .."; no new plants, continuing")
+                            return true
+                        end
+                        uiStatus:SetText("Path bot: Ingredient "..index
+                            .." - scanning again ("..#candidates.." visible)")
+                        task.wait(0.5)
+                    else
+                        quietSince=os.clock()
+                        local entry=nextEntry
+                        tried[entry.spot or entry.object]=true
+                        attempts+=1
                     if not bot.path_running or bot.token~=token or self._closed then return false end
                     local obj=entry.object
                     local spot=entry.spot
@@ -12013,9 +12030,11 @@ function Window.new(manager, placeId)
                         end
                         if not obj:IsDescendantOf(workspace) then confirmed+=1 end
                     end
+                    end
                 end
-                uiStatus:SetText("Path bot: Ingredient "..index.." - picked "..confirmed
-                    .."/"..#candidates.."; continuing")
+                uiStatus:SetText("Path bot: Ingredient "..index
+                    .." - scan limit reached; attempted "..attempts..", collected "
+                    ..confirmed.."; continuing")
                 return bot.path_running and bot.token==token and not self._closed
             end
             local function runPath(testMode,token)
