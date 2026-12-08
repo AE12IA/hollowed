@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-double-space-climb-174
--- ReleaseNumber: 174
+-- Revision: hollowed-camera-independent-climb-175
+-- ReleaseNumber: 175
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 174)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-174")
+    self._gui:SetAttribute("HOLLOWED_Release", 175)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-175")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-174")
+    configurationBox:AddLabel("color-v1 / JOIN-175")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11089,6 +11089,7 @@ function Window.new(manager, placeId)
                 hydroxide_tween=true,tween_speed=100,bot_climb_speed=35,active_tween=nil,
                 collisions={},collision_conn=nil,
                 status="Off",current_index=0,start_index=1,
+                walking_after_climb=false,
             }
             local fileFolder="HOLLOWED/trinket_paths"
             local uiStatus=botBox:AddLabel("Path bot: Off")
@@ -11729,6 +11730,7 @@ function Window.new(manager, placeId)
                     end
                 end
                 cancelTween()
+                bot.walking_after_climb=false
                 bot.current_index=0
                 local root,human=rootAndHuman()
                 if root and human then pcall(function() human:MoveTo(root.Position) end) end
@@ -11743,7 +11745,7 @@ function Window.new(manager, placeId)
                 return bot.path_running and bot.token==token and not self._closed
             end
             local function moveToPoint(index,point,token)
-                if bot.hydroxide_tween then
+                if bot.hydroxide_tween and not bot.walking_after_climb then
                     return tweenToPoint(index,point,token)
                 end
                 local root,human,char=rootAndHuman()
@@ -11823,7 +11825,6 @@ function Window.new(manager, placeId)
                 local climbSpeedValue=char:FindFirstChild("ClimbSpeed")
                 local previousClimbSpeed=climbSpeedValue
                     and climbSpeedValue:IsA("NumberValue") and climbSpeedValue.Value or nil
-                local heldW=false
                 local function sendKey(key,down)
                     local worked=false
                     if type(keypress)=="function" and type(keyrelease)=="function" then
@@ -11836,7 +11837,6 @@ function Window.new(manager, placeId)
                     return worked or vimWorked
                 end
                 local function clean()
-                    if heldW then sendKey(Enum.KeyCode.W,false);heldW=false end
                     sendKey(Enum.KeyCode.Space,false)
                     if previousClimbSpeed~=nil and climbSpeedValue and climbSpeedValue.Parent then
                         pcall(function() climbSpeedValue.Value=previousClimbSpeed end)
@@ -11884,7 +11884,12 @@ function Window.new(manager, placeId)
                         local toEnd=point.position-pos
                         local flat=Vector3.new(toEnd.X,0,toEnd.Z)
                         if flat.Magnitude<=4 and math.abs(toEnd.Y)<=4 then
-                            return true
+                            -- Only finish after the custom climbing state has
+                            -- stopped; otherwise the next tween would pull the
+                            -- character directly off the wall.
+                            if not climbValue.Value then
+                                return true
+                            end
                         end
                         local now=os.clock()
                         if now-started>35 then return false,"Climb timed out (35s)" end
@@ -11899,13 +11904,11 @@ function Window.new(manager, placeId)
                         -- Face the surface while trying to grab it. The game
                         -- uses Space for Climb, not Roblox's ladder state.
                         local look=Vector3.new(forward.X,0,forward.Z)
-                        if look.Magnitude>0.05 then
-                            root.CFrame=CFrame.lookAt(pos,pos+look)
-                        end
+                        -- Do not rotate the HumanoidRootPart every frame and
+                        -- do not inject W (W follows camera direction).
+                        -- Move in a fixed world-space direction so the player
+                        -- can freely orbit the camera while the bot climbs.
                         human:Move(forward,false)
-                        if not heldW then
-                            heldW=sendKey(Enum.KeyCode.W,true)
-                        end
                         -- Custom climbing needs an initial jump followed by
                         -- a second Space press while airborne and facing wall.
                         -- Only retry after giving the climb state time to update.
@@ -12450,6 +12453,7 @@ function Window.new(manager, placeId)
                             end
                             index+=1
                             point=nextPoint
+                            bot.walking_after_climb=true
                         end
                         if point.wait_time>0 and not safeWait(point.wait_time,token) then
                             return
@@ -12462,6 +12466,9 @@ function Window.new(manager, placeId)
                             -- Resume only after the server reports no remaining loot
                             -- or the chest is confirmed gone/collected.
                             if not lootChestPoint(index,point,token) then return end
+                        end
+                        if bot.walking_after_climb and not point.climb_end then
+                            bot.walking_after_climb=false
                         end
                         index+=1
                     end
@@ -12509,6 +12516,7 @@ function Window.new(manager, placeId)
                     pcall(function() noFallToggle:SetValue(true) end)
                 end
                 bot.path_running=true
+                bot.walking_after_climb=false
                 vantaAlerted=setmetatable({},{__mode="k"})
                 -- Check currently tracked live Vanta Black plants on start.
                 local vantaESP=manager._features and manager._features.VantaBlackESP
