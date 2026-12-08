@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-waypoint-editor-168
--- ReleaseNumber: 168
+-- Revision: hollowed-climb-startpoint-169
+-- ReleaseNumber: 169
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10975,8 +10975,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 168)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-168")
+    self._gui:SetAttribute("HOLLOWED_Release", 169)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-169")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -10995,7 +10995,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-168")
+    configurationBox:AddLabel("color-v1 / JOIN-169")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11088,7 +11088,7 @@ function Window.new(manager, placeId)
                 loop_path=false,collect_chests=false,wait_time=0,
                 hydroxide_tween=true,tween_speed=100,active_tween=nil,
                 collisions={},collision_conn=nil,
-                status="Off",current_index=0,
+                status="Off",current_index=0,start_index=1,
             }
             local fileFolder="HOLLOWED/trinket_paths"
             local uiStatus=botBox:AddLabel("Path bot: Off")
@@ -11144,9 +11144,11 @@ function Window.new(manager, placeId)
                     sphere.Material=Enum.Material.Neon
                     sphere.Transparency=0.3
                     sphere.Color=point.is_gate_point and Color3.fromRGB(255,105,180)
+                        or (point.climb_start and Color3.fromRGB(245,165,55)
+                        or (point.climb_end and Color3.fromRGB(155,110,255)
                         or (point.wait_for_ingredient and Color3.fromRGB(65,220,140)
                         or (point.wait_for_trinket and Color3.fromRGB(0,100,255)
-                        or Color3.fromRGB(255,255,255)))
+                        or Color3.fromRGB(255,255,255)))))
                     sphere.Parent=folder
                     local billboard=Instance.new("BillboardGui")
                     billboard.Name="PointNumber"
@@ -11193,7 +11195,7 @@ function Window.new(manager, placeId)
                     bot.wait_time=math.clamp(tonumber(value) or 0,0,180)
                 end,
             })
-            local function createPoint(waitPoint,ingredientPoint)
+            local function createPoint(waitPoint,ingredientPoint,climbType)
                 if bot.path_running then
                     tell("Stop the bot before editing points")
                     return
@@ -11213,6 +11215,8 @@ function Window.new(manager, placeId)
                     position=position,
                     wait_for_trinket=waitPoint==true,
                     wait_for_ingredient=ingredientPoint==true,
+                    climb_start=climbType=="start",
+                    climb_end=climbType=="end",
                     wait_time=waitTime,
                     is_gate_point=false,
                 })
@@ -11223,7 +11227,10 @@ function Window.new(manager, placeId)
                 end
                 tell(string.format("Point %d recorded at (%.0f, %.0f, %.0f)%s",
                     #bot.path_points,position.X,position.Y,position.Z,
-                    ingredientPoint and " [INGREDIENT]" or (waitPoint and " [CHEST]" or "")))
+                    climbType=="start" and " [CLIMB START]"
+                        or (climbType=="end" and " [CLIMB END]"
+                        or (ingredientPoint and " [INGREDIENT]"
+                        or (waitPoint and " [CHEST]" or "")))))
             end
             botBox:AddButton("Create Point",function() createPoint(false) end)
             botBox:AddLabel("Create Point Keybind"):AddKeyPicker(
@@ -11245,6 +11252,12 @@ function Window.new(manager, placeId)
             botBox:AddButton("Set Wait For Ingredient",function()
                 createPoint(false,true)
             end)
+            botBox:AddButton("Set Climb Start",function()
+                createPoint(false,false,"start")
+            end)
+            botBox:AddButton("Set Climb End",function()
+                createPoint(false,false,"end")
+            end)
 
             -- Edit large paths by waypoint number without rebuilding a route.
             do
@@ -11256,7 +11269,7 @@ function Window.new(manager, placeId)
                 local insertType="Move"
                 botBox:AddDropdown("HOLLOWED_BotEditPointType",{
                     Text="New Point Type",
-                    Values={"Move","Chest","Ingredient"},
+                    Values={"Move","Chest","Ingredient","Climb Start","Climb End"},
                     Default="Move",Multi=false,
                     Callback=function(value)
                         insertType=tostring(value or "Move")
@@ -11291,6 +11304,8 @@ function Window.new(manager, placeId)
                         position=position,
                         wait_for_trinket=insertType=="Chest",
                         wait_for_ingredient=insertType=="Ingredient",
+                        climb_start=insertType=="Climb Start",
+                        climb_end=insertType=="Climb End",
                         wait_time=math.clamp(tonumber(waitInput.Value) or 0,0,180),
                         is_gate_point=false,
                     }
@@ -11342,7 +11357,7 @@ function Window.new(manager, placeId)
                 end,
             })
             botBox:AddLabel("Blue point = loot ALL chests within 30 studs, then continue")
-            botBox:AddLabel("White = move | Blue = chest | Green = ingredient | Pink = gate")
+            botBox:AddLabel("White move | Blue chest | Green ingredient | Orange climb start | Purple climb end")
             botBox:AddLabel("Record: stand somewhere, Create Point (or T).")
 
             local nameInput=routeBox:AddInput("HOLLOWED_BotPathName",{
@@ -11406,6 +11421,8 @@ function Window.new(manager, placeId)
                         x=point.position.X,y=point.position.Y,z=point.position.Z,
                         wait_for_trinket=point.wait_for_trinket==true,
                         wait_for_ingredient=point.wait_for_ingredient==true,
+                        climb_start=point.climb_start==true,
+                        climb_end=point.climb_end==true,
                         wait_time=point.wait_time or 0,
                         is_gate_point=point.is_gate_point==true,
                         gate_location=point.gate_location,
@@ -11444,6 +11461,8 @@ function Window.new(manager, placeId)
                         position=Vector3.new(x,y,z),
                         wait_for_trinket=entry.wait_for_trinket==true,
                         wait_for_ingredient=entry.wait_for_ingredient==true,
+                        climb_start=entry.climb_start==true,
+                        climb_end=entry.climb_end==true,
                         wait_time=math.clamp(tonumber(entry.wait_time) or 0,0,180),
                         is_gate_point=entry.is_gate_point==true,
                         gate_location=entry.gate_location,
@@ -11501,6 +11520,15 @@ function Window.new(manager, placeId)
                     selectedPath=""
                     refreshPaths()
                     tell("Deleted saved path '"..name.."'")
+                end,
+            })
+            routeBox:AddInput("HOLLOWED_BotStartPoint",{
+                Text="Start From Point #",Default="1",Numeric=true,
+                Finished=false,Placeholder="1",Callback=function(value)
+                    local number=tonumber(value)
+                    if number and number%1==0 then
+                        bot.start_index=number
+                    end
                 end,
             })
             routeBox:AddToggle("HOLLOWED_BotLoopPath",{
@@ -11684,6 +11712,55 @@ function Window.new(manager, placeId)
                     if now-lastMove>=0.35 then
                         human:MoveTo(point.position)
                         lastMove=now
+                    end
+                    task.wait(0.13)
+                end
+                return false,"Stopped"
+            end
+            -- Climb segments require a Climb Start directly followed by a
+            -- Climb End. For ordinary walking, follow the game's Humanoid
+            -- Climbing state; tween mode remains an experimental 3D traversal,
+            -- not a server-authorized climb or anti-cheat bypass.
+            local function climbToEnd(index,point,token)
+                local root,human,char=rootAndHuman()
+                if not root or not human or human.Health<=0 then
+                    return false,"Character unavailable for climb"
+                end
+                if bot.hydroxide_tween then
+                    uiStatus:SetText("Path bot: Climb "..index.." - 3D movement (experimental)")
+                    return tweenToPoint(index,point,token)
+                end
+                local started=os.clock()
+                local previous=root.Position
+                local stalledAt=started
+                while bot.path_running and bot.token==token and not self._closed do
+                    if Players.LocalPlayer.Character~=char or human.Health<=0 then
+                        return false,"Character changed during climb"
+                    end
+                    local delta=point.position-root.Position
+                    local planar=Vector3.new(delta.X,0,delta.Z)
+                    if planar.Magnitude<=4 and math.abs(delta.Y)<=4 then
+                        human:Move(Vector3.zero,false)
+                        human:MoveTo(root.Position)
+                        return true
+                    end
+                    if os.clock()-started>35 then return false,"Climb timed out" end
+                    if (root.Position-previous).Magnitude>0.6 then
+                        previous=root.Position
+                        stalledAt=os.clock()
+                    elseif os.clock()-stalledAt>5 then
+                        return false,"Climb stuck (requires climbable wall)"
+                    end
+                    local state=human:GetState()
+                    if state==Enum.HumanoidStateType.Climbing then
+                        -- In the Roblox humanoid climbing state, forward input
+                        -- drives the character upward along its climb surface.
+                        human:Move(Vector3.new(0,0,-1),true)
+                    else
+                        if planar.Magnitude>1 then
+                            human:MoveTo(Vector3.new(point.position.X,root.Position.Y,point.position.Z))
+                        end
+                        human.Jump=true
                     end
                     task.wait(0.13)
                 end
@@ -12151,7 +12228,9 @@ function Window.new(manager, placeId)
                 local cycles=0
                 repeat
                     cycles+=1
-                    for index,point in ipairs(bot.path_points) do
+                    local index=bot.start_index
+                    while index<=#bot.path_points do
+                        local point=bot.path_points[index]
                         if not bot.path_running or bot.token~=token or self._closed then
                             return
                         end
@@ -12164,11 +12243,34 @@ function Window.new(manager, placeId)
                             stop()
                             return
                         end
-                        local ok,reason=moveToPoint(index,point,token)
+                        local ok,reason
+                        if point.climb_end then
+                            tell("Point "..index.." is a Climb End without a preceding Climb Start")
+                            stop()
+                            return
+                        end
+                        ok,reason=moveToPoint(index,point,token)
                         if not ok then
                             tell(reason)
                             stop()
                             return
+                        end
+                        if point.climb_start then
+                            local nextPoint=bot.path_points[index+1]
+                            if not nextPoint or not nextPoint.climb_end then
+                                tell("Climb Start #"..index.." must be immediately followed by Climb End")
+                                stop()
+                                return
+                            end
+                            uiStatus:SetText("Path bot: Climbing "..index.." -> "..(index+1))
+                            local climbed,climbReason=climbToEnd(index+1,nextPoint,token)
+                            if not climbed then
+                                tell(climbReason)
+                                stop()
+                                return
+                            end
+                            index+=1
+                            point=nextPoint
                         end
                         if point.wait_time>0 and not safeWait(point.wait_time,token) then
                             return
@@ -12182,6 +12284,7 @@ function Window.new(manager, placeId)
                             -- or the chest is confirmed gone/collected.
                             if not lootChestPoint(index,point,token) then return end
                         end
+                        index+=1
                     end
                     if not bot.loop_path or testMode then break end
                 until not bot.path_running or bot.token~=token or self._closed
@@ -12208,6 +12311,15 @@ function Window.new(manager, placeId)
                 local root,human=rootAndHuman()
                 if not (root and human and human.Health>0) then
                     tell("Character not found");return
+                end
+                if bot.start_index<1 or bot.start_index>#bot.path_points
+                    or bot.start_index%1~=0 then
+                    tell("Start From Point must be between 1 and "..#bot.path_points)
+                    return
+                end
+                if bot.path_points[bot.start_index].climb_end then
+                    tell("Choose the Climb Start point, not its Climb End")
+                    return
                 end
                 -- Running any route automatically enables No Fall for the
                 -- whole run, including Test Path; stop restores prior state.
