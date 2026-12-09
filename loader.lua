@@ -1,9 +1,9 @@
 -- HOLLOWED permanent latest-release loader. Fetches the highest verified runtime from main.
 -- Permanent entry point: AE12IA/hollowed/main/loader.lua
 -- Universal PlaceId support. Retain the verified-release fallback.
-local MIN_RELEASE = 196
+local MIN_RELEASE = 193
 local REVISION_PREFIX = "JOIN-"
-local PIN = "6caa46cff40d3f85be8d7f73ccfd41cad30a7394"
+local PIN = "6b11170b05d2521e14a884a613dc4e3b1773e0a8"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
