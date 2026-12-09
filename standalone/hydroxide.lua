@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-dungeon-death-rose-esp-192
--- ReleaseNumber: 192
+-- Revision: hollowed-gale-gate-lever-esp-193
+-- ReleaseNumber: 193
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -1215,6 +1215,7 @@ local INTEREST_POINT_TYPES = {
     ElementalDoor = {prefix="ElementalDoor_",label="Elemental Door",color=Color3.fromRGB(134,177,255)},
     FrozenDoor = {prefix="FrozenDoor_",label="Frozen Door",color=Color3.fromRGB(140,225,255)},
     FrozenHoarder = {prefix="FrozenHoarderInteraction_",label="Frozen Hoarder",color=Color3.fromRGB(116,180,255)},
+    GaleLever = {prefix="Lever",label="Gale Gate Lever",color=Color3.fromRGB(255,209,94)},
     Snake = {prefix="Snake",label="Snake",color=Color3.fromRGB(118,245,156)},
     Hippo = {prefix="Hippo-",label="Hippo",color=Color3.fromRGB(255,178,115)},
     Crocodile = {prefix="Crocodile-",label="Crocodile",color=Color3.fromRGB(123,216,148)},
@@ -1231,6 +1232,19 @@ function InterestPointESP.new(kind)
 end
 function InterestPointESP:Init() end
 function InterestPointESP:_matches(instance)
+    if self._kind=="GaleLever" then
+        if not (instance:IsA("Model") or instance:IsA("BasePart"))
+            or (instance.Name~="Lever1" and instance.Name~="Lever2")
+            or not instance:IsDescendantOf(workspace) then return false end
+        local parent=instance.Parent
+        if not parent or parent.Name~="Levers" then return false end
+        local ancestor=parent.Parent
+        while ancestor and ancestor~=workspace do
+            if ancestor.Name:match("^GaleGate_") then return true end
+            ancestor=ancestor.Parent
+        end
+        return false
+    end
     if self._kind=="Hippo" or self._kind=="Crocodile" then
         -- Only track creature models, not similarly named Sounds or rig assets.
         if not instance:IsA("Model") or not instance:IsDescendantOf(workspace) then return false end
@@ -10981,8 +10995,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 192)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-192")
+    self._gui:SetAttribute("HOLLOWED_Release", 193)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-193")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11003,7 +11017,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-192")
+    configurationBox:AddLabel("color-v1 / JOIN-193")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -11036,6 +11050,7 @@ function Window.new(manager, placeId)
     addToggle(espBox, "ElementalDoorESP", "Elemental Doors ESP", "ElementalDoor_ markers")
     addToggle(espBox, "FrozenDoorESP", "Frozen Door ESP", "FrozenDoor_ markers")
     addToggle(espBox, "FrozenHoarderESP", "Frozen Hoarder ESP", "FrozenHoarderInteraction_ markers")
+    addToggle(espBox, "GaleLeverESP", "Lever ESP", "GaleGate_ > AnchoredModel > Levers > Lever1/Lever2")
     addToggle(enemyBox, "SnakeESP", "Snake ESP", "Live Snake models in Workspace")
     addToggle(enemyBox, "HippoESP", "Hippo ESP", "Detects live Hippo- character models")
     addToggle(enemyBox, "CrocodileESP", "Crocodile ESP", "Detects live Crocodile- character models")
@@ -15729,7 +15744,7 @@ function Window.new(manager, placeId)
         for _, featureId in ipairs({
             "ChestESP", "InstantChestPickup", "TemperatureLock", "DiggingESP", "ShipwreckESP",
             "LightningFieldESP", "BoxESP", "BrazierESP",
-            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "BirdPlantESP", "PlayerESP",
+            "WallRootsESP", "ElementalDoorESP", "FrozenDoorESP", "FrozenHoarderESP", "GaleLeverESP", "SnakeESP", "HippoESP", "CrocodileESP", "HealPlantESP", "ReizokoESP", "VantaBlackESP", "FireRootESP", "BirdPlantESP", "PlayerESP",
         }) do
             if manager:HasFeature(featureId) then
                 manager:SetFeatureState(featureId, false)
@@ -16064,6 +16079,7 @@ local PLACE_FEATURES = {
         manager:RegisterFeature("ElementalDoorESP", InterestPointESP.new("ElementalDoor"))
         manager:RegisterFeature("FrozenDoorESP", InterestPointESP.new("FrozenDoor"))
         manager:RegisterFeature("FrozenHoarderESP", InterestPointESP.new("FrozenHoarder"))
+        manager:RegisterFeature("GaleLeverESP", InterestPointESP.new("GaleLever"))
         manager:RegisterFeature("SnakeESP", InterestPointESP.new("Snake"))
         manager:RegisterFeature("HippoESP", InterestPointESP.new("Hippo"))
         manager:RegisterFeature("CrocodileESP", InterestPointESP.new("Crocodile"))
