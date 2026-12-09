@@ -4,6 +4,7 @@
 local MIN_RELEASE = 193
 local REVISION_PREFIX = "JOIN-"
 local PIN = "6b11170b05d2521e14a884a613dc4e3b1773e0a8"
+local FALLBACK_PIN = "cb1afdce668a8375e1bdba5761a2fbc928d96001"
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
@@ -111,8 +112,9 @@ local function fetchRuntime()
     -- main/CDN copy bearing the same release marker.
     local sources = {
         "https://raw.githubusercontent.com/AE12IA/hollowed/"..PIN.."/standalone/hydroxide.lua",
+        "https://raw.githubusercontent.com/AE12IA/hollowed/"..FALLBACK_PIN.."/standalone/hydroxide.lua",
     }
-    local bestSource, bestNumber, bestId = nil, MIN_RELEASE-1, nil
+    local bestSource, bestNumber, bestId = nil, 191, nil
     local problems = {}
     for i, url in ipairs(sources) do
         for attempt=1,2 do
@@ -123,16 +125,16 @@ local function fetchRuntime()
                 local expected="color-v1 / JOIN-"..tostring(number)
                 local guiRelease='self._gui:SetAttribute("HOLLOWED_Release", '..tostring(number)..')'
                 local guiRevision='self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-'..tostring(number)..'")'
-                if number>=MIN_RELEASE and body:find(expected,1,true)
+                if number>=192 and body:find(expected,1,true)
                     and body:find("HOLLOWED_MainWindow",1,true)
                     and body:find(guiRelease,1,true)
                     and body:find(guiRevision,1,true)
                     and number>bestNumber then
                     bestSource,bestNumber,bestId=body,number,i
-                elseif number>=MIN_RELEASE and
+                elseif number>=192 and
                     (not body:find(guiRelease,1,true) or not body:find(guiRevision,1,true)) then
                     table.insert(problems,"source "..i.." GUI attributes mismatch release "..number)
-                elseif number<MIN_RELEASE then
+                elseif number<192 then
                     table.insert(problems,"source "..i.." returned stale release "..number)
                 elseif number>bestNumber and not body:find(expected,1,true) then
                     table.insert(problems,"source "..i.." lacks matching revision marker")
@@ -152,8 +154,24 @@ if not source then
 end
 local compiled, compileError = loadstring(source)
 if not compiled then
-    status("Runtime compile failed: " .. tostring(compileError), true)
-    return
+    -- JOIN-193 has a known compiler failure. Use the last user-confirmed
+    -- working JOIN-192 snapshot rather than leaving the user with no GUI.
+    status("JOIN-"..tostring(version).." failed compilation; trying JOIN-192 backup...", true)
+    local fallbackUrl="https://raw.githubusercontent.com/AE12IA/hollowed/"..FALLBACK_PIN.."/standalone/hydroxide.lua?hollowed_latest="..HttpService:GenerateGUID(false)
+    local got, backup=pcall(function() return game:HttpGet(fallbackUrl,true) end)
+    if got and type(backup)=="string" and backup:find("-- ReleaseNumber: 192",1,true)
+        and backup:find("color-v1 / JOIN-192",1,true) then
+        local backupCompiled,backupError=loadstring(backup)
+        if backupCompiled then
+            compiled,source,version,sourceId=backupCompiled,backup,192,"fallback-192"
+        else
+            status("Both JOIN-193 and JOIN-192 failed compilation: "..tostring(backupError),true)
+            return
+        end
+    else
+        status("JOIN-193 compilation failed and JOIN-192 backup fetch failed: "..tostring(compileError),true)
+        return
+    end
 end
 clearOldWindows()
 status("Verified release " .. version .. " from source " .. sourceId .. "; starting...", false)
