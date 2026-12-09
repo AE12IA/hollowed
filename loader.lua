@@ -107,9 +107,9 @@ end
 local function fetchRuntime()
     -- Do not select an old pinned release ahead of main. The highest verified
     -- main-branch release wins, even when CDN endpoints disagree.
+    -- Exact JOIN-193 snapshot only. Never select a stale or mismatched
+    -- main/CDN copy bearing the same release marker.
     local sources = {
-        "https://raw.githubusercontent.com/AE12IA/hollowed/main/standalone/hydroxide.lua",
-        "https://cdn.jsdelivr.net/gh/AE12IA/hollowed@main/standalone/hydroxide.lua",
         "https://raw.githubusercontent.com/AE12IA/hollowed/"..PIN.."/standalone/hydroxide.lua",
     }
     local bestSource, bestNumber, bestId = nil, MIN_RELEASE-1, nil
