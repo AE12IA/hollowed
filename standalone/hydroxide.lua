@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-verified-party-class-source-195
--- ReleaseNumber: 195
+-- Revision: hollowed-remove-class-card-and-attack-mana-196
+-- ReleaseNumber: 196
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10995,8 +10995,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 195)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-195")
+    self._gui:SetAttribute("HOLLOWED_Release", 196)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-196")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11017,7 +11017,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-195")
+    configurationBox:AddLabel("color-v1 / JOIN-196")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -15221,8 +15221,7 @@ function Window.new(manager, placeId)
         end
     end
 
-    -- Register-preserving wrapper only. Better Mana Charge and Attack Mana
-    -- Charge bodies below are intentionally unchanged.
+    -- Register-preserving wrapper. Better Mana Charge body is unchanged.
     do
         (function()
     -- Better Mana Charge: HOLLOWED's ping-adjusted missing-Charge loop,
@@ -15369,154 +15368,10 @@ function Window.new(manager, placeId)
         if physicalGHeld then stopMana() end
     end))
     self._betterManaCleanup=stopMana
-    -- Attack Mana Charge is independent of Better Mana Charge above.
-    -- G remains the charge input. In attack windows, clear only the
-    -- locally replicated M1Cooldown flag; server action rules may still block mana.
-    -- The worker waits a frame after G InputBegan to avoid premature exit.
-    local attackManaEnabled=false
-    local attackManaGHeld=false
-    local attackManaToken=0
-    local attackManaInFlight=false
-    local attackManaWindowUntil=0
-    local attackManaStatus={SetText=function() end}
-    local function attackManaHolding(token,character)
-        return attackManaEnabled and attackManaGHeld and not self._closed
-            and attackManaToken==token and Players.LocalPlayer.Character==character
-            and UserInputService:IsKeyDown(Enum.KeyCode.G)
-    end
-    local function attackManaRequest(token,character)
-        if attackManaInFlight or not attackManaHolding(token,character) then return end
-        attackManaInFlight=true
-        task.spawn(function()
-            local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
-            local remote=folder and folder:FindFirstChild("Ask")
-            if not (remote and remote:IsA("RemoteFunction")) then
-                attackManaInFlight=false
-                attackManaStatus:SetText("Attack mana: ManaLoad remote unavailable")
-                return
-            end
-            local ok,result=pcall(function()
-                return remote:InvokeServer("ManaLoad",true)
-            end)
-            attackManaInFlight=false
-            if not attackManaHolding(token,character)
-                and not (betterManaEnabled and physicalGHeld) then
-                pcall(function() remote:InvokeServer("ManaLoad",false) end)
-            end
-            if not ok and attackManaHolding(token,character) then
-                attackManaStatus:SetText("Attack mana request failed: "..tostring(result):sub(1,65))
-            end
-        end)
-    end
-    local function stopAttackMana()
-        local wasHeld=attackManaGHeld
-        attackManaGHeld=false
-        attackManaWindowUntil=0
-        attackManaToken+=1
-        if wasHeld and not (betterManaEnabled and physicalGHeld) then
-            local folder=game:GetService("ReplicatedStorage"):FindFirstChild("Functions")
-            local remote=folder and folder:FindFirstChild("Ask")
-            if remote and remote:IsA("RemoteFunction") then
-                task.spawn(function()
-                    pcall(function() remote:InvokeServer("ManaLoad",false) end)
-                end)
-            end
-        end
-    end
-    local function attackManaWeaponEquipped(character)
-        if not character then return false end
-        for _,child in ipairs(character:GetChildren()) do
-            if child:IsA("Tool") then return true end
-        end
-        return false
-    end
-    manaControls:AddToggle("HOLLOWED_AttackManaCharge",{
-        Text="Attack Mana Charge (G)",
-        Default=false,
-        Tooltip="While holding G during weapon M1 attacks, locally clear M1Cooldown and retry mana charging; server restrictions may still apply.",
-        Callback=function(enabled)
-            attackManaEnabled=enabled==true
-            if not attackManaEnabled then
-                stopAttackMana()
-                attackManaStatus:SetText("Attack mana: off")
-            else
-                attackManaStatus:SetText("Hold G while attacking with M1")
-            end
-        end,
-    })
-    self._maid:Give(UserInputService.InputBegan:Connect(function(input,processed)
-        if self._closed or not attackManaEnabled then return end
-        if input.UserInputType==Enum.UserInputType.MouseButton1 and not processed then
-            if attackManaWeaponEquipped(Players.LocalPlayer.Character) then
-                attackManaWindowUntil=os.clock()+1
-            end
-            return
-        end
-        if input.KeyCode~=Enum.KeyCode.G or attackManaGHeld then return end
-        if UserInputService:GetFocusedTextBox() then return end
-        local character=Players.LocalPlayer.Character
-        if not character then return end
-        attackManaGHeld=true
-        attackManaToken+=1
-        local token=attackManaToken
-        task.spawn(function()
-            -- InputBegan can fire before IsKeyDown(G) reflects the new state.
-            -- Yield one frame so the worker is not cancelled on its first check.
-            game:GetService("RunService").Heartbeat:Wait()
-            local lastAttempt=0
-            local cooldown=character:FindFirstChild("M1Cooldown")
-            local cooldownConnection=nil
-            local function clearLocalCooldown()
-                if not attackManaHolding(token,character) then return end
-                if not (os.clock()<attackManaWindowUntil or
-                    (cooldown and cooldown:IsA("BoolValue") and cooldown.Value)) then return end
-                if cooldown and cooldown:IsA("BoolValue") and cooldown.Value then
-                    cooldown.Value=false
-                    attackManaStatus:SetText("G + attack: locally cleared M1Cooldown")
-                end
-            end
-            if cooldown and cooldown:IsA("BoolValue") then
-                cooldownConnection=cooldown:GetPropertyChangedSignal("Value"):Connect(clearLocalCooldown)
-            end
-            while attackManaHolding(token,character) do
-                -- Only reassert during an attack; normal G charging remains
-                -- the responsibility of the untouched Better Mana Charge.
-                if (os.clock()<attackManaWindowUntil
-                        or (character:FindFirstChild("M1Cooldown")
-                            and character.M1Cooldown:IsA("BoolValue")
-                            and character.M1Cooldown.Value)) then
-                    clearLocalCooldown()
-                    if not chargeRecognized(character)
-                        and not attackManaInFlight
-                        and os.clock()-lastAttempt>=math.max(0.3,pingDelay()) then
-                        attackManaRequest(token,character)
-                        lastAttempt=os.clock()
-                        attackManaStatus:SetText("G + attack: requesting charge")
-                    elseif chargeRecognized(character) then
-                        attackManaStatus:SetText("G + attack: charge recognized")
-                    end
-                end
-                task.wait(0.06)
-            end
-            if cooldownConnection then cooldownConnection:Disconnect() end
-        end)
-    end))
-    self._maid:Give(UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode==Enum.KeyCode.G and attackManaGHeld then
-            stopAttackMana()
-            if attackManaEnabled and not self._closed then
-                attackManaStatus:SetText("G released - attack charge stopped")
-            end
-        end
-    end))
-    self._maid:Give(UserInputService.WindowFocusReleased:Connect(function()
-        if attackManaGHeld then stopAttackMana() end
-    end))
-    self._maid:Give(Players.LocalPlayer.CharacterRemoving:Connect(function()
-        if attackManaGHeld then stopAttackMana() end
-    end))
-    self._attackManaCleanup=stopAttackMana
         end)()
+    end
+
+    -- Isolated setup:        end)()
     end
 
     -- Isolated setup: spectate, progression, and session controls are
@@ -15552,149 +15407,6 @@ function Window.new(manager, placeId)
         end
         return number==1 and found or nil
     end
-    -- Class-only player card. Reuses the existing game's PlayerList rows;
-    -- unknown data stays unknown instead of guessing character appearance.
-    local classCardGui=nil
-    local classCardSelected=nil
-    local classCardElapsed=0
-    local lastClassClick=0
-    local classCardLabel=nil
-    local classCardTitle=nil
-    local partyClassClient=nil
-    do
-        local modules=game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
-        local module=modules and modules:FindFirstChild("PartyClient")
-        if module and module:IsA("ModuleScript") then
-            local ok,result=pcall(require,module)
-            if ok and type(result)=="table" then partyClassClient=result end
-        end
-    end
-    local function readClass(player)
-        if not player then return "UNKNOWN CLASS" end
-        local character=player.Character
-        -- Only use values actually replicated for this player.
-        local names={"Classes","Class","SecondClass","Class1","Class2","SecondaryClass","ClassName"}
-        local found,unique={},{}
-        local function collect(value)
-            if type(value)=="string" then
-                for item in value:gmatch("[^,;/|]+") do
-                    item=item:gsub("^%s+",""):gsub("%s+$","")
-                    if item~="" and item:lower()~="none" and item:lower()~="unknown"
-                        and not unique[item:lower()] then
-                        unique[item:lower()]=true
-                        found[#found+1]=item
-                    end
-                end
-            end
-        end
-        for _,container in ipairs({player,character}) do
-            if container then
-                for _,name in ipairs(names) do
-                    local attr=container:GetAttribute(name)
-                    collect(attr)
-                    local obj=container:FindFirstChild(name)
-                    if obj then
-                        if obj:IsA("StringValue") then collect(obj.Value) end
-                        if name=="Classes" then
-                            for _,child in ipairs(obj:GetChildren()) do
-                                if child:IsA("StringValue") then collect(child.Value) end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        -- Actual game source: PartyClient.Info[userId].Classes is populated
-        -- by Core.TryAsk("Party_Info"), but only for players whose info
-        -- the server returned. Do not query arbitrary user IDs or invent data.
-        if partyClassClient and type(partyClassClient.Info)=="table" then
-            local info=partyClassClient.Info[player.UserId]
-            if type(info)=="table" then
-                if type(info.Classes)=="table" then
-                    for _,class in ipairs(info.Classes) do collect(class) end
-                end
-                collect(info.Class)
-                collect(info.SecondClass)
-            end
-        end
-        return #found>0 and table.concat(found," / ") or "UNKNOWN CLASS"
-    end
-    local function hideClassCard()
-        classCardSelected=nil
-        classCardLabel=nil
-        classCardTitle=nil
-        if classCardGui then classCardGui:Destroy();classCardGui=nil end
-    end
-    local function showClassCard(player)
-        hideClassCard()
-        if not player then return end
-        classCardSelected=player
-        local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        if not pg then return end
-        local gui=Instance.new("ScreenGui")
-        gui.Name="HOLLOWED_PlayerClassCard"
-        gui.ResetOnSpawn=false
-        gui.DisplayOrder=500
-        local panel=Instance.new("Frame")
-        panel.Size=UDim2.fromOffset(250,113)
-        panel.AnchorPoint=Vector2.new(1,0)
-        panel.Position=UDim2.new(1,-24,0,180)
-        panel.BackgroundColor3=Color3.fromRGB(20,20,28)
-        panel.BorderSizePixel=0
-        panel.Parent=gui
-        local corner=Instance.new("UICorner")
-        corner.CornerRadius=UDim.new(0,7)
-        corner.Parent=panel
-        local stroke=Instance.new("UIStroke")
-        stroke.Color=Color3.fromRGB(125,85,255)
-        stroke.Thickness=1
-        stroke.Parent=panel
-        local title=Instance.new("TextLabel")
-        title.Size=UDim2.new(1,-45,0,37)
-        title.Position=UDim2.fromOffset(12,6)
-        title.BackgroundTransparency=1
-        title.TextXAlignment=Enum.TextXAlignment.Left
-        title.TextColor3=Color3.fromRGB(240,240,245)
-        title.Font=Enum.Font.GothamBold
-        title.TextSize=15
-        title.TextTruncate=Enum.TextTruncate.AtEnd
-        title.Text=player.DisplayName.." (@"..player.Name..")"
-        title.Parent=panel
-        classCardTitle=title
-        local label=Instance.new("TextLabel")
-        label.Size=UDim2.new(1,-24,0,51)
-        label.Position=UDim2.fromOffset(12,49)
-        label.BackgroundTransparency=1
-        label.TextXAlignment=Enum.TextXAlignment.Left
-        label.TextYAlignment=Enum.TextYAlignment.Top
-        label.TextWrapped=true
-        label.TextColor3=Color3.fromRGB(198,166,255)
-        label.Font=Enum.Font.GothamBold
-        label.TextSize=14
-        label.Text="CLASS: "..readClass(player)
-        label.Parent=panel
-        classCardLabel=label
-        local close=Instance.new("TextButton")
-        close.Size=UDim2.fromOffset(27,27)
-        close.Position=UDim2.new(1,-34,0,9)
-        close.BackgroundColor3=Color3.fromRGB(51,41,69)
-        close.Text="X"
-        close.TextColor3=Color3.fromRGB(255,255,255)
-        close.Font=Enum.Font.GothamBold
-        close.TextSize=13
-        close.Parent=panel
-        close.MouseButton1Click:Connect(hideClassCard)
-        gui.Parent=pg
-        classCardGui=gui
-    end
-    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
-        classCardElapsed+=dt
-        if classCardElapsed<0.7 then return end
-        classCardElapsed=0
-        if not classCardSelected then return end
-        if not classCardSelected.Parent then hideClassCard();return end
-        if classCardLabel then classCardLabel.Text="CLASS: "..readClass(classCardSelected) end
-    end))
     local function bindSpectateRow(row)
         if spectateRowBindings[row] then return end
         local objects={row}
@@ -15711,16 +15423,6 @@ function Window.new(manager, placeId)
             obj.Active=true
             binding.connections[#binding.connections+1]=obj.InputBegan:Connect(function(input)
                 if self._closed or not observeController then return end
-                if input.UserInputType==Enum.UserInputType.MouseButton1 then
-                    if not row.Visible or not row:IsDescendantOf(game) then return end
-                    local stamp=os.clock()
-                    if stamp-lastClassClick<0.1 then return end
-                    local chosen=resolveSpectateRow(row)
-                    if not chosen then return end
-                    lastClassClick=stamp
-                    showClassCard(chosen)
-                    return
-                end
                 if input.UserInputType~=Enum.UserInputType.MouseButton2 then return end
                 if not row.Visible or not row:IsDescendantOf(game) then return end
                 local stamp=os.clock()
@@ -15776,10 +15478,7 @@ function Window.new(manager, placeId)
             end
         end
     end))
-    self._spectateRowCleanup=function()
-        clearSpectateRows()
-        hideClassCard()
-    end
+    self._spectateRowCleanup=clearSpectateRows
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input)
         if not observeController then return end
         if input.KeyCode==Enum.KeyCode.Escape and observeController:GetObservedPlayer() then
@@ -16183,7 +15882,6 @@ function Window:Destroy()
     if self._menuCameraCleanup then self._menuCameraCleanup() end
     if self._spectateRowCleanup then self._spectateRowCleanup() end
     if self._betterManaCleanup then self._betterManaCleanup() end
-    if self._attackManaCleanup then self._attackManaCleanup() end
     if self._autoChestCleanup then self._autoChestCleanup() end
     if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
     if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
