@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-gale-gate-lever-esp-193
--- ReleaseNumber: 193
+-- Revision: hollowed-player-class-card-194
+-- ReleaseNumber: 194
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10995,8 +10995,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 193)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-193")
+    self._gui:SetAttribute("HOLLOWED_Release", 194)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-194")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11017,7 +11017,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-193")
+    configurationBox:AddLabel("color-v1 / JOIN-194")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -15552,6 +15552,127 @@ function Window.new(manager, placeId)
         end
         return number==1 and found or nil
     end
+    -- Class-only player card. Reuses the existing game's PlayerList rows;
+    -- unknown data stays unknown instead of guessing character appearance.
+    local classCardGui=nil
+    local classCardSelected=nil
+    local classCardElapsed=0
+    local lastClassClick=0
+    local classCardLabel=nil
+    local classCardTitle=nil
+    local function readClass(player)
+        if not player then return "UNKNOWN CLASS" end
+        local character=player.Character
+        -- Only use values actually replicated for this player.
+        local names={"Classes","Class","Class1","Class2","SecondaryClass","ClassName"}
+        local found,unique={},{}
+        local function collect(value)
+            if type(value)=="string" then
+                for item in value:gmatch("[^,;/|]+") do
+                    item=item:gsub("^%s+",""):gsub("%s+$","")
+                    if item~="" and item:lower()~="none" and item:lower()~="unknown"
+                        and not unique[item:lower()] then
+                        unique[item:lower()]=true
+                        found[#found+1]=item
+                    end
+                end
+            end
+        end
+        for _,container in ipairs({player,character}) do
+            if container then
+                for _,name in ipairs(names) do
+                    local attr=container:GetAttribute(name)
+                    collect(attr)
+                    local obj=container:FindFirstChild(name)
+                    if obj then
+                        if obj:IsA("StringValue") then collect(obj.Value) end
+                        if name=="Classes" then
+                            for _,child in ipairs(obj:GetChildren()) do
+                                if child:IsA("StringValue") then collect(child.Value) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return #found>0 and table.concat(found," / ") or "UNKNOWN CLASS"
+    end
+    local function hideClassCard()
+        classCardSelected=nil
+        classCardLabel=nil
+        classCardTitle=nil
+        if classCardGui then classCardGui:Destroy();classCardGui=nil end
+    end
+    local function showClassCard(player)
+        hideClassCard()
+        if not player then return end
+        classCardSelected=player
+        local pg=Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local gui=Instance.new("ScreenGui")
+        gui.Name="HOLLOWED_PlayerClassCard"
+        gui.ResetOnSpawn=false
+        gui.DisplayOrder=500
+        local panel=Instance.new("Frame")
+        panel.Size=UDim2.fromOffset(250,113)
+        panel.AnchorPoint=Vector2.new(1,0)
+        panel.Position=UDim2.new(1,-24,0,180)
+        panel.BackgroundColor3=Color3.fromRGB(20,20,28)
+        panel.BorderSizePixel=0
+        panel.Parent=gui
+        local corner=Instance.new("UICorner")
+        corner.CornerRadius=UDim.new(0,7)
+        corner.Parent=panel
+        local stroke=Instance.new("UIStroke")
+        stroke.Color=Color3.fromRGB(125,85,255)
+        stroke.Thickness=1
+        stroke.Parent=panel
+        local title=Instance.new("TextLabel")
+        title.Size=UDim2.new(1,-45,0,37)
+        title.Position=UDim2.fromOffset(12,6)
+        title.BackgroundTransparency=1
+        title.TextXAlignment=Enum.TextXAlignment.Left
+        title.TextColor3=Color3.fromRGB(240,240,245)
+        title.Font=Enum.Font.GothamBold
+        title.TextSize=15
+        title.TextTruncate=Enum.TextTruncate.AtEnd
+        title.Text=player.DisplayName.." (@"..player.Name..")"
+        title.Parent=panel
+        classCardTitle=title
+        local label=Instance.new("TextLabel")
+        label.Size=UDim2.new(1,-24,0,51)
+        label.Position=UDim2.fromOffset(12,49)
+        label.BackgroundTransparency=1
+        label.TextXAlignment=Enum.TextXAlignment.Left
+        label.TextYAlignment=Enum.TextYAlignment.Top
+        label.TextWrapped=true
+        label.TextColor3=Color3.fromRGB(198,166,255)
+        label.Font=Enum.Font.GothamBold
+        label.TextSize=14
+        label.Text="CLASS: "..readClass(player)
+        label.Parent=panel
+        classCardLabel=label
+        local close=Instance.new("TextButton")
+        close.Size=UDim2.fromOffset(27,27)
+        close.Position=UDim2.new(1,-34,0,9)
+        close.BackgroundColor3=Color3.fromRGB(51,41,69)
+        close.Text="X"
+        close.TextColor3=Color3.fromRGB(255,255,255)
+        close.Font=Enum.Font.GothamBold
+        close.TextSize=13
+        close.Parent=panel
+        close.MouseButton1Click:Connect(hideClassCard)
+        gui.Parent=pg
+        classCardGui=gui
+    end
+    self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+        classCardElapsed+=dt
+        if classCardElapsed<0.7 then return end
+        classCardElapsed=0
+        if not classCardSelected then return end
+        if not classCardSelected.Parent then hideClassCard();return end
+        if classCardLabel then classCardLabel.Text="CLASS: "..readClass(classCardSelected) end
+    end))
     local function bindSpectateRow(row)
         if spectateRowBindings[row] then return end
         local objects={row}
@@ -15568,6 +15689,16 @@ function Window.new(manager, placeId)
             obj.Active=true
             binding.connections[#binding.connections+1]=obj.InputBegan:Connect(function(input)
                 if self._closed or not observeController then return end
+                if input.UserInputType==Enum.UserInputType.MouseButton1 then
+                    if not row.Visible or not row:IsDescendantOf(game) then return end
+                    local stamp=os.clock()
+                    if stamp-lastClassClick<0.1 then return end
+                    local chosen=resolveSpectateRow(row)
+                    if not chosen then return end
+                    lastClassClick=stamp
+                    showClassCard(chosen)
+                    return
+                end
                 if input.UserInputType~=Enum.UserInputType.MouseButton2 then return end
                 if not row.Visible or not row:IsDescendantOf(game) then return end
                 local stamp=os.clock()
@@ -15623,7 +15754,10 @@ function Window.new(manager, placeId)
             end
         end
     end))
-    self._spectateRowCleanup=clearSpectateRows
+    self._spectateRowCleanup=function()
+        clearSpectateRows()
+        hideClassCard()
+    end
     self._maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input)
         if not observeController then return end
         if input.KeyCode==Enum.KeyCode.Escape and observeController:GetObservedPlayer() then
