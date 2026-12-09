@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-player-class-card-194
--- ReleaseNumber: 194
+-- Revision: hollowed-verified-party-class-source-195
+-- ReleaseNumber: 195
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10995,8 +10995,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 194)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-194")
+    self._gui:SetAttribute("HOLLOWED_Release", 195)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-195")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11017,7 +11017,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-194")
+    configurationBox:AddLabel("color-v1 / JOIN-195")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -15560,11 +15560,20 @@ function Window.new(manager, placeId)
     local lastClassClick=0
     local classCardLabel=nil
     local classCardTitle=nil
+    local partyClassClient=nil
+    do
+        local modules=game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+        local module=modules and modules:FindFirstChild("PartyClient")
+        if module and module:IsA("ModuleScript") then
+            local ok,result=pcall(require,module)
+            if ok and type(result)=="table" then partyClassClient=result end
+        end
+    end
     local function readClass(player)
         if not player then return "UNKNOWN CLASS" end
         local character=player.Character
         -- Only use values actually replicated for this player.
-        local names={"Classes","Class","Class1","Class2","SecondaryClass","ClassName"}
+        local names={"Classes","Class","SecondClass","Class1","Class2","SecondaryClass","ClassName"}
         local found,unique={},{}
         local function collect(value)
             if type(value)=="string" then
@@ -15593,6 +15602,19 @@ function Window.new(manager, placeId)
                         end
                     end
                 end
+            end
+        end
+        -- Actual game source: PartyClient.Info[userId].Classes is populated
+        -- by Core.TryAsk("Party_Info"), but only for players whose info
+        -- the server returned. Do not query arbitrary user IDs or invent data.
+        if partyClassClient and type(partyClassClient.Info)=="table" then
+            local info=partyClassClient.Info[player.UserId]
+            if type(info)=="table" then
+                if type(info.Classes)=="table" then
+                    for _,class in ipairs(info.Classes) do collect(class) end
+                end
+                collect(info.Class)
+                collect(info.SecondClass)
             end
         end
         return #found>0 and table.concat(found," / ") or "UNKNOWN CLASS"
