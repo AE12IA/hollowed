@@ -1,7 +1,7 @@
 -- HOLLOWED - bundled standalone Luau client runtime.
 -- Build: color-v1
--- Revision: hollowed-ui-revert-191
--- ReleaseNumber: 191
+-- Revision: hollowed-dungeon-death-rose-esp-192
+-- ReleaseNumber: 192
 -- Generated from the canonical Studio ModuleScripts; GUI and features share one manager.
 
 local Config = (function()
@@ -10981,8 +10981,8 @@ function Window.new(manager, placeId)
     self._window = main
     self._gui = library.ScreenGui
     self._gui.Name = "HOLLOWED_MainWindow"
-    self._gui:SetAttribute("HOLLOWED_Release", 191)
-    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-191")
+    self._gui:SetAttribute("HOLLOWED_Release", 192)
+    self._gui:SetAttribute("HOLLOWED_Revision", "JOIN-192")
 
     local visualTab = main:AddTab("Visuals", "eye")
     local utilityTab = main:AddTab("Utilities", "wrench")
@@ -11003,7 +11003,7 @@ function Window.new(manager, placeId)
     local chestUtilityBox=utilityTab:AddRightGroupbox("Chest Utilities")
     local progressionBox = configTab:AddRightGroupbox("World Progression")
     local configurationBox = configTab:AddLeftGroupbox("Session")
-    configurationBox:AddLabel("color-v1 / JOIN-191")
+    configurationBox:AddLabel("color-v1 / JOIN-192")
 
     local function addToggle(box, featureId, label, tooltip)
         if not manager:HasFeature(featureId) then
@@ -13103,6 +13103,153 @@ function Window.new(manager, placeId)
             if tickElapsed>=1 then tickElapsed=0;update() end
         end))
         self._dungeonLootCleanup=function() enabled=false;clear() end
+    end
+
+    -- Death Rose ESP: the dungeon map tags recoverable bodies as AbyssRose
+    -- and exposes the associated name through the RoseName attribute.
+    -- Only currently replicated, tagged instances are shown.
+    do
+        local CollectionService=game:GetService("CollectionService")
+        local enabled=false
+        local maxRange=4000
+        local elapsed=0
+        local items={}
+        local connections={}
+        local status=dungeonBox:AddLabel("Death Roses: Off")
+        local function getPart(rose)
+            if rose:IsA("BasePart") then return rose end
+            if rose:IsA("Model") then
+                return rose.PrimaryPart or rose:FindFirstChildWhichIsA("BasePart",true)
+            end
+            return rose:FindFirstChildWhichIsA("BasePart",true)
+        end
+        local function getName(rose)
+            local name=rose:GetAttribute("RoseName")
+            if type(name)~="string" or name=="" then
+                name=rose.Name=="AbyssRose" and "Unknown player" or rose.Name
+            end
+            return tostring(name)
+        end
+        local function remove(rose)
+            local data=items[rose]
+            if not data then return end
+            if data.gui then data.gui:Destroy() end
+            if data.highlight then data.highlight:Destroy() end
+            items[rose]=nil
+        end
+        local function add(rose)
+            if not enabled or items[rose] or not rose:IsDescendantOf(workspace)
+                or not CollectionService:HasTag(rose,"AbyssRose") then return end
+            local part=getPart(rose)
+            if not part then return end
+            local gui=Instance.new("BillboardGui")
+            gui.Name="HOLLOWED_AbyssRoseESP"
+            gui.Adornee=part
+            gui.AlwaysOnTop=true
+            gui.MaxDistance=maxRange
+            gui.Size=UDim2.fromOffset(210,44)
+            gui.StudsOffsetWorldSpace=Vector3.new(0,3,0)
+            gui.Enabled=false
+            local label=Instance.new("TextLabel")
+            label.BackgroundTransparency=1
+            label.Size=UDim2.fromScale(1,1)
+            label.TextColor3=Color3.fromRGB(255,123,166)
+            label.TextStrokeTransparency=0.15
+            label.Font=Enum.Font.GothamBold
+            label.TextSize=13
+            label.TextWrapped=true
+            label.Text="ROSE"
+            label.Parent=gui
+            gui.Parent=Players.LocalPlayer:WaitForChild("PlayerGui")
+            local highlight=Instance.new("Highlight")
+            highlight.Name="HOLLOWED_AbyssRoseOutline"
+            highlight.Adornee=rose:IsA("Model") and rose or part
+            highlight.FillColor=Color3.fromRGB(218,65,123)
+            highlight.OutlineColor=Color3.fromRGB(255,168,196)
+            highlight.FillTransparency=0.82
+            highlight.OutlineTransparency=0
+            highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+            highlight.Enabled=false
+            highlight.Parent=part
+            items[rose]={part=part,gui=gui,label=label,highlight=highlight}
+        end
+        local function update()
+            if not enabled or self._closed then return end
+            local char=Players.LocalPlayer.Character
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            local visible=0
+            local total=0
+            for rose,data in pairs(items) do
+                if not rose:IsDescendantOf(workspace)
+                    or not CollectionService:HasTag(rose,"AbyssRose") then
+                    remove(rose)
+                else
+                    local part=data.part
+                    if not part:IsDescendantOf(workspace) then
+                        part=getPart(rose)
+                        if part then
+                            data.part=part
+                            data.gui.Adornee=part
+                        else
+                            remove(rose)
+                        end
+                    end
+                    if items[rose] then
+                        total+=1
+                        local distance=root and (root.Position-data.part.Position).Magnitude or math.huge
+                        local show=distance<=maxRange
+                        data.gui.Enabled=show
+                        data.highlight.Enabled=show
+                        if show then
+                            visible+=1
+                            data.label.Text="DEATH ROSE: "..getName(rose)
+                                .." ["..math.floor(distance+0.5).." studs]"
+                        end
+                    end
+                end
+            end
+            status:SetText("Death Roses: "..visible.." nearby / "..total.." loaded")
+        end
+        local function disable()
+            enabled=false
+            elapsed=0
+            for _,con in ipairs(connections) do con:Disconnect() end
+            table.clear(connections)
+            for rose in pairs(items) do remove(rose) end
+            status:SetText("Death Roses: Off")
+        end
+        dungeonBox:AddToggle("HOLLOWED_DungeonDeathRoseESP",{
+            Text="Death Rose ESP",
+            Default=false,
+            Tooltip="Highlight tagged AbyssRose bodies, player names and distance in the current dungeon",
+            Callback=function(value)
+                disable()
+                if not value or self._closed then return end
+                enabled=true
+                connections[#connections+1]=CollectionService:GetInstanceAddedSignal("AbyssRose"):Connect(function(rose)
+                    add(rose)
+                end)
+                connections[#connections+1]=CollectionService:GetInstanceRemovedSignal("AbyssRose"):Connect(remove)
+                for _,rose in ipairs(CollectionService:GetTagged("AbyssRose")) do add(rose) end
+                update()
+            end,
+        })
+        dungeonBox:AddSlider("HOLLOWED_DungeonDeathRoseRange",{
+            Text="Death Rose ESP Range",
+            Default=4000,Min=50,Max=10000,Rounding=0,Suffix=" studs",
+            Callback=function(value)
+                maxRange=tonumber(value) or 4000
+                for _,data in pairs(items) do data.gui.MaxDistance=maxRange end
+                update()
+            end,
+        })
+        dungeonBox:AddLabel("Displays roses tagged AbyssRose and their RoseName.")
+        self._maid:Give(RunService.Heartbeat:Connect(function(dt)
+            if not enabled or self._closed then return end
+            elapsed+=dt
+            if elapsed>=0.75 then elapsed=0;update() end
+        end))
+        self._dungeonRoseCleanup=disable
     end
 
     -- Experimental dungeon hazard contact suppression.
@@ -15599,6 +15746,9 @@ function Window.new(manager, placeId)
         if library.Toggles and library.Toggles.HOLLOWED_VantaBlackNotifier then
             library.Toggles.HOLLOWED_VantaBlackNotifier:SetValue(false)
         end
+        if library.Toggles and library.Toggles.HOLLOWED_DungeonDeathRoseESP then
+            library.Toggles.HOLLOWED_DungeonDeathRoseESP:SetValue(false)
+        end
         if library.Toggles and library.Toggles.HOLLOWED_DungeonLootRoomESP then
             library.Toggles.HOLLOWED_DungeonLootRoomESP:SetValue(false)
         end
@@ -15867,6 +16017,7 @@ function Window:Destroy()
     if self._ingredientSpawnCleanup then self._ingredientSpawnCleanup() end
     if self._vantaNotifyCleanup then self._vantaNotifyCleanup() end
     if self._dungeonLootCleanup then self._dungeonLootCleanup() end
+    if self._dungeonRoseCleanup then self._dungeonRoseCleanup() end
     if self._dungeonHazardCleanup then self._dungeonHazardCleanup() end
     if self._dungeonFreecamCleanup then self._dungeonFreecamCleanup() end
     if self._flyCleanup then self._flyCleanup() end
